@@ -8,6 +8,8 @@ Some replies Olisar meant as two messages went out as one, with an emoji pressed
 
 [5bab206] — A reply with an emoji run straight into a word is sent as two messages, split at the emoji.
 
+[7aa31c8] — A welcome message no longer prints a new member's username inside mention brackets, as in "welcome to rni <@xachilles1x>". Text an extension gets from the model shows a mention the model made up from a name as the plain name.
+
 ## [2.1] — 2026-11-11
 
 Six things said or did something other than what Olisar actually does. The worst was a security one: the install screen lets you leave an imported extension's capabilities unticked, and saving its code in the editor quietly granted them all back. A waiting server's history was still read and its images described on the operator's Gemini quota, and a few lines in the console and docs described behavior Olisar doesn't have. Separately, when Olisar wrote a reply as two lines, it arrived as one message with a line break in it instead of two messages. Welcome messages did the same with every break, because an extension had no way to send generated text as more than one message.
