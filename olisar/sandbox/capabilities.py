@@ -697,6 +697,18 @@ async def _guild_channel(inv: Invocation, ref: str) -> tuple[int, str, str]:
     return row.channel_id, row.name or "", topic
 
 
+# A mention the model made up from a name: "welcome to rni <@xachilles1x>". Discord only
+# resolves <@digits>, so the server sees the brackets printed around the name. Welcome hit
+# it on a "roast {user} on their username" prompt, where the task names the member by
+# display name and username and the model wrapped the username to ping them. The name is
+# kept as plain text; real <@id>, <@!id> and <@&id> mentions don't match.
+_FAKE_MENTION = re.compile(r"<@(?![!&]?[0-9]+>)[!&]?([^<>\n]{1,64})>")
+
+
+def _unmention(text: str) -> str:
+    return _FAKE_MENTION.sub(lambda m: m.group(1).strip(), text)
+
+
 async def _generate(inv: Invocation, opts: dict) -> str | list[str]:
     """Generate text in the server's persona voice. Spends the *installing operator's* own
     model quota (their Gemini key), so it's operator-grantable for any extension — they
@@ -784,5 +796,5 @@ async def _generate(inv: Invocation, opts: dict) -> str | list[str]:
     # as chat asks for ``split`` and gets the pieces split_messages would send, which
     # host.discord.send takes as an array. Folding first and splitting the newlines later
     # isn't the same: four beats folded read as a four-line block, which stays whole.
-    text = (result.text or "").strip()
+    text = _unmention((result.text or "").strip())
     return split_messages(text) if opts.get("split") else strip_breaks(text)
