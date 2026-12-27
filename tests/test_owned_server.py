@@ -364,6 +364,16 @@ class OwnedServerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((cfg.hosting_mode, cfg.server_host), ("local", ""))
         self.assertIn("compose stop", self.docker_calls()[-1])
 
+        with (
+            mock.patch.object(remote, "import_data", mock.AsyncMock(side_effect=RuntimeError("Lost the connection."))),
+            mock.patch.object(remote, "stop_install", mock.AsyncMock(side_effect=OSError("unreachable"))),
+            mock.patch("olisar.runtime.server.stop_bot", mock.AsyncMock()),
+            mock.patch("olisar.runtime.server.start_bot", started),
+        ):
+            got = await migrate.move(None, "server", "127.0.0.1", "sam", port=self.port)
+        self.assertEqual(got["error"], "Lost the connection. The bot may also be running on 127.0.0.1, in ~/olisar. Stop it there.")
+        self.assertEqual((await remote._load()).hosting_mode, "local")
+
     async def test_a_failed_move_between_servers_starts_the_old_one_again(self) -> None:
         self.authorize()
         self.group.touch()
@@ -441,6 +451,7 @@ class OwnedServerTests(unittest.IsolatedAsyncioTestCase):
             cfg = await remote._load()
             self.assertEqual((cfg.hosting_mode, cfg.server_host, cfg.server_ssh_port), ("local", "", self.port))
             self.assertEqual((cfg.discord_token, cfg.server_ssh_pubkey), ("t", self.pub))
+            self.assertIn(f":{self.port}", cfg.server_known_hosts, "the server's host key was forgotten")
             self.assertEqual((self.home.parent / "data" / "kb_uploads" / "a.pdf").read_text(), "a")
 
     async def test_a_move_here_that_fails_leaves_the_bot_on_its_server(self) -> None:

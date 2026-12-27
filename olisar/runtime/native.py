@@ -303,7 +303,9 @@ class _Native:
         await self._done(conn, app_dir, "power", action, timeout=120)
 
     async def stop_if_there(self, conn, app_dir: str) -> None:
-        await self._tool(conn, app_dir, "power", "stop", timeout=120)
+        answer = await self._tool(conn, app_dir, "power", "stop", timeout=120)
+        if answer and not answer.get("ok"):
+            raise RuntimeError(answer.get("error") or "Olisar on the server couldn't do that.")
 
     async def recreate(self, conn, app_dir: str) -> None:
         await self._done(conn, app_dir, "power", "restart", timeout=120)
@@ -641,7 +643,7 @@ say "arch=$arch"
 say "user=$env:USERNAME"
 say "home=$env:USERPROFILE"
 if ($id.Groups.Value -contains '{_ADMINISTRATORS}') {{ say 'admin=1' }}
-if ($task -and "$($task.State)" -ne 'Disabled') {{ say 'service=1' }}
+if ($task -and "$($task.State)" -eq 'Running') {{ say 'service=1' }}
 if ($type -eq 2) {{ say 'laptop=1' }}
 say "free_kb=$([math]::Floor($free / 1024))"
 """

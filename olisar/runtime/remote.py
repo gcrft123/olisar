@@ -488,13 +488,14 @@ async def _connect(server: Target, *, password: str = "", connect_timeout: float
         )
     if not pinned and trusted:
         await _pin_host_key(server.key, trusted[0])
+        _kernels.pop(server.key, None)
         log.info("pinned the SSH host key of %s", server.key)
     await _recognize(conn, server)
     return conn
 
 
 # What `uname -s` said on each server, by ``Target.key``. A machine that's reinstalled as
-# something else has a new host key, and that's refused before this is asked.
+# something else has a new host key, and pinning one forgets what was here.
 _kernels: dict[str, str] = {}
 
 
@@ -2062,7 +2063,15 @@ class _Linux:
 
     @staticmethod
     async def stop_if_there(conn, app_dir: str) -> None:
-        await _run(conn, f"cd ~/{app_dir} && [ ! -f docker-compose.yml ] || dk compose stop", timeout=120)
+        # A connection lost partway leaves the script running, about to start the bot. It's told
+        # to end, and its lock is free once whatever it had Docker doing is over too.
+        await _run(
+            conn,
+            f'pkill -u "$(id -u)" -f "$HOME/{app_dir}/olisar-update[.]sh" 2>/dev/null || true; '
+            '! command -v flock >/dev/null 2>&1 || flock -w 90 "${TMPDIR:-/tmp}/olisar-update.lock" true || true; '
+            f"[ ! -f ~/{app_dir}/docker-compose.yml ] || {{ cd ~/{app_dir} && dk compose stop; }}",
+            timeout=210,
+        )
 
     @staticmethod
     async def recreate(conn, app_dir: str) -> None:

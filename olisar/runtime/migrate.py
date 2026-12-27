@@ -173,6 +173,7 @@ async def _snapshot_config() -> dict:
             "server_ssh_port": _g(c, "server_ssh_port") or 22,
             "server_ssh_pubkey": _g(c, "server_ssh_pubkey"),
             "server_ssh_privkey": _g(c, "server_ssh_privkey"),
+            "server_known_hosts": _g(c, "server_known_hosts"),
             "gemini_api_key": _g(k, "gemini_api_key"),
             "cloudflare_account_id": _g(k, "cloudflare_account_id"),
             "cloudflare_api_token": _g(k, "cloudflare_api_token"),
@@ -219,7 +220,8 @@ def _build_env(snap: dict, allow: list[int]) -> str:
 async def _restore_config(snap: dict, env: dict[str, str]) -> None:
     """After a server→local move, write config into the freshly downloaded DB and flip it to
     local hosting. The VM's ``.env`` is authoritative for creds/keys (that's where a
-    server-hosted bot kept them); the SSH keypair + session secret come from the old local DB."""
+    server-hosted bot kept them); the SSH keypair, the servers' host keys
+    and the session secret come from the old local DB."""
     from olisar import discord_app, runtime_config, runtime_keys
     from olisar.db.engine import session_scope
     from olisar.db.models import AppSecret
@@ -247,6 +249,7 @@ async def _restore_config(snap: dict, env: dict[str, str]) -> None:
         server_ssh_port=snap.get("server_ssh_port") or 22,
         server_ssh_pubkey=snap.get("server_ssh_pubkey") or "",
         server_ssh_privkey=snap.get("server_ssh_privkey") or "",
+        server_known_hosts=snap.get("server_known_hosts") or "",
         hosting_mode="local",
         server_host="",
         server_app_dir="",
@@ -335,19 +338,23 @@ _WHERE = (
 )
 
 
-async def _undo(snap: dict, dest: Target, app_dir: str) -> None:
+async def _undo(snap: dict, dest: Target, app_dir: str) -> str:
     """Point this bot back at where it ran before a move that failed, and stop what the move
     started. A deploy that got as far as ``app_dir`` can have left the bot running there, on the
-    same Discord token and with none of its data."""
+    same Discord token and with none of its data. Returns what the operator has to do about it
+    when it can't be stopped, else ""."""
     from olisar import runtime_config
     from olisar.runtime import remote
 
+    left = ""
     if app_dir:
         try:
             await remote.stop_install(dest, app_dir)
         except Exception as exc:  # noqa: BLE001 — the bot still has to come back where it was
             log.warning("couldn't stop ~/%s on %s after a failed move: %s", app_dir, dest.host, exc)
+            left = f" The bot may also be running on {dest.host}, in ~/{app_dir}. Stop it there."
     await runtime_config.save(**{k: snap[k] for k in _WHERE})
+    return left
 
 
 async def _local_to_server(app, dest: Target, password: str, snap: dict) -> dict:
@@ -384,10 +391,10 @@ async def _local_to_server(app, dest: Target, password: str, snap: dict) -> dict
     except Exception as exc:  # noqa: BLE001 — surfaced to the operator
         # The local bot was stopped for the copy: start it again, so a failed move doesn't
         # strand the operator with a dead bot.
-        await _undo(snap, dest, app_dir)
+        left = await _undo(snap, dest, app_dir)
         with contextlib.suppress(Exception):
             await server.start_bot(app)
-        return {"ok": False, "error": str(exc), "log": "\n".join(steps)}
+        return {"ok": False, "error": f"{exc}{left}", "log": "\n".join(steps)}
     finally:
         shutil.rmtree(staging, ignore_errors=True)
 
@@ -469,9 +476,10 @@ async def _server_to_server(app, src: Target, dest: Target, password: str, snap:
         steps.append(f"Uploading data to {dest.host}…")
         await remote.import_data(dest, staging, app_dir)
     except Exception as exc:  # noqa: BLE001 — surfaced to the operator
-        await _undo(snap, dest, app_dir)
+        left = await _undo(snap, dest, app_dir)
         started = await remote.power("up")
-        left = "" if started.get("ok") else " The bot is stopped on its old server. Start it from the server panel."
+        if not started.get("ok"):
+            left = f" The bot is stopped on its old server. Start it from the server panel.{left}"
         return {"ok": False, "error": f"{exc}{left}", "log": "\n".join(s for s in steps if s)}
     finally:
         shutil.rmtree(staging, ignore_errors=True)

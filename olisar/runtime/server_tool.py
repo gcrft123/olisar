@@ -54,6 +54,7 @@ HEALTH_TIMEOUT = 420   # seconds a release gets to pass its health check, as oli
 UP_TIMEOUT = 60        # for the supervisor to start a bot (it waits 10 s between starts of one)
 STOP_TIMEOUT = 30      # for a bot to exit by itself
 SERVICE_DOWN = "Olisar's service isn't running on that computer, so the bot can't start. Restart the computer, or set the server up again."
+STOPPED = "was stopped"
 
 _FUNNEL_LINES = re.compile(r"olisar\.tunnel|olisar\.api\.tunnel|tailscale|funnel|ts\.net|OLISAR_FUNNEL_(URL|ERROR)", re.I)
 
@@ -165,10 +166,11 @@ class Install:
         return port
 
     def prune(self) -> None:
-        """Delete every release but the current one and the one before it."""
-        cfg = self.config()
+        """Delete every release but the current one, the one before it, and the one this runs
+        from: Windows keeps the files that are in use, which leaves half a release behind."""
+        cfg, own = self.config(), _bundle()
         for path in (self.dir / "app").iterdir():
-            if path.name not in (cfg.get("tag"), cfg.get("previous")):
+            if path.name not in (cfg.get("tag"), cfg.get("previous")) and path != own:
                 shutil.rmtree(path, ignore_errors=True)
 
     # ── the running bot ──────────────────────────────────────────────────────────
@@ -225,9 +227,14 @@ class Install:
     def bounce(self) -> str:
         """Have the bot started again, or for the first time, and return the id that run will
         carry in ``run.json``."""
+        restart = self._new_run()
+        self.off.unlink(missing_ok=True)
+        return restart
+
+    def _new_run(self) -> str:
+        """``bounce`` for a bot that's on: one that's been stopped since stays stopped."""
         restart = secrets.token_hex(8)
         _write(self.dir / "restart", restart)
-        self.off.unlink(missing_ok=True)
         return restart
 
     def _tried_since(self, when: float) -> bool:
@@ -250,6 +257,8 @@ class Install:
         """"" once the run asked for as ``restart`` is up on ``tag`` and healthy, else why not."""
         began, wall, starts = time.monotonic(), time.time(), set()
         while (waited := time.monotonic() - began) < HEALTH_TIMEOUT:
+            if self.off.exists():
+                return STOPPED
             run = self.run_info()
             if run.get("tag") == tag and run.get("restart") == restart:
                 starts.add((run.get("started_at"), run.get("pid")))
@@ -407,6 +416,8 @@ class Install:
             if not why:
                 self.prune()
                 return self._report(tag, True, "updated", f"updated to {tag} and healthy", updated=True)
+            if why == STOPPED:
+                return self._report(tag, False, "stopped", f"set to {tag}, but the bot was stopped before it was up", updated=True)
             return self._roll_back(tag, cfg, why)
         finally:
             # Written by the app before the download, for the console's "Updating…".
@@ -428,10 +439,10 @@ class Install:
         if not before.get("tag"):
             return self._report(tag, False, "unhealthy", f"{tag} {why}, and there's no earlier release to go back to", why=why, log=log)
         self.save(tag=before["tag"], previous=before.get("previous") or "")
-        still = self.wait_healthy(before["tag"], self.bounce())
+        still = self.wait_healthy(before["tag"], self._new_run())
         self.prune()
         status, message = (
-            ("rollback-unhealthy", f"{tag} {why}, and going back to {before['tag']} didn't fix it") if still
+            ("rollback-unhealthy", f"{tag} {why}, and going back to {before['tag']} didn't fix it") if still not in ("", STOPPED)
             else ("rolled-back", f"{tag} {why}; went back to {before['tag']}")
         )
         return self._report(tag, False, status, message, why=why, log=log, rolled_back=True)

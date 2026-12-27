@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import concurrent.futures
 import contextlib
 import functools
 import hashlib
@@ -242,6 +243,30 @@ class ServerToolTests(unittest.TestCase):
         self.assertIn("it broke", got["log"])
         self.assertEqual((self.bot.run_info()["tag"], self.bot.config()["tag"], self.bot.status()["health"]), ("v1", "v1", "healthy"))
         self.assertEqual([p.name for p in (self.bot.dir / "app").iterdir()], ["v1"])
+
+        # As the app runs it, from the release being tried: Windows can't delete that one whole.
+        v2 = self.bot.dir / "app" / "v2"
+        make_release(v2, "broken")
+        with mock.patch.object(server_tool, "_bundle", return_value=v2):
+            self.assertEqual(self.bot.apply("v2")["status"], "rolled-back")
+        self.assertTrue((v2 / "backend" / "olisar-backend").exists())
+
+    def test_a_bot_stopped_during_an_update_stays_stopped(self) -> None:
+        """A move that failed stops the bot it had started, whatever the server is still doing."""
+        self.bot.apply("v1", start=True)
+        for step, tag, status in (("the new release", "v2", "stopped"), ("going back", "v3", "rolled-back")):
+            with self.subTest(step), concurrent.futures.ThreadPoolExecutor() as pool:
+                self.bot.power("up")
+                make_release(self.bot.dir / "app" / tag, "broken")
+                update = pool.submit(self.bot.apply, tag)
+                self.assertTrue(wait_for(lambda tag=tag: self.bot.config()["tag"] == tag))
+                if step == "going back":
+                    self.assertTrue(wait_for(lambda: self.bot.config()["tag"] == "v1", 20))
+                Install(self.bot.dir).stop()
+                self.assertEqual(update.result(30)["status"], status)
+                time.sleep(1.5)
+                self.assertFalse(self.bot.running())
+                self.bot.save(tag="v1", previous="")
 
     def test_a_first_release_that_wont_start_has_nothing_to_go_back_to(self) -> None:
         make_release(self.bot.dir / "app" / "v2", "broken")

@@ -3192,6 +3192,7 @@ input[aria-invalid="true"]:focus { border-color: var(--danger); box-shadow: 0 0 
 .move-body { margin: 16px -6px 0; padding: 0 6px 4px; scroll-padding-block: 4px; min-height: 0; overflow-y: auto; }
 .move-body { --srv-after: 0px; }  /* the buttons bring their own space */
 .move-body > .callout:not(:first-child), .move-body .srv-problem { margin-top: 14px; }
+.move-body > .codeblock { margin: 14px 0 0; }
 .confirm-foot { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; flex-wrap: wrap; }
 /* The "Type <phrase> to confirm." line for a high-friction confirm. The phrase is shown,
    never copyable — retyping it by hand is the whole mechanism. */

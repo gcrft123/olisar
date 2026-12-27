@@ -4,6 +4,7 @@ import { Icon } from './icons'
 import { Modal, confirmDialog, promptDialog, toast } from './overlays'
 import { onEnter, serverAt, ServerAccess, ServerProblem, showArrival, useServerAccess, type Platform, type ServerTarget } from './serveraccess'
 import { ScreenCorners } from './settings'
+import { Cb } from './setup'
 import { Badge, Field, Select, type BadgeGlyph, type BadgeTone } from './ui'
 
 // Every bot on a desktop install runs at once, each in its own process behind the gateway
@@ -565,6 +566,7 @@ function MoveBotModal(
   // A move that names no server here (back to this computer, or next to another bot) fails
   // with nothing to correct, so it says why in the same place the fields would.
   const [problem, setProblem] = useState<{ error: string; fix?: string; platform?: Platform } | null>(null)
+  const [log, setLog] = useState('')
   const problemRef = useRef<HTMLDivElement>(null)
   const movingRef = useRef<HTMLDivElement>(null)
   useEffect(() => { if (problem) showArrival(problemRef.current) }, [problem])
@@ -580,7 +582,7 @@ function MoveBotModal(
 
   const doMove = async () => {
     if (moving || access?.checking) return
-    setProblem(null)
+    setProblem(null); setLog('')
     let to: ServerTarget | null = null
     if (access) {
       to = access.target()
@@ -597,6 +599,7 @@ function MoveBotModal(
       const r = await api.moveBot(bot.id, to ? { target: 'server', ...to } : { target: 'local' })
       if (!r?.ok) {
         setMoving(false)
+        setLog(r?.log || '')
         if (access) return access.fail({ ...r, error: r?.error || 'Move failed.' })
         if (!to || !r?.needs_password) return setProblem({ error: r?.error || 'Move failed.', fix: r?.fix, platform: r?.platform })
         // The other bot's server wants a password, which only the fields ask for.
@@ -633,7 +636,7 @@ function MoveBotModal(
           </div>
 
           <Field label="Move to">
-            <Select value={target} onChange={(t) => { setTarget(t); setProblem(null) }} options={options} />
+            <Select value={target} onChange={(t) => { setTarget(t); setProblem(null); setLog('') }} options={options} />
           </Field>
 
           {access && <ServerAccess key={target} s={access} kind={target === 'cloud' ? 'cloud' : 'own'} sshHelp verb="Moving the bot" busy={moving} />}
@@ -645,6 +648,7 @@ function MoveBotModal(
             </div>
           )}
           {problem && <div ref={problemRef}><ServerProblem {...problem} /></div>}
+          {log && <Cb file="move log" code={log} />}
         </div>
 
         <div className="confirm-foot">
