@@ -114,11 +114,14 @@ EOF
 
 container_id() { $DC ps -q 2>/dev/null | head -1; }
 
+container_state() {  # container_state <id> — running, restarting, exited…, or "" with no container
+  [ -n "$1" ] && $SUDO docker inspect --format '{{.State.Status}}' "$1" 2>/dev/null
+}
+
 # The container's ID if it's running, else nothing.
 running_id() {
   local cid; cid="$(container_id)"
-  [ -n "$cid" ] || return 1
-  [ "$($SUDO docker inspect --format '{{.State.Status}}' "$cid" 2>/dev/null)" = "running" ] && echo "$cid"
+  [ "$(container_state "$cid")" = "running" ] && echo "$cid"
 }
 
 image_id() {  # image_id <image-ref> — that image's ID on this host, "" if it isn't here
@@ -269,7 +272,13 @@ if [ -n "$CURRENT_REF" ]; then
     DEPLOYED="$(json_field tag "$DIR/versions.json")"
   fi
 fi
-WAS_RUNNING=0; RUNNING_ID="$(running_id)" && WAS_RUNNING=1
+WAS_RUNNING=0; RUNNING_ID=""; NOW_ID="$(container_id)"
+case "$(container_state "$NOW_ID")" in
+  running) WAS_RUNNING=1; RUNNING_ID="$NOW_ID" ;;
+  # It crashes at each start and Docker is about to try again. Nobody stopped it, and the
+  # release being installed may be what fixes it.
+  restarting) WAS_RUNNING=1 ;;
+esac
 
 # ── which release do we want ─────────────────────────────────────────────────
 TAG="$WANT_TAG"

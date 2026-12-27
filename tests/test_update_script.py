@@ -58,6 +58,7 @@ if [ "$1" = "compose" ]; then
       [ -f "$STATE_DIR/up_fails" ] && { echo "env file .env: bad line" >&2; exit 1; }
       touch "$STATE_DIR/running"
       [ -f "$STATE_DIR/up_keeps_old" ] || grep -m1 'image:' docker-compose.yml | awk '{print $2}' > "$STATE_DIR/container_ref"
+      [ -f "$STATE_DIR/fixed_by_up" ] && echo running > "$STATE_DIR/status"
       exit 0 ;;
     stop) rm -f "$STATE_DIR/running"; exit 0 ;;
     logs) echo "fake container log line"; exit 0 ;;
@@ -276,6 +277,18 @@ class UpdateScriptTests(unittest.TestCase):
         self.assertEqual(self.deployed_ref(), f"{IMAGE}@{NEW_DIGEST}")
         self.assertEqual(self.last_update()["status"], "staged")
         self.assertFalse((self.stub_dir / "running").exists())
+
+    def test_a_server_that_keeps_crashing_gets_the_new_release_started(self) -> None:
+        """Between two tries Docker calls the container "restarting". Taken for a stopped
+        server, the release that fixes the crash was pinned and never started."""
+        self.write_compose(OLD_DIGEST)
+        self.set_running(True)
+        self.set_health("healthy", status="restarting")
+        (self.stub_dir / "fixed_by_up").touch()
+        r = self.run_script()
+        self.assertEqual(self.deployed_ref(), f"{IMAGE}@{NEW_DIGEST}", r.stderr)
+        self.assertEqual(self.last_update()["status"], "updated")
+        self.assertEqual((self.stub_dir / "container_ref").read_text("utf-8").strip(), f"{IMAGE}@{NEW_DIGEST}")
 
     def test_start_flag_brings_a_fresh_deploy_up(self) -> None:
         """A first deploy has nothing running by definition — --start is what makes deploy
