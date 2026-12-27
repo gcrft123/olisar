@@ -631,7 +631,8 @@ try {{ $os = (Get-CimInstance Win32_OperatingSystem).Caption -replace '^Microsof
 $type = 0
 try {{ $type = (Get-CimInstance Win32_ComputerSystem).PCSystemType }} catch {{ }}
 $arch = if ($env:PROCESSOR_ARCHITEW6432) {{ $env:PROCESSOR_ARCHITEW6432 }} else {{ $env:PROCESSOR_ARCHITECTURE }}
-$task = Get-ScheduledTask -TaskName "Olisar server ($env:USERNAME)" -ErrorAction SilentlyContinue
+$task = $null  # someone who isn't an administrator isn't let near the list
+try {{ $task = Get-ScheduledTask -TaskName "Olisar server ($env:USERNAME)" -ErrorAction SilentlyContinue }} catch {{ }}
 $free = (New-Object IO.DriveInfo ([IO.Path]::GetPathRoot($env:USERPROFILE))).AvailableFreeSpace
 say '{FACTS_MARK}'
 say "version=$($cv.CurrentBuildNumber)"
