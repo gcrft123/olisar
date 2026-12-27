@@ -220,6 +220,8 @@ Launching waited too. The desktop app showed nothing for about four seconds whil
 
 [0a2bb44] — An update of a Linux server that was cut off before the new release started is finished the next time, instead of being reported as already done.
 
+[1aad967] — A failed update of a Linux server goes back to the release that was running, even when an earlier update was cut off.
+
 [0757ddd] — A move that fails shows its log.
 
 [9a3e5ed] — A reply held up by a slow model no longer stops Olisar joining conversations or reacting in its other servers until it's done.
