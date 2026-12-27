@@ -19,14 +19,14 @@ from typing import Any
 
 import discord
 from discord.ext import commands
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from bot.cogs.sdk_commands import _build_view, _to_discord_files, _to_embed
 from bot.replies import BREAK_PAUSE, _pace, chunk_text, typing_seconds
 from olisar import guild_approval
 from olisar.db.engine import session_scope
 from olisar.db.models import ExtensionPackage
-from olisar.extensions import is_enabled
+from olisar.extensions import enabled_keys
 from olisar.peers import is_member_author
 from olisar.sandbox import run_event
 from olisar.sandbox.capabilities import BlobRecord
@@ -144,17 +144,24 @@ class _EventBridge:
 async def _targets_for(guild_id: int, event_name: str) -> list[tuple[str, str, list[str]]]:
     """Enabled, trusted (built-in/local) extensions whose manifest declares ``event_name``.
     Returns ``(key, compiled_js, permissions)`` tuples."""
-    out: list[tuple[str, str, list[str]]] = []
+    p = ExtensionPackage
     async with session_scope() as session:
-        for pkg in (await session.scalars(select(ExtensionPackage))).all():
-            if event_name not in ((pkg.manifest or {}).get("event_handlers") or []):
-                continue
-            if (pkg.origin or "local") != "local":
-                continue  # event hooks are first-party only
-            if not await is_enabled(session, guild_id, pkg.key):
-                continue
-            out.append((pkg.key, pkg.compiled_js, list(pkg.permissions or [])))
-    return out
+        rows = (await session.execute(select(p.key, p.manifest, p.origin))).all()
+        keys = [
+            key for key, manifest, origin in rows
+            if event_name in ((manifest or {}).get("event_handlers") or [])
+            and (origin or "local") == "local"  # event hooks are first-party only
+        ]
+        if not keys:
+            return []
+        enabled = await enabled_keys(session, guild_id)
+        found = (await session.execute(
+            select(p.key, p.compiled_js, p.permissions).where(
+                p.key.in_(enabled.intersection(keys)), func.coalesce(p.origin, "local") == "local",
+            )
+        )).all()
+    code = {key: (key, compiled, list(perms or [])) for key, compiled, perms in found}
+    return [code[key] for key in keys if key in code]
 
 
 async def _dispatch(guild: discord.Guild, event_name: str, ctx: dict) -> None:
