@@ -21,7 +21,7 @@ from collections import deque
 
 import discord
 from discord.ext import commands, tasks
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from bot.content import download_images, image_attachments, message_text
 from olisar.context import name_map
@@ -81,10 +81,12 @@ class SearchIndex(commands.Cog):
             try:
                 async with session_scope() as session:
                     kept = await session.scalar(
-                        select(SearchMessage.id).where(SearchMessage.message_id == message_id)
+                        select(SearchMessage.id)
+                        .join(Guild, Guild.id == SearchMessage.guild_id)
+                        .where(SearchMessage.message_id == message_id, Guild.approved.is_(True))
                     )
                 if kept is None:
-                    continue  # deleted, or its author asked to be forgotten
+                    continue  # deleted, its author forgotten, or the server no longer approved
                 message = await self.bot.get_partial_messageable(channel_id).fetch_message(message_id)
                 images = await download_images(message)
                 caption = await describe_images(images) if images else ""
@@ -179,9 +181,7 @@ class SearchIndex(commands.Cog):
                 new = await self._store_page(guild, channel, cursor, batch, done)
                 if new is None:
                     return total
-                if batch:
-                    # Over the whole page (incl. our own messages) so paging always progresses.
-                    cursor = min(m.id for m in batch)
+                cursor = min((m.id for m in batch), default=cursor)
                 added += len(new)
                 total += len(batch)
                 self._keep_images(channel_id, [m for m in batch if m.id in new], budget)
@@ -201,9 +201,22 @@ class SearchIndex(commands.Cog):
         transaction. Returns the ids added, or None, having done nothing, if the channel's
         place was changed while the page was being fetched: indexing was turned off, or a
         re-index sent it back to the start."""
+        # Over the whole page (incl. our own messages) so paging always progresses.
+        oldest = min((m.id for m in batch), default=cursor)
         async with session_scope() as session:
-            row = await session.get(GuildChannelInfo, channel.id)
-            if row is None or not row.index_enabled or row.last_indexed_message_id != cursor:
+            # First, because a write is what locks the database: nothing the page is checked
+            # against can change between here and the commit.
+            moved = await session.execute(
+                update(GuildChannelInfo)
+                .where(
+                    GuildChannelInfo.channel_id == channel.id,
+                    GuildChannelInfo.index_enabled.is_(True),
+                    GuildChannelInfo.last_indexed_message_id.is_not_distinct_from(cursor),
+                )
+                .values(last_indexed_message_id=oldest, backfill_done=done)
+                .execution_options(synchronize_session=False)
+            )
+            if not moved.rowcount:
                 return None
             new = await record_search_messages(
                 session,
@@ -218,10 +231,6 @@ class SearchIndex(commands.Cog):
                     if not (self.bot.user and m.author.id == self.bot.user.id)
                 ],
             )
-            if batch:
-                row.last_indexed_message_id = min(m.id for m in batch)
-            if done:
-                row.backfill_done = True
         return new
 
     def _keep_images(self, channel_id: int, messages: list, budget: list[int]) -> None:

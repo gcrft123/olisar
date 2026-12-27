@@ -7,6 +7,7 @@ background passes. Each has to keep exactly what its one-at-a-time version kept.
 from __future__ import annotations
 
 import asyncio
+import sqlite3
 import tempfile
 import unittest
 from collections import deque
@@ -24,6 +25,7 @@ from olisar.db import engine as engine_mod
 from olisar.db.engine import get_engine, pin_database, reset_engine, session_scope
 from olisar.db.models import (
     ChannelContextItem,
+    Guild,
     GuildChannelInfo,
     GuildFact,
     MemoryOptOut,
@@ -295,6 +297,31 @@ class Embedding(_Db):
         self.assertEqual(await self.scalar(text("SELECT count(*) FROM message_embedding")), 2)
 
 
+    async def test_a_vector_is_only_stored_for_the_text_it_was_made_from(self) -> None:
+        await self.add(3)
+
+        async def embed(texts):
+            async with session_scope() as s:
+                # The newest message goes, and another server's gets the row id it had.
+                await apply_delete(s, message_ids=[3])
+                s.add(Message(guild_id=7, channel_id=70, message_id=900, author_id=2, content="other"))
+                await apply_edit(s, message_id=1, content="edited")
+            return [vector(i) for i in range(len(texts))]
+
+        with patch.object(maintenance, "embed_documents", embed):
+            async with session_scope() as s:
+                self.assertEqual(await maintenance._embed_table(s, Message, "message_embedding"), (1, False))
+        self.assertEqual(await self.scalar(select(Message.id).where(Message.message_id == 900)), 3)
+        waiting = await self.all(select(Message.message_id).where(Message.embedded.is_(False)))
+        self.assertEqual(sorted(waiting), [1, 900])
+        self.assertEqual(await self.all(text("SELECT rowid FROM message_embedding")), [2])
+        await self.run_pass(paid=False)
+        self.assertEqual(await self.waiting(), 0)
+        self.assertEqual(
+            await self.scalar(text("SELECT guild_id FROM message_embedding WHERE rowid = 3")), 7
+        )
+
+
 class Passes(_Db):
     async def test_targets_overlap_up_to_the_limit_and_fail_alone(self) -> None:
         running = most = 0
@@ -452,7 +479,7 @@ class Backfill(_Db):
     async def test_images_are_put_aside_then_described_a_few_a_tick(self) -> None:
         pictured = {1_999, 1_998, 1_997, 1_996, 1_950, 1_800}  # 1,950 is the bot's own
         async with session_scope() as s:
-            s.add(UserProfile(user_id=1, guild_id=HOME))
+            s.add(Guild(id=HOME, name="g", approved=True))
         with patch.object(search_index, "image_attachments", lambda m: m.id in pictured):
             await self.walk(_Channel(CHANNEL, 2_000), budget=[4])
         self.assertEqual([m for _c, m in self.cog._images], [1_999, 1_998, 1_997, 1_996])
@@ -475,6 +502,35 @@ class Backfill(_Db):
             select(SearchMessage.message_id).where(SearchMessage.content.like("message%a red fox%"))
         )
         self.assertEqual(sorted(found), [1_996, 1_997, 1_999])
+
+        # A server sent back to waiting for approval spends nothing.
+        async with session_scope() as s:
+            (await s.get(Guild, HOME)).approved = False
+        self.cog._images.append((CHANNEL, 1_995))
+        fetch.reset_mock()
+        await self.cog._describe_waiting()
+        fetch.assert_not_awaited()
+
+    async def test_nothing_changes_between_the_check_and_the_write(self) -> None:
+        """A page being stored holds the database, so a re-index or a switched-off channel
+        lands wholly before it or wholly after."""
+        channel = _Channel(CHANNEL, 0)
+        real = search_index.record_search_messages
+
+        async def meddled(session, guild_id, messages):
+            con = sqlite3.connect(self.path, timeout=0)
+            try:
+                with self.assertRaisesRegex(sqlite3.OperationalError, "locked"):
+                    con.execute("UPDATE guild_channel_info SET index_enabled = 0")
+            finally:
+                con.close()
+            return await real(session, guild_id, messages)
+
+        batch = [m async for m in _Channel(CHANNEL, 5).history(limit=5, before=None)]
+        with patch.object(search_index, "record_search_messages", meddled):
+            new = await self.cog._store_page(NS(id=HOME), channel, None, batch, False)
+        self.assertEqual(new, {1, 2, 3, 4, 5})
+        self.assertIsNone(await self.cog._store_page(NS(id=HOME), channel, None, batch, False))
 
     async def test_a_backlog_estimate_goes_by_the_pace_it_runs_at(self) -> None:
         pages = search_index.PAGES_PER_TICK * search_index.CHANNELS_PER_TICK

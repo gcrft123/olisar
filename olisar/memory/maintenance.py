@@ -74,19 +74,37 @@ async def _embed_table(session: AsyncSession, model_cls, table: str) -> tuple[in
     ).all()
     if not rows:
         return 0, False
-    todo = [r for r in rows if _text_of(r).strip()]
-    if todo:
-        vectors = await embed_documents([_text_of(r) for r in todo])
-        await upsert_embeddings(session, table, [(r.id, vec) for r, vec in zip(todo, vectors)])
-    # Rows with nothing to embed are marked too, so they aren't scanned again. By id rather
-    # than row by row: one deleted while Gemini was answering would fail the whole batch.
-    await session.execute(
-        update(model_cls)
-        .where(model_cls.id.in_([r.id for r in rows]))
-        .values(embedded=True)
-        .execution_options(synchronize_session=False)
-    )
-    return len(todo), len(rows) == EMBED_BATCH
+    sent = {r.id: _text_of(r) for r in rows}
+    todo = [row_id for row_id, body in sent.items() if body.strip()]
+    vectors = await embed_documents([sent[row_id] for row_id in todo]) if todo else []
+
+    # Rows with nothing to embed are marked too, so they aren't scanned again. Marking comes
+    # first because a write is what locks the database, and what's in it has to be read again:
+    # while Gemini was answering, a row may have been edited, or deleted and its id given to a
+    # new one. A vector is only stored for the text it was made from; the rest wait for the
+    # next batch.
+    def mark(ids, embedded: bool):
+        return (
+            update(model_cls)
+            .where(model_cls.id.in_(ids))
+            .values(embedded=embedded)
+            .execution_options(synchronize_session=False)
+        )
+
+    await session.execute(mark(list(sent), True))
+    body = model_cls.summary if model_cls is ChannelSummary else model_cls.content
+    now = {
+        row_id: text or ""
+        for row_id, text in await session.execute(
+            select(model_cls.id, body).where(model_cls.id.in_(list(sent)))
+        )
+    }
+    changed = [row_id for row_id, text in now.items() if text != sent[row_id]]
+    if changed:
+        await session.execute(mark(changed, False))
+    kept = [(row_id, vec) for row_id, vec in zip(todo, vectors) if now.get(row_id) == sent[row_id]]
+    await upsert_embeddings(session, table, kept)
+    return len(kept), len(rows) == EMBED_BATCH
 
 
 async def _embed_backlog(model_cls, table: str) -> int:
