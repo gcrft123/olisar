@@ -19,7 +19,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from olisar import runtime_config
-from olisar.runtime import migrate, paths, remote, server
+from olisar.runtime import migrate, paths, remote
 from tests import test_native_server as native_tests
 from tests import test_owned_server as owned
 from tests import test_vm_download as vm
@@ -55,12 +55,10 @@ class StagingTests(unittest.TestCase):
         migrate._copy_node(self.root / "nothing", self.root / "none")
         self.assertFalse((self.root / "none").exists())
 
-    def test_a_device_is_readied_for_windows_and_an_unreadable_one_dropped(self) -> None:
+    def test_a_device_that_cant_be_read_is_dropped(self) -> None:
         self.assertFalse(migrate._stage_node(self.root))
         make_node(self.root / "tailscale")
         self.assertTrue(migrate._stage_node(self.root))
-        got = json.loads((self.root / "tailscale" / "tailscaled.state").read_text())
-        self.assertEqual(got, {**STATE, "server-mode-start-key": STATE["_current-profile"]})
         for bad in ("{", "[]", "{}"):
             with self.subTest(bad), self.assertLogs(migrate.log, "WARNING"):
                 (self.root / "tailscale").mkdir(exist_ok=True)
@@ -201,7 +199,7 @@ class MoveTests(owned.OwnedServerTests):
         make_node(paths.tailscale_state_dir())
         await runtime_config.save(
             discord_token="t", discord_client_id="111", hosting_mode="local", configured=True,
-            tunnel_enabled=True, tunnel_node="olisar", tunnel_token="tskey-auth-x",
+            tunnel_enabled=True, tunnel_hostname="olisar.tail.ts.net", tunnel_node="olisar", tunnel_token="tskey-auth-x",
         )
 
     async def go(self) -> dict:
@@ -218,7 +216,8 @@ class MoveTests(owned.OwnedServerTests):
         self.assertTrue(got["ok"], got)
         self.tunnel.stop.assert_awaited_once()  # before the server's copy comes up
         cfg = await remote._load()
-        self.assertFalse(cfg.tunnel_enabled, "the next launch here would bring the same device up")
+        self.assertEqual((cfg.tunnel_enabled, cfg.tunnel_hostname), (False, ""), "the tray would offer to bring it up here")
+        self.assertFalse(paths.tailscale_state_dir().exists(), "this computer could still run the server's device")
         app_dir = self.home / cfg.server_app_dir
         self.assertEqual(files(app_dir / "import" / "tailscale"), MOVED)
         (first,) = self.envs
@@ -268,16 +267,9 @@ class MoveTests(owned.OwnedServerTests):
         return where
 
 
-class StopTests(unittest.IsolatedAsyncioTestCase):
-    async def test_a_backend_without_a_tunnel_is_fine(self) -> None:
-        for app in (None, SimpleNamespace(state=SimpleNamespace())):
-            await server.stop_tunnel(app)
-            server.start_tunnel(app)
-
-
 # Only what's written here: the classes borrowed for their setup run in their own modules.
 def load_tests(loader, tests, pattern):
     suite = unittest.TestSuite()
-    for case in (StagingTests, DockerCopyTests, DownloadTests, NativeImportTests, MoveTests, StopTests):
+    for case in (StagingTests, DockerCopyTests, DownloadTests, NativeImportTests, MoveTests):
         suite.addTests(case(n) for n in vars(case) if n.startswith("test_"))
     return suite

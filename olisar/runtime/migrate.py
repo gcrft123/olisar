@@ -122,14 +122,11 @@ def _copy_node(src: Path, dest: Path) -> None:
 
 
 def _stage_node(staging: Path) -> bool:
-    """Whether ``staging`` holds a Tailscale device that can move, made ready for any system.
-    One that can't be read is dropped, and the bot joins as a new device."""
+    """Whether ``staging`` holds a Tailscale device that can move. One that can't be read, or
+    never finished joining, is dropped, and the bot joins as a new device."""
     node = staging / "tailscale"
     try:
-        state = json.loads((node / NODE_STATE).read_text("utf-8"))
-        # Tailscale looks for the profile to start with under another name on Windows.
-        state["server-mode-start-key"] = state["_current-profile"]
-        (node / NODE_STATE).write_text(json.dumps(state), "utf-8")
+        json.loads((node / NODE_STATE).read_text("utf-8"))["_current-profile"]
     except FileNotFoundError:
         return False
     except (OSError, ValueError, KeyError, TypeError):
@@ -414,7 +411,6 @@ async def _local_to_server(app, dest: Target, password: str, snap: dict) -> dict
     steps: list[str] = []
 
     # Quiesce the local writer so the WAL is flushed into the .db before copying.
-    published = await runtime_config.tunnel_enabled()
     await server.stop_bot(app)
     await server.stop_tunnel(app)
     await engine.reset_engine(local_db)
@@ -445,14 +441,16 @@ async def _local_to_server(app, dest: Target, password: str, snap: dict) -> dict
         left = await _undo(snap, dest, app_dir)
         with contextlib.suppress(Exception):
             await server.start_bot(app)
-        if published:
-            server.start_tunnel(app)
+        server.start_tunnel(app)
         return {"ok": False, "error": f"{exc}{left}", "log": "\n".join(steps)}
     finally:
         shutil.rmtree(staging, ignore_errors=True)
 
-    # The device is the server's now, so the next launch mustn't bring this copy of it up.
-    await runtime_config.save(tunnel_enabled=False)
+    # The device is the server's now. A copy left here could be started again, by the tray's
+    # switch or by setting the bot up afresh, and take the address from the server.
+    await runtime_config.save(tunnel_enabled=False, tunnel_hostname="")
+    if node:
+        shutil.rmtree(paths.tailscale_state_dir(), ignore_errors=True)
     steps.append("Done — the bot now runs on your server. The old local copy is kept as a backup.")
     return {"ok": True, "hosting_mode": "server", "host": dest.host, "log": "\n".join(steps)}
 
