@@ -84,16 +84,18 @@ class _Machine(asyncssh.SSHServer):
         return True
 
     def password_auth_supported(self) -> bool:
-        return self.test.asks == "password"
+        return self.test.asks in ("password", "windows")
 
     def validate_password(self, username: str, password: str) -> bool:
         self.test.passwords.append(password)
         return password == PASSWORD
 
     def kbdint_auth_supported(self) -> bool:
-        return self.test.asks == "kbdint"
+        return self.test.asks in ("kbdint", "windows")
 
     def get_kbdint_challenge(self, username, lang, submethods):
+        if self.test.asks == "windows":  # its sshd hangs up on anyone who picks this one
+            self.conn.abort()
         return "", "", "en-US", [("Password: ", False)]
 
     def validate_kbdint_response(self, username, responses) -> bool:
@@ -136,7 +138,7 @@ class OwnedServerTests(unittest.IsolatedAsyncioTestCase):
             "STUB_LOG": str(root / "calls.log"), "OLISAR_HEALTH_TIMEOUT": "10", "PASSWORD_FILE": str(root / "password"),
             "GROUP_FILE": str(self.group), "PROJECTS": str(self.projects), "PS_LOG": str(self.ps),
         }
-        self.asks = "password"  # how it takes a password: password | kbdint | "" (it doesn't)
+        self.asks = "password"  # how it takes a password: password | kbdint | windows | "" (it doesn't)
         self.takes_keys = True
         self.connections = 0
         self.commands: list[str] = []
@@ -228,7 +230,7 @@ class OwnedServerTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_password_adds_the_key_once(self) -> None:
         theirs = asyncssh.generate_private_key("ssh-ed25519").export_public_key().decode().strip()
-        for self.asks in ("password", "kbdint"):
+        for self.asks in ("password", "kbdint", "windows"):
             with self.subTest(self.asks):
                 self.keys.unlink(missing_ok=True)
                 self.keys.parent.mkdir(exist_ok=True)

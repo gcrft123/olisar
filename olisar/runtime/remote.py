@@ -421,7 +421,9 @@ async def _connect(server: Target, *, password: str = "", connect_timeout: float
                 # leave a `conn.run` waiting on the OS TCP timeout — tens of minutes, during which
                 # an automatic update holds the panel in "Updating…". Keepalives turn that into a
                 # raised ConnectionLost in about a minute.
-                keepalive_interval=KEEPALIVE_INTERVAL, keepalive_count_max=4, **port, **auth,
+                keepalive_interval=KEEPALIVE_INTERVAL, keepalive_count_max=4,
+                # Windows' SSH server offers keyboard-interactive and hangs up when it's used.
+                preferred_auth=("publickey", "password", "keyboard-interactive"), **port, **auth,
             )
         except asyncssh.PermissionDenied:
             return client, None
