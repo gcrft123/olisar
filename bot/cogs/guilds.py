@@ -73,6 +73,7 @@ class Guilds(commands.Cog):
             for row in (await session.scalars(select(Guild))).all():
                 row.active = row.id in present
         log.info("provisioned %d guild(s)", len(present))
+        self.bot.dispatch("provisioned")  # the members cog writes to the rows just made
         # Per-guild sync propagates instantly (global sync can take ~1h).
         await self.bot.command_sync.sync(approved)
 
