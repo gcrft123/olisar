@@ -14,6 +14,7 @@ Two things worth knowing:
 
 from __future__ import annotations
 
+import asyncio
 import math
 from collections import OrderedDict
 
@@ -32,7 +33,18 @@ from olisar.gemini.rate_limiter import (
     record_usage,
 )
 
-BATCH_SIZE = 50  # texts per request
+# How many of a minute's slots indexing leaves for live queries. A reply embeds its message
+# before it can recall anything, and indexing used to take the whole minute, so whoever spoke
+# next waited for it to pass.
+QUERY_SLOTS = 10
+# Texts per request. Two of these fit the free key's 100 a minute next to QUERY_SLOTS.
+BATCH_SIZE = 45
+
+# How long a query waits for a slot, and then for Google. Someone is waiting on the answer,
+# and every caller has something to fall back on, so a query that can't be embedded soon isn't
+# worth the wait: a cooldown lasts two minutes, and a full minute up to one.
+QUERY_MAX_WAIT = 2.0
+QUERY_TIMEOUT = 5.0
 
 
 def _normalize(values: list[float]) -> list[float]:
@@ -40,7 +52,12 @@ def _normalize(values: list[float]) -> list[float]:
     return [v / norm for v in values]
 
 
-async def _embed(texts: list[str], task_type: str) -> list[list[float]]:
+async def _embed(
+    texts: list[str], task_type: str, *,
+    max_wait: float | None = None, timeout: float | None = None, spare: int = 0,
+) -> list[list[float]]:
+    """``max_wait`` and ``spare`` are RateLimiter.acquire's; ``timeout`` is how long Google
+    gets to answer each request."""
     if not texts:
         return []
     model = settings.gemini_embed_model
@@ -53,15 +70,16 @@ async def _embed(texts: list[str], task_type: str) -> list[list[float]]:
     out: list[list[float]] = []
     for start in range(0, len(texts), BATCH_SIZE):
         batch = texts[start : start + BATCH_SIZE]
-        await get_rate_limiter().acquire(model, n=len(batch))
+        await get_rate_limiter().acquire(model, n=len(batch), max_wait=max_wait, spare=spare)
         try:
-            resp = await client.aio.models.embed_content(
-                model=model,
-                contents=batch,
-                config=types.EmbedContentConfig(
-                    task_type=task_type, output_dimensionality=settings.embed_dim
-                ),
-            )
+            async with asyncio.timeout(timeout):
+                resp = await client.aio.models.embed_content(
+                    model=model,
+                    contents=batch,
+                    config=types.EmbedContentConfig(
+                        task_type=task_type, output_dimensionality=settings.embed_dim
+                    ),
+                )
         except genai_errors.APIError as exc:
             # Unlike the chat path, embeddings have no fallback chain — one model. On a 429
             # we must PARK it (penalize → cooldown) so acquire() backs off, instead of
@@ -89,23 +107,31 @@ async def _embed(texts: list[str], task_type: str) -> list[list[float]]:
 
 async def embed_documents(texts: list[str]) -> list[list[float]]:
     """Embed stored content (messages, summaries, chunks) for retrieval."""
-    return await _embed(texts, "RETRIEVAL_DOCUMENT")
+    return await _embed(texts, "RETRIEVAL_DOCUMENT", spare=QUERY_SLOTS)
 
 
-# The last few query vectors, by text. Recall embeds every incoming message, and model
-# routing (olisar.routing) reads the same vector afterwards rather than paying a second
-# request for it.
-_QUERY_CACHE: OrderedDict[str, list[float]] = OrderedDict()
+# The last few query vectors, by model and text. Recall embeds every incoming message, and
+# model routing (olisar.routing) and a search for the same words read the same vector
+# afterwards rather than paying a second request for it.
+_QUERY_CACHE: OrderedDict[tuple[str, str], list[float]] = OrderedDict()
 _QUERY_CACHE_SIZE = 64
 
 
-async def embed_query(text: str) -> list[float]:
-    """Embed a single query string; returns one normalized vector."""
-    result = await _embed([text], "RETRIEVAL_QUERY")
+async def embed_query(text: str, *, max_wait: float = QUERY_MAX_WAIT) -> list[float]:
+    """Embed a single query string; returns one normalized vector.
+
+    Raises rather than keeping the caller waiting: RateLimitExceeded when the embedding model
+    can't take a request within ``max_wait`` seconds, TimeoutError when Google doesn't answer
+    within QUERY_TIMEOUT."""
+    key = (settings.gemini_embed_model, text)
+    cached = _QUERY_CACHE.get(key)
+    if cached is not None:
+        _QUERY_CACHE.move_to_end(key)
+        return cached
+    result = await _embed([text], "RETRIEVAL_QUERY", max_wait=max_wait, timeout=QUERY_TIMEOUT)
     vector = result[0] if result else []
     if vector:
-        _QUERY_CACHE[text] = vector
-        _QUERY_CACHE.move_to_end(text)
+        _QUERY_CACHE[key] = vector
         while len(_QUERY_CACHE) > _QUERY_CACHE_SIZE:
             _QUERY_CACHE.popitem(last=False)
     return vector
@@ -113,4 +139,4 @@ async def embed_query(text: str) -> list[float]:
 
 def cached_query_vector(text: str) -> list[float] | None:
     """The vector ``embed_query`` made for ``text`` recently, or None. Never asks Google."""
-    return _QUERY_CACHE.get(text)
+    return _QUERY_CACHE.get((settings.gemini_embed_model, text))

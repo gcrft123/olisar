@@ -108,6 +108,11 @@ async def recall(
         # Embed model over quota — degrade to non-semantic recall (persona/roles/recent)
         # rather than failing the whole reply. Matches the "still return what we have" intent.
         qvec = None
+    except Exception:
+        # Google slow or failing. The same goes: this used to throw away the glossary and
+        # the persona above along with the search.
+        log.warning("recall: couldn't embed the message", exc_info=True)
+        qvec = None
     if not qvec:
         log.info("recall: %s (no query vector)", ", ".join(used) or "nothing")
         return _memory_block(blocks)

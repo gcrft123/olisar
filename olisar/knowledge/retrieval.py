@@ -9,9 +9,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from olisar.db.models import KBChunk
 from olisar.gemini.embeddings import embed_query
+from olisar.gemini.rate_limiter import RateLimitExceeded
 from olisar.memory.vectors import knn
 
 log = logging.getLogger("olisar.knowledge")
+
+# How long the query_knowledge tool waits for the embedding model. Longer than recall does:
+# the person asked for something in the knowledge base, and nothing else can find it.
+SEARCH_MAX_WAIT = 10.0
+UNAVAILABLE = (
+    "The knowledge base can't be searched right now (rate limited). That says nothing about "
+    "what's in it: tell them you couldn't check, and that they can ask again later."
+)
 
 
 def _citation(chunk: KBChunk) -> str:
@@ -57,4 +66,9 @@ async def search_knowledge(
     session: AsyncSession, guild_id: int, query: str, k: int = 5
 ) -> str:
     """Embed a query and return matching KB chunks with citations (for the tool)."""
-    return await kb_block_from_qvec(session, guild_id, await embed_query(query), k=k)
+    try:
+        qvec = await embed_query(query, max_wait=SEARCH_MAX_WAIT)
+    except (RateLimitExceeded, TimeoutError) as exc:
+        log.info("knowledge base: not searched, %s", exc or "the embedding model timed out")
+        return UNAVAILABLE
+    return await kb_block_from_qvec(session, guild_id, qvec, k=k)

@@ -29,7 +29,7 @@ from olisar.db.models import (
     UserMemory,
     UserProfile,
 )
-from olisar.gemini.embeddings import embed_documents
+from olisar.gemini.embeddings import BATCH_SIZE, embed_documents
 from olisar.gemini.rate_limiter import RateLimitExceeded
 from olisar.memory.facts import extract_and_store_facts
 from olisar.memory.personas import maybe_build_user_persona
@@ -40,7 +40,7 @@ from olisar.memory.writer import estimate_tokens
 
 log = logging.getLogger("olisar.maintenance")
 
-EMBED_BATCH = 50
+EMBED_BATCH = BATCH_SIZE
 GLOSSARY_MINE_MIN_MESSAGES = 6
 GLOSSARY_MINE_BATCH = 200
 # Bounds for the operator-triggered (manual) glossary mines, so one console click stays
