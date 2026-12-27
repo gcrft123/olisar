@@ -326,28 +326,42 @@ class RateLimiter:
         self._cooldown_until[model] = time.monotonic() + seconds
         log.info("model %s parked for %.0fs after %s", model, seconds, reason)
 
-    async def acquire(self, model: str, n: int = 1) -> None:
+    async def acquire(
+        self, model: str, n: int = 1, *, headroom: int = 0, max_wait: float | None = None
+    ) -> None:
         """Block until `model` has ``n`` free slots, and take them. For single-model callers
         that can't fall back (embeddings, grounded search). Raises RateLimitExceeded rather
         than waiting for the daily reset, which can be most of a day away.
 
         ``n`` is for an embedding batch: Google counts each text in it as a request against
-        the per-minute and daily limits, so a batch of 50 takes 50 slots, not one."""
-        limit = rpm_for(model, self.paid)
+        the per-minute and daily limits, so a batch of 50 takes 50 slots, not one.
+
+        ``headroom`` leaves that many of the minute's slots for other callers: background
+        indexing passes it so a reply's own request still fits. ``max_wait`` raises
+        RateLimitExceeded instead of waiting longer than that many seconds, for a caller with
+        someone waiting on it."""
+        limit = max(1, rpm_for(model, self.paid) - headroom)
         n = max(1, min(n, limit))  # a batch bigger than a minute's slots waits for an empty minute
+        give_up = None if max_wait is None else time.monotonic() + max_wait
+
+        async def wait(seconds: float) -> None:
+            if give_up is not None and time.monotonic() + seconds > give_up:
+                raise RateLimitExceeded(model, "per-minute")
+            await asyncio.sleep(min(seconds, 5.0))
+
         while True:
             if self.spent_at(model) is not None and not self.claim_probe(model):
                 raise RateLimitExceeded(model, "daily")
             now = time.monotonic()
             cooldown = self._cooldown_until.get(model, 0.0)
             if now < cooldown:
-                await asyncio.sleep(min(cooldown - now, 5.0))
+                await wait(cooldown - now)
                 continue
             self._clean(model, now)
             dq = self._calls[model]
             if len(dq) + n > limit:
                 # Wait until enough of the oldest calls have aged out to make room.
-                await asyncio.sleep(max(60.0 - (now - dq[len(dq) + n - limit - 1]) + 0.05, 0.1))
+                await wait(max(60.0 - (now - dq[len(dq) + n - limit - 1]) + 0.05, 0.1))
                 continue
             stamp = time.monotonic()
             dq.extend([stamp] * n)
