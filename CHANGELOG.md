@@ -10,7 +10,7 @@ Everything Olisar does unasked ran on a fixed clock: a look for a conversation t
 
 [e6ad07a] — A reminder is delivered at the time it was set for, not up to 30 seconds after.
 
-[e6ad07a] — With several servers, joining a conversation or reacting in one no longer makes the others wait for another check.
+[9a3e5ed] — A reply held up by a slow model no longer stops Olisar joining conversations or reacting in its other servers until it's done.
 
 [e6ad07a] — Looking for something to join or react to takes one or two database queries however many servers and channels there are, where two servers of 12 channels took 32.
 
