@@ -8,7 +8,7 @@ source leaves behind, and which clock a schedule is measured from.
 
 from __future__ import annotations
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from olisar.db.models import KBChunk, KBSource, KBSourceType, KBStatus, utcnow
@@ -72,7 +72,8 @@ async def delete_source(session: AsyncSession, src: KBSource) -> int:
         await session.scalars(select(KBChunk.id).where(KBChunk.source_id == src.id))
     ).all()
     # The vectors live in a separate virtual table the cascade can't reach.
-    for cid in chunk_ids:
-        await delete_embedding(session, "kb_chunk_embedding", cid)
-    await session.delete(src)  # cascades to kb_chunk rows
+    await delete_embedding(session, "kb_chunk_embedding", *chunk_ids)
+    # In one statement, before the source: the ORM's cascade deletes them a row at a time.
+    await session.execute(delete(KBChunk).where(KBChunk.source_id == src.id))
+    await session.delete(src)
     return len(chunk_ids)
