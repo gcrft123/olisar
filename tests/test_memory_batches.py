@@ -10,7 +10,6 @@ import asyncio
 import sqlite3
 import tempfile
 import unittest
-from collections import deque
 from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace as NS
@@ -28,6 +27,7 @@ from olisar.db.models import (
     Guild,
     GuildChannelInfo,
     GuildFact,
+    ImageBacklog,
     MemoryOptOut,
     Message,
     SearchMessage,
@@ -38,7 +38,12 @@ from olisar.gemini.rate_limiter import RateLimiter, RateLimitExceeded
 from olisar.memory import maintenance
 from olisar.memory.facts import upsert_facts
 from olisar.memory.revisions import apply_delete, apply_edit
-from olisar.memory.writer import Indexable, record_search_message, record_search_messages
+from olisar.memory.writer import (
+    Indexable,
+    clear_search_index,
+    record_search_message,
+    record_search_messages,
+)
 from olisar.replay import preflight
 from scripts.init_db import create_schema
 
@@ -372,7 +377,7 @@ class _Channel(discord.TextChannel):
     def __init__(self, cid: int, count: int) -> None:
         self.id, self.name, self.count = cid, "general", count
         self.asked: list[int | None] = []
-        self.meanwhile = None
+        self.meanwhile, self.on = None, 2
 
     threads = []
 
@@ -383,7 +388,7 @@ class _Channel(discord.TextChannel):
     def history(self, *, limit, before):
         async def pages():
             self.asked.append(before.id if before else None)
-            if self.meanwhile and len(self.asked) == 2:
+            if self.meanwhile and len(self.asked) == self.on:
                 await self.meanwhile()
             top = before.id - 1 if before else self.count
             for mid in range(top, max(0, top - limit), -1):
@@ -399,7 +404,6 @@ class Backfill(_Db):
     async def asyncSetUp(self) -> None:
         await super().asyncSetUp()
         self.cog = search_index.SearchIndex.__new__(search_index.SearchIndex)
-        self.cog._images = deque()
         self.cog.bot = NS(user=NS(id=99))
         for p in (
             patch.object(search_index, "PAGE_GAP", 0),
@@ -482,7 +486,8 @@ class Backfill(_Db):
             s.add(Guild(id=HOME, name="g", approved=True))
         with patch.object(search_index, "image_attachments", lambda m: m.id in pictured):
             await self.walk(_Channel(CHANNEL, 2_000), budget=[4])
-        self.assertEqual([m for _c, m in self.cog._images], [1_999, 1_998, 1_997, 1_996])
+        waiting = select(ImageBacklog.message_id).order_by(ImageBacklog.message_id.desc())
+        self.assertEqual(await self.all(waiting), [1_999, 1_998, 1_997, 1_996])
 
         # One is deleted before its turn.
         async with session_scope() as s:
@@ -495,7 +500,7 @@ class Backfill(_Db):
         ):
             await self.cog._describe_waiting()
             self.assertEqual([c.args[0] for c in fetch.await_args_list], [1_999, 1_997])
-            self.assertEqual([m for _c, m in self.cog._images], [1_996])
+            self.assertEqual(await self.all(waiting), [1_996])
             await self.cog._describe_waiting()
             await self.cog._describe_waiting()
         found = await self.all(
@@ -506,10 +511,39 @@ class Backfill(_Db):
         # A server sent back to waiting for approval spends nothing.
         async with session_scope() as s:
             (await s.get(Guild, HOME)).approved = False
-        self.cog._images.append((CHANNEL, 1_995))
+            s.add(ImageBacklog(message_id=1_995, channel_id=CHANNEL))
         fetch.reset_mock()
         await self.cog._describe_waiting()
         fetch.assert_not_awaited()
+        self.assertEqual(await self.all(waiting), [1_995])
+
+    async def test_an_image_that_cant_be_described_isnt_tried_again(self) -> None:
+        async with session_scope() as s:
+            s.add_all([
+                Guild(id=HOME, name="g", approved=True),
+                SearchMessage(guild_id=HOME, channel_id=CHANNEL, message_id=5, author_id=1, content="cat.png"),
+                ImageBacklog(message_id=5, channel_id=CHANNEL),
+            ])
+        gone = discord.NotFound(NS(status=404, reason="gone"), "gone")
+        self.cog.bot.get_partial_messageable = lambda _c: NS(fetch_message=AsyncMock(side_effect=gone))
+        await self.cog._describe_waiting()
+        self.assertEqual(await self.all(select(ImageBacklog.message_id)), [])
+        self.assertEqual(await self.all(select(SearchMessage.content)), ["cat.png"])
+
+    async def test_clearing_the_index_partway_through_stays_cleared(self) -> None:
+        for fetches in (1, 2):  # during the channel's first page ever, and a later one
+            await self.change(last_indexed_message_id=None, backfill_done=False)
+            channel = _Channel(CHANNEL, 2_000)
+
+            async def clear() -> None:
+                async with session_scope() as s:
+                    await clear_search_index(s, HOME)
+
+            channel.meanwhile, channel.on = clear, fetches
+            await self.walk(channel)
+            self.assertEqual(len(channel.asked), fetches)
+            self.assertEqual(await self.place(), (None, True))
+            self.assertEqual(await self.scalar(select(func.count()).select_from(SearchMessage)), 0)
 
     async def test_nothing_changes_between_the_check_and_the_write(self) -> None:
         """A page being stored holds the database, so a re-index or a switched-off channel
@@ -528,9 +562,9 @@ class Backfill(_Db):
 
         batch = [m async for m in _Channel(CHANNEL, 5).history(limit=5, before=None)]
         with patch.object(search_index, "record_search_messages", meddled):
-            new = await self.cog._store_page(NS(id=HOME), channel, None, batch, False)
+            new = await self.cog._store_page(NS(id=HOME), channel, None, batch, False, [0])
         self.assertEqual(new, {1, 2, 3, 4, 5})
-        self.assertIsNone(await self.cog._store_page(NS(id=HOME), channel, None, batch, False))
+        self.assertIsNone(await self.cog._store_page(NS(id=HOME), channel, None, batch, False, [0]))
 
     async def test_a_backlog_estimate_goes_by_the_pace_it_runs_at(self) -> None:
         pages = search_index.PAGES_PER_TICK * search_index.CHANNELS_PER_TICK

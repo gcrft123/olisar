@@ -612,6 +612,18 @@ class SearchMessage(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class ImageBacklog(Base):
+    """A post from before Olisar was watching whose images are still to be described.
+    History is read much faster than images can be described, so the backfill notes these
+    with the page they were on and the search_index cog works through them. A row whose
+    message has left ``search_message`` is dropped."""
+
+    __tablename__ = "image_backlog"
+
+    message_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)  # Discord id
+    channel_id: Mapped[int] = mapped_column(BigInteger)
+
+
 # ─── Extensions ─────────────────────────────────────────────────────────────────
 
 
