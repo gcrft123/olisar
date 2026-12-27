@@ -39,6 +39,7 @@ from olisar.db.models import (
     snowflake_time,
 )
 from olisar.gemini.embeddings import embed_query
+from olisar.gemini.rate_limiter import RateLimitExceeded
 from olisar.memory.vectors import knn
 from olisar.message_links import ChannelFilter, message_link
 
@@ -483,6 +484,8 @@ async def search_messages(
     ):
         try:
             passes.append(await runner)
+        except RateLimitExceeded as exc:
+            log.info("searching without the vector pass: %s", exc)
         except Exception:
             log.exception("a search pass failed; continuing with the others")
 

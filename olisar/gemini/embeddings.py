@@ -96,7 +96,8 @@ async def _embed(texts: list[str], task_type: str, *, max_wait: float | None = N
                     await mark_spent(model, refusal.limit)
                     raise RateLimitExceeded(model, "daily") from exc
                 # With no other model to fall back to, rest it only as long as Google asks.
-                rest = min(COOLDOWN_SECONDS, max(5.0, _retry_after_seconds(exc) or COOLDOWN_SECONDS))
+                asked = _retry_after_seconds(exc)
+                rest = COOLDOWN_SECONDS if asked is None else min(COOLDOWN_SECONDS, max(5.0, asked))
                 get_rate_limiter().penalize(model, seconds=rest, reason="a rate limit (429)")
                 raise RateLimitExceeded(model, "rpm") from exc
             if querying and (getattr(exc, "code", None) or 0) >= 500:

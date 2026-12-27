@@ -110,6 +110,11 @@ class QueryWaitTests(unittest.IsolatedAsyncioTestCase):
         await self._refused_quickly()
         self.assertTrue(15 < self.limiter.back_in(MODEL) <= 20)
 
+    async def test_a_429_that_asks_for_no_wait_rests_it_briefly(self):
+        self.outcome = _error(429, "0s")
+        await self._refused_quickly()
+        self.assertLessEqual(self.limiter.back_in(MODEL), 5)
+
     async def test_a_429_without_a_delay_rests_it_as_before(self):
         self.outcome = _error(429)
         await self._refused_quickly()

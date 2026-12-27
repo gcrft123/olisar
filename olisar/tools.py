@@ -28,7 +28,7 @@ from olisar.db.models import (
 )
 from olisar.gemini.client import GroundingUnavailable, get_gemini
 from olisar.gemini.quota import quota_day
-from olisar.gemini.rate_limiter import get_rate_limiter
+from olisar.gemini.rate_limiter import RateLimitExceeded, get_rate_limiter
 from olisar.imaging import generate_image, is_configured as image_is_configured
 from olisar.knowledge.retrieval import search_knowledge
 from olisar.memory.retriever import recall
@@ -810,9 +810,15 @@ async def _dispatch(name: str, args: dict, ctx: ToolContext) -> str:
             )
 
         if name == "query_knowledge":
-            block = await search_knowledge(
-                ctx.session, ctx.cfg_guild, args.get("query", ""), k=5
-            )
+            try:
+                block = await search_knowledge(
+                    ctx.session, ctx.cfg_guild, args.get("query", ""), k=5
+                )
+            except RateLimitExceeded:
+                return (
+                    "The knowledge base can't be searched right now, because the model that "
+                    "searches it is busy. That doesn't mean it has nothing on this."
+                )
             return block or "Nothing found in the knowledge base."
 
         if name == "search_messages":
