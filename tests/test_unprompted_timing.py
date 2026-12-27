@@ -1,0 +1,263 @@
+"""Unprompted activity happens on time, and looking for it costs the same at any size.
+
+Run:  uv run python -m unittest tests.test_unprompted_timing -v
+
+The chime and reaction scans ran on 25 and 30 second clocks and reminders on a 30 second
+one, so a message waited 12 to 14 seconds on average past the age it could be judged at,
+and a reminder went out up to 30 seconds late. Each tick also asked the database about
+every channel of every server in turn: 32 statements for two servers of 12 channels, with
+nobody talking.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import tempfile
+import time
+import unittest
+from datetime import timedelta
+from pathlib import Path
+from types import SimpleNamespace as NS
+from unittest.mock import AsyncMock, patch
+
+from discord.ext import tasks
+from sqlalchemy import event, select
+
+import bot.cogs.proactive as proactive
+import bot.cogs.reminders as reminders
+from bot.replies import reply_pending
+from olisar.db import engine
+from olisar.db.engine import get_engine, session_scope
+from olisar.db.models import (
+    ChannelAllowlist,
+    ChannelMode,
+    Guild,
+    Message,
+    ProactivityConfig,
+    ProactivityLevel,
+    Reminder,
+    utcnow,
+)
+
+SERVERS, CHANNELS = 3, 4
+QUESTION, CHEER = "anyone know when the patch drops?", "gg we finally shipped it lol"
+
+
+class _DbCase(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self) -> None:
+        from scripts.init_db import create_schema
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        engine.pin_database(str(Path(tmp.name) / "bot.db"))
+        await create_schema()
+
+    async def asyncTearDown(self) -> None:
+        for path in list(engine._engines):
+            await engine.reset_engine(path)
+        engine.pin_database(None)
+
+    @contextlib.contextmanager
+    def _statements(self):
+        seen: list[str] = []
+
+        def capture(conn, cursor, statement, parameters, context, executemany):  # noqa: ANN001
+            seen.append(statement)
+
+        sync_engine = get_engine().sync_engine
+        event.listen(sync_engine, "before_cursor_execute", capture)
+        try:
+            yield seen
+        finally:
+            event.remove(sync_engine, "before_cursor_execute", capture)
+
+
+class ScanTimingTest(_DbCase):
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        async with session_scope() as s:
+            for g in range(1, SERVERS + 1):
+                s.add(Guild(id=g))
+                await s.flush()
+                s.add(ProactivityConfig(
+                    guild_id=g, enabled=True, level=ProactivityLevel.high,
+                    global_cooldown_sec=0, channel_cooldown_sec=0, user_cooldown_sec=0,
+                    reaction_enabled=True, reaction_cooldown_sec=0,
+                ))
+                for c in range(CHANNELS):
+                    s.add(ChannelAllowlist(guild_id=g, channel_id=g * 10 + c, mode=ChannelMode.both))
+        self.channel = NS(
+            fetch_message=AsyncMock(),
+            get_partial_message=lambda mid: NS(add_reaction=self.add_reaction),
+        )
+        self.add_reaction = AsyncMock()
+        with patch.object(tasks.Loop, "start"):
+            self.cog = proactive.Proactive(NS(
+                guilds=[NS(id=g) for g in range(1, SERVERS + 1)],
+                get_guild=lambda _gid: None, get_channel=lambda _cid: self.channel,
+            ))
+        self.classify = AsyncMock(return_value=(False, 0.0, ""))
+        self.pick = AsyncMock(return_value=None)
+        for name, stub in (("classify", self.classify), ("pick_reaction_emoji", self.pick)):
+            p = patch.object(proactive, name, stub)
+            p.start()
+            self.addCleanup(p.stop)
+
+    async def _post(self, message_id: int, channel_id: int, *, age: float, text: str = QUESTION,
+                    bot: bool = False) -> None:
+        async with session_scope() as s:
+            s.add(Message(
+                guild_id=channel_id // 10, channel_id=channel_id, message_id=message_id,
+                author_id=5, author_is_bot=bot, content=text,
+                created_at=utcnow() - timedelta(seconds=age),
+            ))
+
+    def _wait(self, wake: float) -> float:
+        return wake - time.monotonic()
+
+    async def test_a_quiet_scan_costs_the_same_however_many_servers(self) -> None:
+        await self._post(1, 20, age=5000)  # too old
+        with self._statements() as seen:
+            await self.cog._scan_once()
+            await self.cog._react_once()
+        self.assertEqual(len(seen), 2, seen)
+
+        for g in range(1, SERVERS + 1):
+            await self._post(g + 1, g * 10, age=2)  # too young to judge
+        with self._statements() as seen:
+            await self.cog._scan_once()
+            await self.cog._react_once()
+        self.assertEqual(len(seen), 4, seen)
+
+    async def test_a_server_with_it_off_is_never_looked_at(self) -> None:
+        async with session_scope() as s:
+            pconf = await s.get(ProactivityConfig, 1)
+            pconf.enabled = pconf.reaction_enabled = False
+        await self._post(1, 10, age=12)
+        with patch.object(self.cog, "_scan_guild", AsyncMock()) as scan_guild:
+            wait = self._wait(await self.cog._scan_once())
+        scan_guild.assert_not_awaited()
+        self.assertGreater(wait, 10.0)  # nor woken up for
+
+    async def test_it_wakes_when_the_message_is_old_enough(self) -> None:
+        await self._post(1, 10, age=11)
+        await self._post(2, 20, age=6)
+        wait = self._wait(await self.cog._scan_once())
+        self.classify.assert_not_awaited()
+        self.assertAlmostEqual(wait, 4.0, delta=0.5)
+
+    async def test_a_new_message_can_never_come_of_age_between_scans(self) -> None:
+        self.assertLessEqual(self._wait(await self.cog._scan_once()), proactive.MIN_AGE)
+        self.assertLessEqual(self._wait(await self.cog._react_once()), proactive.REACT_MIN_AGE)
+
+    async def test_every_server_gets_its_turn_in_one_scan(self) -> None:
+        for g in range(1, SERVERS + 1):
+            await self._post(g, g * 10, age=20)
+        self.classify.return_value = (True, 0.9, "open question")
+        with patch.object(self.cog, "_chime_in", AsyncMock(return_value=True)) as chime:
+            await self.cog._scan_once()
+        self.assertEqual(sorted(c.args[0] for c in chime.await_args_list), [1, 2, 3])
+
+    async def test_one_server_failing_leaves_the_rest_judged(self) -> None:
+        for g in range(1, SERVERS + 1):
+            await self._post(g, g * 10, age=20)
+        self.classify.side_effect = [RuntimeError("model call failed"), (False, 0, ""), (False, 0, "")]
+        with self.assertLogs("olisar.proactive", "ERROR"):
+            wait = self._wait(await self.cog._scan_once())
+        self.assertEqual(self.classify.await_count, 3)
+        self.assertGreater(wait, 1.0)
+
+    async def test_a_server_is_judged_no_more_often_than_before(self) -> None:
+        """Each classifier call comes off the day's quota, so scanning on time mustn't
+        turn into calling more often."""
+        await self._post(1, 10, age=20)
+        await self._post(2, 11, age=20)
+        await self.cog._scan_once()
+        self.assertEqual(self.classify.await_count, 1)
+        await self.cog._scan_once()
+        self.assertEqual(self.classify.await_count, 1)
+
+        self.cog._judged[1] -= proactive.JUDGE_SECONDS - 3
+        self.assertAlmostEqual(self._wait(await self.cog._scan_once()), 3.0, delta=0.5)
+        self.cog._judged[1] -= 3
+        await self.cog._scan_once()
+        self.assertEqual(self.classify.await_count, 2)
+
+    async def test_a_message_being_answered_is_left_for_later(self) -> None:
+        await self._post(1, 10, age=20)
+        with reply_pending(1):
+            await self.cog._scan_once()
+        self.classify.assert_not_awaited()
+        await self.cog._scan_once()
+        self.classify.assert_awaited_once()
+
+    async def test_a_bot_speaking_last_closes_the_channel(self) -> None:
+        await self._post(1, 10, age=20)
+        await self._post(2, 10, age=1, bot=True)
+        await self.cog._scan_once()
+        self.classify.assert_not_awaited()
+
+    async def test_a_reaction_takes_one_request_to_discord(self) -> None:
+        await self._post(1, 10, age=10, text=CHEER)
+        self.pick.return_value = "🎉"
+        await self.cog._react_once()
+        self.add_reaction.assert_awaited_once_with("🎉")
+        self.channel.fetch_message.assert_not_awaited()
+
+    async def test_a_failed_scan_backs_off(self) -> None:
+        with patch.object(self.cog, "_scan_once", AsyncMock(side_effect=RuntimeError("locked"))), \
+                patch.object(proactive.asyncio, "sleep", AsyncMock()) as sleep, \
+                self.assertLogs("olisar.proactive", "ERROR"):
+            await self.cog.scan.coro(self.cog)
+        self.assertAlmostEqual(sleep.await_args.args[0], proactive.RETRY_SECONDS, delta=0.5)
+
+
+class ReminderTimingTest(_DbCase):
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        with patch.object(tasks.Loop, "start"):
+            self.cog = reminders.Reminders(NS())
+        p = patch.object(self.cog, "_deliver", AsyncMock())
+        self.deliver = p.start()
+        self.addCleanup(p.stop)
+
+    async def _remind(self, *due_in: float, fired: bool = False) -> None:
+        async with session_scope() as s:
+            for d in due_in:
+                s.add(Reminder(guild_id=1, user_id=1, content="x", fired=fired,
+                               scheduled_at=utcnow() + timedelta(seconds=d)))
+
+    async def test_it_wakes_when_the_next_one_is_due(self) -> None:
+        await self._remind(-1, 3, 4, 900)
+        self.assertAlmostEqual(await self.cog._dispatch_due(), 3.0, delta=0.5)
+        self.deliver.assert_awaited_once()
+
+    async def test_only_what_was_due_is_marked_fired(self) -> None:
+        await self._remind(-1, 3)
+        await self.cog._dispatch_due()
+        async with session_scope() as s:
+            fired = (await s.scalars(select(Reminder.fired).order_by(Reminder.scheduled_at))).all()
+        self.assertEqual(fired, [True, False])
+
+    async def test_nothing_due_soon_checks_again_shortly(self) -> None:
+        await self._remind(900)
+        await self._remind(-5, fired=True)
+        self.assertAlmostEqual(await self.cog._dispatch_due(), reminders.TICK_SECONDS, delta=0.5)
+        self.deliver.assert_not_awaited()
+
+    async def test_a_backlog_goes_out_without_waiting(self) -> None:
+        await self._remind(*[-1] * (reminders.BATCH + 5))
+        self.assertEqual(await self.cog._dispatch_due(), 0.0)
+        self.assertGreater(await self.cog._dispatch_due(), 0.0)
+        self.assertEqual(self.deliver.await_count, reminders.BATCH + 5)
+
+    async def test_a_failure_backs_off(self) -> None:
+        with patch.object(self.cog, "_dispatch_due", AsyncMock(side_effect=RuntimeError("full"))), \
+                patch.object(reminders.asyncio, "sleep", AsyncMock()) as sleep, \
+                self.assertLogs("olisar.reminders", "ERROR"):
+            await self.cog.tick.coro(self.cog)
+        sleep.assert_awaited_once_with(reminders.RETRY_SECONDS)
+
+
+if __name__ == "__main__":
+    unittest.main()

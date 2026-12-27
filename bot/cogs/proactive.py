@@ -4,16 +4,23 @@ A background loop scans the latest un-answered message per eligible channel and
 runs the cheap→expensive cascade (gates → heuristic → classifier → reply). All
 the spam-control knobs live in `proactivity_config` (set via `/olisar proactive`).
 Cooldown/rate state is kept in-memory — resetting it on restart is harmless.
+
+A message is judged the moment it's old enough, not at the next tick of a fixed clock.
+Nothing can be judged before the minimum age, so a scan at least that often sees every
+message while it's still too young, and sleeps until exactly when it won't be.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
-from datetime import datetime, timezone
+from collections.abc import Awaitable, Callable
+from datetime import datetime, timedelta, timezone
 
 from discord.ext import commands, tasks
 from sqlalchemy import select
+from sqlalchemy.orm import InstrumentedAttribute
 
 from bot.access import member_allowed
 from bot.actions import BotActions, MessageActions
@@ -35,6 +42,7 @@ from olisar.db.models import (
     Message,
     ProactivityConfig,
     ProactivityLevel,
+    utcnow,
 )
 from olisar.pipeline import generate_reply
 from olisar.proactivity import (
@@ -52,15 +60,19 @@ from olisar.proactivity import (
 
 log = logging.getLogger("olisar.proactive")
 
-SCAN_SECONDS = 25
 MIN_AGE = 15.0   # let humans answer first
 MAX_AGE = 600.0  # don't resurrect stale messages
+# At most one classifier call per server this often. Judging on time finds more messages
+# than a fixed clock did, and each one judged is a request off the day's quota.
+JUDGE_SECONDS = 25.0
 
 # Passive reactions run on their own looser cadence: react faster (low stakes) and skip
 # the classifier entirely — `reaction_score` and the emoji picker are the gates.
-REACT_SCAN_SECONDS = 30
 REACT_MIN_AGE = 5.0
 REACT_MAX_AGE = 300.0
+REACT_JUDGE_SECONDS = 30.0  # as JUDGE_SECONDS, for the emoji picker
+
+RETRY_SECONDS = 25.0  # after a scan that failed
 
 
 def _age_seconds(dt: datetime) -> float:
@@ -77,10 +89,12 @@ class Proactive(commands.Cog):
         self._user_cooldown: dict[tuple[int, int], float] = {}  # per (guild, member)
         self._recent: dict[int, list[float]] = {}  # per-guild timestamps for the hourly cap
         self._last_considered: dict[int, int] = {}
+        self._judged: dict[int, float] = {}  # per-guild last classifier call (monotonic)
         # Separate state for the passive-reaction path so it never interferes with chiming.
         self._react_cooldown: dict[int, float] = {}      # per-channel
         self._react_recent: dict[int, list[float]] = {}  # per-guild, hourly cap
         self._react_considered: dict[int, int] = {}
+        self._react_judged: dict[int, float] = {}
         self.scan.start()
         self.react_scan.start()
 
@@ -88,28 +102,27 @@ class Proactive(commands.Cog):
         self.scan.cancel()
         self.react_scan.cancel()
 
-    @tasks.loop(seconds=SCAN_SECONDS)
+    @tasks.loop()
     async def scan(self) -> None:
         try:
-            await self._scan_once()
+            wake = await self._scan_once()
         except Exception:
             log.exception("proactive scan failed")
+            wake = time.monotonic() + RETRY_SECONDS
+        await asyncio.sleep(max(0.0, wake - time.monotonic()))
 
     @scan.before_loop
     async def _before(self) -> None:
         await self.bot.wait_until_ready()
 
-    @tasks.loop(seconds=REACT_SCAN_SECONDS)
+    @tasks.loop()
     async def react_scan(self) -> None:
         try:
-            for guild in list(self.bot.guilds):
-                try:
-                    if await self._scan_reactions_guild(guild.id):
-                        return  # at most one reaction per tick
-                except Exception:
-                    log.exception("reaction scan failed for guild %s", guild.id)
+            wake = await self._react_once()
         except Exception:
             log.exception("reaction scan failed")
+            wake = time.monotonic() + RETRY_SECONDS
+        await asyncio.sleep(max(0.0, wake - time.monotonic()))
 
     @react_scan.before_loop
     async def _before_react(self) -> None:
@@ -149,16 +162,99 @@ class Proactive(commands.Cog):
             ).all()
         )
 
-    async def _scan_once(self) -> None:
-        # Evaluate each guild the bot is in; chime in at most one per tick.
-        for guild in list(self.bot.guilds):
-            try:
-                if await self._scan_guild(guild.id):
-                    return
-            except Exception:
-                log.exception("proactive scan failed for guild %s", guild.id)
+    async def _scan_once(self) -> float:
+        """Chime in where it's worth it, at most once per guild. Returns when to scan next."""
+        return await self._scan_ready(
+            self._scan_guild, ProactivityConfig.enabled, considered=self._last_considered, judged=self._judged,
+            min_age=MIN_AGE, max_age=MAX_AGE, spacing=JUDGE_SECONDS,
+        )
 
-    async def _scan_guild(self, guild_id: int) -> bool:
+    async def _react_once(self) -> float:
+        """The same for reactions."""
+        return await self._scan_ready(
+            self._scan_reactions_guild, ProactivityConfig.reaction_enabled,
+            considered=self._react_considered, judged=self._react_judged,
+            min_age=REACT_MIN_AGE, max_age=REACT_MAX_AGE, spacing=REACT_JUDGE_SECONDS,
+        )
+
+    async def _scan_ready(
+        self,
+        scan_guild: Callable[[int, set[int]], Awaitable[bool]],
+        turned_on: InstrumentedAttribute[bool],
+        *,
+        considered: dict[int, int],
+        judged: dict[int, float],
+        min_age: float,
+        max_age: float,
+        spacing: float,
+    ) -> float:
+        """Run ``scan_guild`` on each guild with a message to judge, and return the
+        monotonic time of the next scan: when the next message comes of age or a guild's
+        ``spacing`` is up, and never more than ``min_age`` away."""
+        ready, ripens_in = await self._ready_channels(turned_on, considered, min_age, max_age)
+        wake = time.monotonic() + min(min_age, ripens_in)
+        for guild in list(self.bot.guilds):
+            channels = ready.get(guild.id)
+            if not channels:
+                continue
+            held_until = judged.get(guild.id, float("-inf")) + spacing
+            if time.monotonic() < held_until:
+                wake = min(wake, held_until)
+                continue
+            try:
+                await scan_guild(guild.id, channels)
+            except Exception:
+                log.exception("%s failed for guild %s", scan_guild.__name__, guild.id)
+        return wake
+
+    async def _ready_channels(
+        self,
+        turned_on: InstrumentedAttribute[bool],
+        considered: dict[int, int],
+        min_age: float,
+        max_age: float,
+    ) -> tuple[dict[int, set[int]], float]:
+        """The channels, by guild, whose newest message a member wrote between ``min_age``
+        and ``max_age`` ago and nobody has judged yet, plus the seconds until the next one
+        gets there. Only guilds with ``turned_on`` set count. Two queries for the whole
+        install, so a scan with nothing to do costs the same however many servers and
+        channels there are."""
+        async with session_scope() as session:
+            rows = (
+                await session.execute(
+                    select(
+                        Message.guild_id, Message.channel_id, Message.message_id,
+                        Message.author_is_bot, Message.created_at,
+                    )
+                    .where(Message.created_at >= utcnow() - timedelta(seconds=max_age))
+                    .order_by(Message.created_at.desc())
+                )
+            ).all()
+            guilds = (
+                set((await session.scalars(
+                    select(ProactivityConfig.guild_id).where(turned_on == True)  # noqa: E712
+                )).all())
+                if rows else set()
+            )
+        ready: dict[int, set[int]] = {}
+        ripens_in = float("inf")
+        seen: set[int] = set()
+        for guild_id, channel_id, message_id, is_bot, created_at in rows:
+            if guild_id not in guilds or channel_id in seen:
+                continue
+            seen.add(channel_id)
+            if is_bot or is_reply_pending(message_id) or message_id <= considered.get(channel_id, 0):
+                continue
+            age = _age_seconds(created_at)
+            if age < min_age:
+                ripens_in = min(ripens_in, min_age - age)
+            else:
+                ready.setdefault(guild_id, set()).add(channel_id)
+        return ready, ripens_in
+
+    async def _scan_guild(self, guild_id: int, ready: set[int] | None = None) -> bool:
+        """Judge one message in the guild, and chime in if it's worth it. ``ready`` limits
+        the channels looked at."""
         now = time.monotonic()
         recent = self._recent.setdefault(guild_id, [])
         recent[:] = [t for t in recent if now - t < 3600]
@@ -182,6 +278,8 @@ class Proactive(commands.Cog):
             conf_threshold = pconf.confidence_threshold
             threshold = level_threshold(pconf.level)
             for cid in await self._candidate_channels(session, guild_id, pconf):
+                if ready is not None and cid not in ready:
+                    continue
                 if now - self._channel_cooldown.get(cid, 0.0) < pconf.channel_cooldown_sec:
                     continue
                 # Two rows, not one: whether Olisar wrote the message directly above is
@@ -233,6 +331,7 @@ class Proactive(commands.Cog):
         # Olisar is judged as "should I carry this on", against a lowered bar: the
         # operator's threshold is set for interrupting other people's conversations, and
         # this isn't one. `relaxed_threshold` keeps a floor, so it's eased, not waived.
+        self._judged[guild_id] = time.monotonic()
         transcript = await self._transcript(cid, own=name)
         should, confidence, reason = await classify(
             transcript, follow_up=follow_up > 0, name=name
@@ -261,7 +360,7 @@ class Proactive(commands.Cog):
             return True
         return False
 
-    async def _scan_reactions_guild(self, guild_id: int) -> bool:
+    async def _scan_reactions_guild(self, guild_id: int, ready: set[int] | None = None) -> bool:
         """Looser, emoji-only path: find one fresh message worth a reaction, ask the
         model for a single emoji, and add it. No reply, no classifier."""
         now = time.monotonic()
@@ -281,6 +380,8 @@ class Proactive(commands.Cog):
             name = await persona_name(session, guild_id)
             threshold = pconf.reaction_threshold
             for cid in await self._candidate_channels(session, guild_id, pconf):
+                if ready is not None and cid not in ready:
+                    continue
                 if now - self._react_cooldown.get(cid, 0.0) < pconf.reaction_cooldown_sec:
                     continue
                 latest = await session.scalar(
@@ -313,6 +414,7 @@ class Proactive(commands.Cog):
             return False
         cid, msg_id = candidate
 
+        self._react_judged[guild_id] = time.monotonic()
         emoji = await pick_reaction_emoji(await self._transcript(cid, own=name), name=name)
         if not emoji:
             return False
@@ -320,8 +422,7 @@ class Proactive(commands.Cog):
         if channel is None:
             return False
         try:
-            msg = await channel.fetch_message(msg_id)
-            await msg.add_reaction(emoji)
+            await channel.get_partial_message(msg_id).add_reaction(emoji)
         except Exception:
             log.info("couldn't add reaction %s in ch=%s", emoji, cid)
             return False

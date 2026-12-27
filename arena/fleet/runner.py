@@ -65,7 +65,7 @@ _ROSTER_SYNC_TIMEOUT = 105.0
 
 # Lines Olisar logs when its model chain has nothing left to try. Free-tier Gemini is
 # ~10 RPM per model, and the reply path competes with Olisar's own background work —
-# embedding, summaries, glossary mining, and a proactivity classifier that scans every 25s.
+# embedding, summaries, glossary mining, and a proactivity classifier that runs up to every 25s.
 _STARVED_MARKERS = ("parked for", "RateLimitExceeded", "no model available")
 # …except a model that was parked because Google retired it. That is a 404 on a chain entry
 # that needs deleting, not evidence the quota ran out, and it is logged on every startup —
@@ -223,7 +223,7 @@ class LiveRunner:
                 # Reactions get swept once at the end over every emulator message, not
                 # just the beat that was waited on. A reaction is invisible to the
                 # `after=` poll (it changes a message already behind the cursor), and the
-                # passive-reaction path picks its target on its own 30s loop — so the
+                # passive-reaction path picks its target on its own loop — so the
                 # message it lands on is usually not the one anybody was watching.
                 for turn in [t for t in run.turns if not t.is_olisar and t.message_id]:
                     await self._collect_reactions(
