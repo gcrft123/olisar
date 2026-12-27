@@ -2,6 +2,24 @@
 
 Some replies Olisar meant as two messages went out as one, with an emoji pressed against the next word: "forgot you were the expert on yellow dustballs 💀could swear nyx had that same ugly tint lately". Nothing was dropping a break. Gemini reads the parts of a turn run together, so each reply Olisar had sent in pieces came back to it in the history as one glued line, and it wrote new replies the same way. Members' lines in the history were glued the same way, speaker into speaker.
 
+Opening the desktop app showed nothing for about four seconds. The window waited for the backend, the backend loaded every library a bot might need before it answered anything, and the bots then started one after another. Quitting waited on each part in turn too. The window now opens first and the rest happens behind it, at the same time where it can.
+
+### Changed
+
+[1326080] — The desktop app opens its window as soon as it launches, and shows the console in it once the backend is ready.
+
+[1326080] — If the backend can't start, the app says so in one dialog and closes.
+
+[07909fa] — Bots start and stop at the same time instead of one after another.
+
+[07909fa] — A bot that crashes after running for at least five minutes restarts right away. One that crashes sooner still waits, a little longer each time.
+
+[07909fa] — Quitting no longer waits for a request that's held for a bot that hasn't finished starting.
+
+[9d9bc1b] — Discord, Gemini and SSH libraries load when something first needs them, so the console answers before they do.
+
+[2693e08] — Starting a bot whose database and built-in extensions are already up to date skips the work of checking them in full.
+
 ### Fixed
 
 [9e328c5] — Olisar's earlier replies reach the model with a break between their messages, and members' lines with a line break between them.
