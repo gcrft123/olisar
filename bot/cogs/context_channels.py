@@ -31,7 +31,6 @@ from olisar.db.models import (
     CONTEXT_MODES,
     GuildChannelInfo,
     GuildRole,
-    utcnow,
 )
 from olisar.memory.channels import FEED_KEEP, RESOURCE_KEEP, replace_context_items
 
@@ -85,7 +84,6 @@ class ContextChannels(commands.Cog):
                     row.topic = topic
                     row.position = ch.position
                     row.kind = kind
-                    row.updated_at = utcnow()
             # Drop text/forum channels that no longer exist; never drop thread rows.
             for cid, row in existing.items():
                 if row.kind != "thread" and cid not in live_ids:
@@ -123,7 +121,6 @@ class ContextChannels(commands.Cog):
                     row.name = role.name
                     row.color = color
                     row.position = role.position
-                    row.updated_at = utcnow()
             for rid, row in existing.items():
                 if rid not in live_ids:
                     await session.delete(row)
@@ -179,13 +176,15 @@ class ContextChannels(commands.Cog):
 
     @tasks.loop(seconds=90)
     async def tick(self) -> None:
-        for guild in self.bot.guilds:
-            try:
-                await self._sync_roster(guild)
-                await self._sync_roles(guild)
-                await self._sync_snapshots(guild)
-            except Exception:
-                log.exception("context-channels tick failed for guild %s", guild.id)
+        # Every server's channels and roles, which discord.py already has, before anything
+        # that waits on Discord. A server that's down has none: syncing it would drop its rows.
+        guilds = [guild for guild in self.bot.guilds if not guild.unavailable]
+        for sync in (self._sync_roster, self._sync_roles, self._sync_snapshots):
+            for guild in guilds:
+                try:
+                    await sync(guild)
+                except Exception:
+                    log.exception("context-channels tick failed for guild %s", guild.id)
 
     @tick.before_loop
     async def _before(self) -> None:
