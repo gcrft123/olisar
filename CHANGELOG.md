@@ -2,6 +2,26 @@
 
 Some replies Olisar meant as two messages went out as one, with an emoji pressed against the next word: "forgot you were the expert on yellow dustballs 💀could swear nyx had that same ugly tint lately". Nothing was dropping a break. Gemini reads the parts of a turn run together, so each reply Olisar had sent in pieces came back to it in the history as one glued line, and it wrote new replies the same way. Members' lines in the history were glued the same way, speaker into speaker.
 
+On a large server, looking things up in memory took longer with every message stored. Finding old messages by meaning compared the question with every one of them, for each search and before each reply. Summaries and member impressions read a channel's or member's whole history to find the messages they needed. Olisar's part of making a memory replay stopped the rest of the bot while it counted. History was read at a slow fixed rate, and with billing on, messages waiting to be indexed by meaning used little of the key's limit.
+
+### Changed
+
+[6d13ea5] — On servers with more than about 8,000 remembered messages, finding old messages by meaning narrows them down with a short code per message first, cutting a search of 350,000 messages from 228 ms to 38 ms and what Olisar looks up before each reply from 270 ms to 46 ms.
+
+[6d13ea5] — The first start after updating builds those codes once (11 seconds for 400,000 messages), and the database grows by about a third.
+
+[2325de3] — On a server with 400,000 messages, Olisar's part of making a memory replay, leaving out the wait for Gemini, takes 4 seconds instead of 18 and no longer pauses the rest of the bot for up to a second and a half at a time.
+
+[40cdf94] — Summaries and member impressions find their messages without reading a channel's or member's whole history, which takes an impression's lookup from 70 ms to 2 ms.
+
+[77e906d] — Indexing a server's history reads up to 6,000 messages a minute instead of 600.
+
+[77e906d] — Images in old posts are described after the posts are indexed, at the same rate as before, and any still waiting are skipped if the bot restarts.
+
+[fbec6d4] — A bulk delete removes all its messages' vectors together, and an edit event that doesn't change the message isn't written.
+
+[ef37123] — With billing on, a backlog of messages waiting to be indexed by meaning is worked through up to ten times faster, keeping half of each minute's limit for replies.
+
 ### Fixed
 
 [9e328c5] — Olisar's earlier replies reach the model with a break between their messages, and members' lines with a line break between them.
@@ -9,6 +29,12 @@ Some replies Olisar meant as two messages went out as one, with an emoji pressed
 [5bab206] — A reply with an emoji run straight into a word is sent as two messages, split at the emoji.
 
 [7aa31c8] — A welcome message no longer prints a new member's username inside mention brackets, as in "welcome to rni <@xachilles1x>". Text an extension gets from the model shows a mention the model made up from a name as the plain name.
+
+[77e906d] — Re-indexing a channel, or turning its indexing off, while its history is being read is no longer overwritten by the page in progress.
+
+[ef37123] — Deleting a message while its batch of 50 is being indexed by meaning no longer makes the whole batch fail and get paid for again.
+
+[6f89c85] — Messages stored before keyword search existed are added to it at startup.
 
 ## [2.1] — 2026-11-11
 
