@@ -62,6 +62,8 @@ func main() {
 	}
 	defer ln.Close()
 
+	go greetRelays(lc.Status, pinger(lc))
+
 	if u := publicURL(srv); u != "" {
 		fmt.Printf("OLISAR_FUNNEL_URL=%s\n", u)
 		go certs.warm(strings.TrimPrefix(u, "https://"), func(ctx context.Context, domain string) error {
