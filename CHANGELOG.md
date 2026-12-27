@@ -2,6 +2,30 @@
 
 Some replies Olisar meant as two messages went out as one, with an emoji pressed against the next word: "forgot you were the expert on yellow dustballs 💀could swear nyx had that same ugly tint lately". Nothing was dropping a break. Gemini reads the parts of a turn run together, so each reply Olisar had sent in pieces came back to it in the history as one glued line, and it wrote new replies the same way. Members' lines in the history were glued the same way, speaker into speaker.
 
+The console and the bot share one process and one SQLite file, so a console page that reads every message to count them also holds up the bot. On a test server with 400,000 indexed messages and 3,000 members, 34 of the console's requests took 2.5 s one after another and now take 0.8 s. The slowest pages gained the most, and small requests take about a third less.
+
+Clearing a server's or a channel's search index, or re-indexing, kept the bot from saving messages until it finished, and a message that waits more than 5 seconds is dropped.
+
+### Changed
+
+[0c5a1f7] — A database query takes one trip to SQLite's thread instead of four, and one that only reads no longer ends with a commit and a rollback. This applies to the bot as well as the console.
+
+[7988561] — Message counts come from new indexes. The Knowledge page's channel list takes 52 ms instead of 227 ms, a member's own overview in the member portal 28 ms instead of 101 ms, and opening the memory replay 165 ms instead of 524 ms.
+
+[7988561] — The first start after updating builds those indexes, which takes a second or two per few hundred thousand messages. The database file grows by about a quarter.
+
+[fdecb2b] — The sign-in check on every console request is one query.
+
+[6693e5f] — The Members page's data takes 165 ms instead of 546 ms, and usage totals 6 ms instead of 42 ms.
+
+[6693e5f] — The knowledge source list is one query however many sources there are.
+
+[402293c] — The console asks the marketplace about six installed extensions at a time. With ten installed, the check takes 147 ms instead of 754 ms.
+
+[5b45a8e] — Docs, Usage, Developer, the member portal and the server panel load just after the console starts, or when one is opened.
+
+[fc366c8] — Icon styles the console never shows are left out of it. With the change above, its first download is 181 kB instead of 313 kB, and it opens in 537 ms instead of 666 ms over a 20 Mbps connection.
+
 ### Fixed
 
 [9e328c5] — Olisar's earlier replies reach the model with a break between their messages, and members' lines with a line break between them.
@@ -9,6 +33,10 @@ Some replies Olisar meant as two messages went out as one, with an emoji pressed
 [5bab206] — A reply with an emoji run straight into a word is sent as two messages, split at the emoji.
 
 [7aa31c8] — A welcome message no longer prints a new member's username inside mention brackets, as in "welcome to rni <@xachilles1x>". Text an extension gets from the model shows a mention the model made up from a name as the plain name.
+
+[f03a43e] — Clearing a search index or re-indexing deletes in batches, and the bot saves messages in between. Clearing 340,000 messages takes 10 s instead of 4 s, and the longest a save waited in testing was 0.6 s instead of 3.8 s.
+
+[7eecbd1] — A message posted during a clear is kept.
 
 ## [2.1] — 2026-11-11
 
