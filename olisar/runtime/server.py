@@ -429,19 +429,22 @@ async def serve_instance(
     engine.pin_database(db_path)
     settings.database_path = db_path  # for the few places that read it directly
 
+    from olisar import sandbox
+    from olisar.sandbox import transpile
+
+    # Loading the compiler is most of a start's own work, and it has a thread to itself, so
+    # it runs alongside the database setup.
+    transpile_check = asyncio.create_task(asyncio.to_thread(transpile.self_check))
+
     await _init_database()
     await _apply_runtime_config()
     vec_ok = await _self_check()
-
-    from olisar import sandbox
 
     sandbox_ok = sandbox.self_check()  # the #2 packaging risk: the QuickJS extension VM
     if not sandbox_ok:
         log.error("extension sandbox self-check FAILED — SDK extensions (incl. built-ins) won't run")
 
-    from olisar.sandbox import transpile
-
-    transpile_ok = transpile.self_check()  # vendored TS compiler — needed to author/import
+    transpile_ok = await transpile_check  # vendored TS compiler — needed to author/import
     if not transpile_ok:
         log.error("transpile self-check FAILED — authoring/importing extensions won't work")
 

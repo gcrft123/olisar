@@ -13,14 +13,17 @@ single-file, type-stripping transform (no type-checking, no module resolution), 
 exactly the SDK's shape: authors ``import`` nothing and call the global ``defineExtension``.
 
 QuickJS contexts are thread-affine, so all work runs on one dedicated worker thread; the
-9 MB compiler is parsed once and the context is reused across transpiles.
+compiler (the parts of the 9 MB file that ``transpileModule`` uses, see ``_compiler_script``)
+is parsed once and the context is reused across transpiles.
 """
 
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import logging
+import re
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -65,8 +68,33 @@ _local = threading.local()
 _RECYCLE_AFTER = 200
 
 
+# typescript.js is one function wrapped around sections, each headed by its source path.
+_WRAPPER_OPEN = 'var ts = {}; ((module) => {\n"use strict";\n'
+_WRAPPER_CLOSE = "\n})({ get exports()"
+# What transpileModule runs: the compiler, and the three service files it borrows from.
+# Everything else (the language service, refactorings, tsserver) is the editor's.
+_SECTIONS = (
+    "// src/compiler/", "// src/services/utilities.ts\n", "// src/services/transpile.ts\n",
+    "// src/services/services.ts\n",
+)
+
+
 class TranspileError(Exception):
     """The source could not be transpiled (a syntax error, or the compiler failed)."""
+
+
+def _compiler_script(vendored: str) -> str:
+    """The vendored compiler as a plain script holding only the sections a transpile needs.
+
+    Loading the file as shipped takes QuickJS about five times as long. It looks a name up by
+    walking the enclosing function's variables one at a time, and the wrapper function has
+    thousands of them; at the top level of a script they're globals, which are hashed."""
+    start = vendored.index(_WRAPPER_OPEN) + len(_WRAPPER_OPEN)
+    body = vendored[start:vendored.rindex(_WRAPPER_CLOSE)]
+    helpers, *sections = re.split(r"^(?=// src/)", body, flags=re.MULTILINE)
+    kept = "".join(s for s in sections if s.startswith(_SECTIONS))
+    names = "transpileModule, flattenDiagnosticMessageText, ScriptTarget, ModuleKind"
+    return f'"use strict";\n{helpers}{kept}\nvar ts = {{ {names} }};\n'
 
 
 def _context() -> quickjs.Context:
@@ -83,7 +111,7 @@ def _context() -> quickjs.Context:
         # some ordinary extensions. Give it generous headroom (well under the mem cap).
         ctx.set_max_stack_size(16 * 1024 * 1024)
         try:
-            ctx.eval(_TS_PATH.read_text(encoding="utf-8"))
+            ctx.eval(_compiler_script(_TS_PATH.read_text(encoding="utf-8")))
         except Exception as exc:  # pragma: no cover - only on a corrupt vendor file
             raise TranspileError(f"failed to load the TypeScript compiler: {exc}") from exc
         _local.ctx = ctx
@@ -110,6 +138,8 @@ _TRANSFORM = (
 )
 
 
+# An install transpiles the bundle its preview just did, and a save the source it validated.
+@functools.lru_cache(maxsize=16)
 def _do(source: str) -> str:
     ctx = _context()
     try:
