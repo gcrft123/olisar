@@ -20,7 +20,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import insert, select
 
 from api.auth import deps
 from api.auth.sessions import COOKIE_NAME, create_session, sign_sid
@@ -205,7 +205,8 @@ class _Case(unittest.IsolatedAsyncioTestCase):
                 UserProfile(user_id=QUIET, guild_id=HOME, display_name="quiet", search_opt_out=True),
                 UserProfile(user_id=OKAPI, guild_id=HOME, display_name="okapi"),
             ])
-            s.add_all(history())
+            # One statement: added as objects they go in a row at a time, which took most of each test.
+            await s.execute(insert(SearchMessage), [{k: v for k, v in vars(row).items() if k != "_sa_instance_state"} for row in history()])
             # Olisar's first reply, to juniper.
             ask_at = BOT_JOINED + timedelta(hours=1)
             s.add(Message(guild_id=HOME, channel_id=GENERAL, message_id=sf(ask_at, 7), author_id=JUNIPER,
