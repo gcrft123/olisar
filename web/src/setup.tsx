@@ -743,7 +743,7 @@ export function SetupWizard(
                 <li>Click <strong>Enable remote access</strong>. The first time, Tailscale may ask you to turn on <strong>Funnel</strong> for your tailnet: follow the link in the message, then press Enable again.</li>
               </ol>
               <div className="tunnel-help-note">
-                Your dashboard then lives at a stable <code>https://…ts.net</code> address. Other admins just open it and sign in with Discord; they don't need Tailscale themselves.
+                Your console then lives at a stable <code>https://…ts.net</code> address. Other admins just open it and sign in with Discord; they don't need Tailscale themselves.
               </div>
             </div>
             <Field label="Tailscale auth key" desc="Stored on this machine and only ever handed to Tailscale.">
@@ -751,7 +751,7 @@ export function SetupWizard(
                 onChange={(v) => { setTunnelAuthKey(v); setTunnelDone(false); if (flagged === 's-ts') setFlagged(null) }}
                 placeholder="tskey-auth-…" mono />
             </Field>
-            <Field label="Device name (optional)" desc="Becomes the first part of your dashboard's web address.">
+            <Field label="Device name (optional)" desc="Becomes the first part of your console's web address.">
               <Text value={tunnelNode} onChange={(v) => { setTunnelNode(v); setTunnelDone(false) }} placeholder="olisar" mono />
             </Field>
             <div className="onb-act-row">
@@ -904,7 +904,7 @@ export function SetupWizard(
             <Glide className="deploy-rest" at={`${mode}|${source}`}>
             <Field label="Tailscale auth key" desc={sharing
               ? <>A new Tailscale key is needed per bot. Create one: {A('https://login.tailscale.com/admin/settings/keys', 'Tailscale → Settings → Keys')}.</>
-              : <>Gives your server a dashboard address without needing a domain. Create a reusable key at {A('https://login.tailscale.com/admin/settings/keys', 'Tailscale → Settings → Keys')}.</>}>
+              : <>Gives your server a console address without needing a domain. Create a reusable key at {A('https://login.tailscale.com/admin/settings/keys', 'Tailscale → Settings → Keys')}.</>}>
               <Text field="s-ts2" invalid={flagged === 's-ts2'} value={tunnelAuthKey}
                 onChange={edit('s-ts2', setTunnelAuthKey)} placeholder="tskey-auth-…" mono />
             </Field>
