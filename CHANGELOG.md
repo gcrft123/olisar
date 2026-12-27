@@ -2,6 +2,30 @@
 
 Some replies Olisar meant as two messages went out as one, with an emoji pressed against the next word: "forgot you were the expert on yellow dustballs 💀could swear nyx had that same ugly tint lately". Nothing was dropping a break. Gemini reads the parts of a turn run together, so each reply Olisar had sent in pieces came back to it in the history as one glued line, and it wrote new replies the same way. Members' lines in the history were glued the same way, speaker into speaker.
 
+Some replies took a minute or two because they were stuck behind something other than the model writing them. A reply's memory search waited in the same queue as background indexing, 59 seconds in a test with 99 messages being indexed, and longer after Google had turned the embedding model away. A Gemini model that never answered held a reply for a minute, and the next message waited on the same model again. Large photos went to Gemini as posted: a 4.5 MB one took 7.2 seconds to get an answer about, against 2.4 shrunk, with the same text read from it. The connection to Google was dropped between most replies too, and a request on a new one takes 217 ms against 69. When nothing is stalled, a reply takes about as long as it did, because nearly all of that time is the model writing.
+
+### Changed
+
+[d68e4b5] — A reply waits about a second for the embedding model to have room and up to 5 seconds for its answer, then goes ahead without searching memory by meaning.
+
+[d68e4b5] — On a free key, background indexing leaves 10 of the embedding model's 100 requests a minute for replies.
+
+[d68e4b5] — After Google turns the embedding model away, Olisar skips it for as long as Google asks, between 5 seconds and 2 minutes, instead of always 2 minutes.
+
+[d68e4b5] — A memory search for text Olisar embedded recently works even while the embedding model is out.
+
+[f6a9774] — If a model hasn't responded to a reply in 15 seconds (30 for Gemini Pro), Olisar asks the next model too and uses the first answer.
+
+[f6a9774] — A model that loses that way, or hasn't answered after a minute, is skipped for 2 minutes instead of 15 seconds.
+
+[f6a9774] — The check on whether a message is addressed to Olisar gives each model at most 5 seconds.
+
+[8af4b81] — The connection to Google stays open for 3 minutes while idle between requests instead of closing after 15 seconds.
+
+[1dc1c6b] — Images over 1 MB are shrunk before they're sent to Gemini, to 2,048 pixels on the longest side for most photos.
+
+[1dc1c6b] — The images on one message are downloaded at the same time instead of one after another.
+
 ### Fixed
 
 [9e328c5] — Olisar's earlier replies reach the model with a break between their messages, and members' lines with a line break between them.
@@ -9,6 +33,8 @@ Some replies Olisar meant as two messages went out as one, with an emoji pressed
 [5bab206] — A reply with an emoji run straight into a word is sent as two messages, split at the emoji.
 
 [7aa31c8] — A welcome message no longer prints a new member's username inside mention brackets, as in "welcome to rni <@xachilles1x>". Text an extension gets from the model shows a mention the model made up from a name as the plain name.
+
+[a122129] — Olisar no longer waits 5 seconds and then forgets that a model is used up for the day when Google says so while a reply is saving its data.
 
 ## [2.1] — 2026-11-11
 
