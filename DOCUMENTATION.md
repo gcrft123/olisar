@@ -1952,7 +1952,7 @@ The **Message search index** card at the top of the Knowledge tab shows how many
 | **Clear index**, or `/olisar clear-index` | Erases this server's index and stops reading history. New messages are still indexed. To confirm in the console, type `clear index` |
 | **not indexed** on a channel's row on the Channels tab | Erases that channel and its threads from the index when you save, and stops indexing it. Setting it back to **indexed** reads its history again |
 
-Olisar reads history at about 600 messages a minute, shared by every server on the install, so a large server's history can take hours. Messages posted while Olisar was offline aren't indexed until you press **Re-index all**.
+Olisar reads history at up to 6,000 messages a minute, and up to 1,500 from any one channel. Every server on the install shares that, and a million messages take about three hours. Messages posted while Olisar was offline aren't indexed until you press **Re-index all**.
 
 #### Edits and deletes
 
@@ -2026,7 +2026,7 @@ When a message that addresses Olisar has images in it, Olisar sees them along wi
 
 Every image a member uploads to an indexed channel gets a one- or two-sentence description, including any text, usernames, links or logos visible in it. The description is added to the stored message, so a later search for "the screenshot with the 30k error" finds it. Channels set to `off` count too, since indexing doesn't depend on a channel's mode, and each image is described once.
 
-Older images are described while Olisar reads back through history, at about three a minute. When the Gemini models that write descriptions are busy, Olisar skips the image, and only its file name is searchable.
+Older images are described after the posts they're in are searchable, at about three a minute, and not every image in a long history gets one. If Olisar restarts, the ones still waiting are skipped. When the Gemini models that write descriptions are busy, Olisar skips the image, and only its file name is searchable.
 
 Descriptions use your Gemini quota and show as **Image** in the by-feature breakdown on the Usage tab. To stop them in a channel, set it to **not indexed** on the Channels tab, which also takes the channel out of search. See [Memory & search](#memory--search) for the index.
 
