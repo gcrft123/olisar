@@ -114,6 +114,7 @@ class BotSupervisor:
         await publish_bot_running(True)
 
     async def _run(self, token: str) -> None:
+        await asyncio.to_thread(_load_bot_libraries)
         from bot.client import OlisarBot
 
         bot = self._bot = OlisarBot()
@@ -185,6 +186,18 @@ class BotSupervisor:
         """Stop and re-start the bot — used when the token/target guild changes."""
         await self.stop()
         await self.start()
+
+
+def _load_bot_libraries() -> None:
+    """Import what a bot needs and the console doesn't (see ``olisar.lazy``), so the first
+    reply doesn't wait on it. On a thread, because it's most of a second's work and the console
+    is already being served by then. Only other people's packages: they never import ours, so
+    this can't meet the event loop halfway through one of our own import cycles."""
+    import discord.ext.commands  # noqa: F401
+    import google.genai  # noqa: F401
+    import google.genai.errors  # noqa: F401
+    import google.genai.types  # noqa: F401
+    import PIL.Image  # noqa: F401
 
 
 async def _resolve_token() -> str:
