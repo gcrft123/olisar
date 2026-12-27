@@ -370,6 +370,7 @@ async def store_embeddings(
     embedded: a row that has gone since, or whose id now belongs to other text (SQLite hands
     a deleted row's id out again), is skipped and stays marked as it was."""
     assert table in VECTOR_TABLES, f"unknown vector table {table!r}"
+    assert table != CODED_TABLE, "this doesn't write message codes; use upsert_embeddings"
     if not items:
         return
     parent = VECTOR_TABLES[table]

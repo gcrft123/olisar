@@ -301,6 +301,7 @@ class GeminiClient:
         # it every reply pays a full round trip (and up to a minute queued behind the
         # rate limiter) to rediscover the same refusal.
         self._grounding_blocked_until: datetime | None = None
+        self._closing: set[asyncio.Task] = set()
 
     @property
     def grounding_blocked_until(self) -> datetime | None:
@@ -339,8 +340,14 @@ class GeminiClient:
         old, self._session = self._session, None
         if old is None or old.closed:
             return
-        loop = asyncio.get_running_loop()
-        loop.call_later(_OLD_SESSION_GRACE, lambda: loop.create_task(old.close()))
+
+        async def close() -> None:
+            await asyncio.sleep(_OLD_SESSION_GRACE)
+            await old.close()
+
+        task = asyncio.create_task(close(), name="olisar-old-gemini-session")
+        self._closing.add(task)  # the loop alone wouldn't keep it from being collected
+        task.add_done_callback(self._closing.discard)
 
     async def aclose(self) -> None:
         """Close the connections to Google. The next request opens new ones."""
