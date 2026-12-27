@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import random
+import time
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
@@ -214,6 +215,8 @@ class _Composing:
 
     def __init__(self, channel: discord.abc.Messageable) -> None:
         self.channel = channel
+        # How long the indicator had been up without a break when it was last taken down.
+        self.typed = 0.0
         self._paused = False
         self._changed = asyncio.Event()
 
@@ -238,8 +241,12 @@ class _Composing:
                 await self._await_change()
             with contextlib.suppress(Exception):  # an indicator is never worth an exception
                 async with self.channel.typing():
-                    while not self._paused:
-                        await self._await_change()
+                    up_since = time.monotonic()
+                    try:
+                        while not self._paused:
+                            await self._await_change()
+                    finally:
+                        self.typed = time.monotonic() - up_since
 
 
 # The reply currently being composed in this task, so a nested tool call can quiet the
@@ -262,20 +269,21 @@ def typing_paused() -> Iterator[None]:
 
 
 @asynccontextmanager
-async def composing(channel: discord.abc.Messageable) -> AsyncIterator[None]:
+async def composing(channel: discord.abc.Messageable) -> AsyncIterator[_Composing]:
     """Think in silence, and only raise the typing indicator if it's taking a while.
 
     Wrapping the whole generation in ``channel.typing()`` tied the indicator to model
     latency, so a four-word answer landed after six seconds of typing. Staying quiet first
     is both truer to how someone reads before they answer and leaves the actual typing time
     to :func:`send_paced` — while a slow answer still brings the indicator up, so the
-    channel doesn't look dead.
+    channel doesn't look dead. Hand that one's ``typed`` to :func:`send_paced`, which would
+    otherwise type the whole reply again after it.
     """
     state = _Composing(channel)
     token = _composing.set(state)
     task = asyncio.create_task(state.run(QUIET_THINKING))
     try:
-        yield
+        yield state
     finally:
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError, Exception):
@@ -311,11 +319,14 @@ async def send_paced(
     reply_to: discord.Message | None = None,
     view: discord.ui.View | None = None,
     split: bool = True,
+    typed: float = 0.0,
 ) -> list[discord.Message]:
     """Send a reply the way a person sends one: as the one to three messages the model
     asked for with ``SPLIT_MARKER`` or a line break, each preceded by a typing indicator
     held for about as long as that message would take to type. ``split=False`` sends it as
-    one message, for text the operator wrote (``Reply.canned``).
+    one message, for text the operator wrote (``Reply.canned``). ``typed`` is how many
+    seconds the indicator was already up while the reply was being written; they come off
+    the first message's.
 
     Only the first message carries the reply reference and only the last carries the view,
     matching :func:`send_reply` — a turn is one utterance however many bubbles it arrives in.
@@ -325,7 +336,9 @@ async def send_paced(
     for i, piece in enumerate(pieces):
         if i:
             await asyncio.sleep(random.uniform(*BREAK_PAUSE))
-        await _pace(channel, typing_seconds(piece))
+        seconds = typing_seconds(piece) - (typed if i == 0 else 0.0)
+        if seconds > 0:
+            await _pace(channel, seconds)
         sent += await send_reply(
             channel,
             piece,

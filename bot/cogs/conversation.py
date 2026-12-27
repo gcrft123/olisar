@@ -227,7 +227,7 @@ class Conversation(commands.Cog):
         # Compose in silence (see `composing`), then hand the finished text to `send_paced`,
         # which does the typing — the indicator should track what got written, not how long
         # the model took to write it.
-        async with composing(message.channel):
+        async with composing(message.channel) as draft:
             async with session_scope() as session:
                 # Recall needs the message embedded, so that starts while Discord is asked
                 # for the images Olisar will look at and the message this one replies to
@@ -292,6 +292,7 @@ class Conversation(commands.Cog):
             reply_to=anchor_for(self.bot, message),
             view=report_view(report_url),
             split=not reply.canned,
+            typed=draft.typed,
         )
 
         if stores:
