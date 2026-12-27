@@ -2,6 +2,28 @@
 
 Some replies Olisar meant as two messages went out as one, with an emoji pressed against the next word: "forgot you were the expert on yellow dustballs 💀could swear nyx had that same ugly tint lately". Nothing was dropping a break. Gemini reads the parts of a turn run together, so each reply Olisar had sent in pieces came back to it in the history as one glued line, and it wrote new replies the same way. Members' lines in the history were glued the same way, speaker into speaker.
 
+Extensions stalled whenever a few members left a modal or a button prompt open. A slash command that's waiting for an answer holds a sandbox worker for up to 15 minutes, and every extension shared the same four. Slash commands have workers of their own now, so a waiting one can't hold up tools, buttons or events. The rest of an extension's time went mostly to work done again on every run, request and refresh, or left until someone was waiting for it, and Olisar now does that work once or ahead of time. Every run still gets a new sandbox, and every address an extension fetches is still checked.
+
+### Changed
+
+[6f576c3] — The TypeScript compiler that builds extensions loads in about half the time (508 ms to 260 ms), because Olisar loads only the part that converts code.
+
+[6f576c3] — Olisar loads the compiler alongside the database when it starts.
+
+[6f576c3] — Installing or saving an extension no longer compiles the same source twice.
+
+[5dd0936] — A small extension tool runs in 0.25 ms instead of 1 ms, because its sandbox is prepared ahead of time.
+
+[5dd0936] — A sandbox process starts in half the time, 60 ms instead of 120 ms.
+
+[ce2b7f1] — `host.fetch` no longer repeats 13 ms of TLS setup for every request, and a run that fetches from the same host several times reuses its connection.
+
+[04cfcbc] — Refreshing the list of extensions rebuilds only the ones that changed, which takes about half as long with 24 extensions.
+
+[04cfcbc] — Olisar finds the extensions that handle an event without reading the code of the others.
+
+[e2430b7] — The console's installed and published lists check the marketplace ten extensions at a time instead of one, so 24 extensions take 0.29 s instead of 2.3 s when each answer takes 80 ms.
+
 ### Fixed
 
 [9e328c5] — Olisar's earlier replies reach the model with a break between their messages, and members' lines with a line break between them.
@@ -9,6 +31,8 @@ Some replies Olisar meant as two messages went out as one, with an emoji pressed
 [5bab206] — A reply with an emoji run straight into a word is sent as two messages, split at the emoji.
 
 [7aa31c8] — A welcome message no longer prints a new member's username inside mention brackets, as in "welcome to rni <@xachilles1x>". Text an extension gets from the model shows a mention the model made up from a name as the plain name.
+
+[18fa074] — A tool call no longer waits for members to close their modals, since slash commands run on eight workers separate from tools, buttons and events.
 
 ## [2.1] — 2026-11-11
 
