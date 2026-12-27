@@ -561,7 +561,11 @@ async def mark_spent(model: str, limit: int | None = None, *, key: str | None = 
 
     ``key`` is the fingerprint (``key_id``) of the key the refused request went out with,
     by default the one in use. A refusal for a key that has since been replaced is
-    recorded but parks nothing."""
+    recorded but parks nothing.
+
+    Like record_usage, the record waits for the caller's ``session_scope`` to end. Written
+    inside it, it sat out busy_timeout (5 seconds) behind the caller's own write lock, then
+    failed, and the refusal was lost."""
     limiter = get_rate_limiter()
     kid = key if key is not None else limiter.key
     now = datetime.now(timezone.utc)
@@ -576,6 +580,16 @@ async def mark_spent(model: str, limit: int | None = None, *, key: str | None = 
                 model, f" (Google's limit: {limit})" if limit else "",
                 next_reset(now).isoformat(timespec="minutes"),
             )
+
+    async def record() -> None:
+        await _record_spent(model, limit, kid, now)
+
+    if not after_session_scope(record):
+        await record()
+
+
+async def _record_spent(model: str, limit: int | None, kid: str | None, now: datetime) -> None:
+    limiter = get_rate_limiter()
     day = quota_day(now)
     try:
         async with session_scope() as session:
