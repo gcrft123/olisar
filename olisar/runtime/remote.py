@@ -2175,7 +2175,10 @@ class _Linux:
             "cp /in/olisar.db /v/olisar.db; rm -rf /v/kb_uploads; "
             "if [ -d /in/kb_uploads ]; then cp -a /in/kb_uploads /v/kb_uploads; fi; "
             f"if [ -f /in/tailscale/{NODE_STATE} ]; then rm -rf /v/tailscale; mv /in/tailscale /v/tailscale; fi; "
-            "chmod -R a+rwX /v'",
+            "chmod -R a+rwX /v; "
+            # Tailscale only starts on a folder that's its own user's and nobody else's, and
+            # the volume belongs to that user. What was uploaded belongs to this SSH account.
+            "if [ -d /v/tailscale ]; then chown -R $(stat -c %u:%g /v) /v/tailscale; chmod -R u+rwX,go= /v/tailscale; fi'",
             timeout=600,
         )
         await _run(conn, f"cd ~/{app_dir} && dk compose up -d", timeout=180)

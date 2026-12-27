@@ -9,6 +9,7 @@ the console's address, its Discord redirect and everyone's bookmarks point at th
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import tempfile
@@ -89,7 +90,14 @@ class DockerCopyTests(unittest.IsolatedAsyncioTestCase):
             await step(None, "olisar")
         (body,) = [re.search(r"sh -c '(set -e.*)'$", c)[1] for c in ran if "sh -c 'set -e" in c]
         body = re.sub(r"(?<![\w/$])/(v|in|out)\b", lambda m: str(self.root / m[1]), body)
-        subprocess.run(["sh", "-c", body], check=True)
+        # Not root here, and a Mac's stat has other options, so these two only say what they'd do.
+        stubs = self.root / "bin"
+        stubs.mkdir(exist_ok=True)
+        for name, does in (("stat", "echo 10001:10001"), ("chown", 'echo "$*" >> "$CHOWNED"')):
+            (stubs / name).write_text(f"#!/bin/sh\n{does}\n")
+            (stubs / name).chmod(0o755)
+        env = {**os.environ, "PATH": f"{stubs}:{os.environ['PATH']}", "CHOWNED": str(self.root / "chowned")}
+        subprocess.run(["sh", "-c", body], check=True, env=env)
 
     async def test_out_of_the_volume(self) -> None:
         make_node(self.root / "v" / "tailscale")
@@ -115,6 +123,11 @@ class DockerCopyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(files(self.root / "v" / "tailscale"), MOVED)
         self.assertEqual(json.loads((self.root / "v" / "tailscale" / "tailscaled.state").read_text()), STATE)
         self.assertFalse((self.root / "in" / "tailscale").exists(), "its keys were left lying around")
+        # Tailscale won't start on a folder it can't make its own.
+        node = self.root / "v" / "tailscale"
+        self.assertEqual((self.root / "chowned").read_text().splitlines()[-1], f"-R 10001:10001 {node}")
+        self.assertEqual({oct(p.stat().st_mode & 0o777) for p in (node, node / "certs")}, {"0o700"})
+        self.assertEqual({oct((node / f).stat().st_mode & 0o777) for f in MOVED}, {"0o600"})
 
 
 class DownloadTests(vm.ExportTests):
