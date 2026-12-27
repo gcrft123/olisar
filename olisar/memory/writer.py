@@ -25,6 +25,7 @@ from olisar.db.models import (
     snowflake_time,
     utcnow,
 )
+from olisar.memory.purge import purge_existing
 
 
 def _paused(pause_until) -> bool:
@@ -64,49 +65,44 @@ def _channel_and_threads(guild_id: int, channel_id: int):
 async def delete_channel_index(session: AsyncSession, guild_id: int, channel_id: int) -> int:
     """Drop a channel's (and its threads') rows from the search index, and halt the
     backfill for them. Returns the number of indexed messages removed. The FTS AFTER
-    DELETE trigger drops the corresponding search terms automatically."""
+    DELETE trigger drops the corresponding search terms automatically.
+
+    Commits ``session``: the halt goes first, then the rows in batches, so the bot can keep
+    storing messages while a big channel is cleared."""
     ids = list((await session.scalars(_channel_and_threads(guild_id, channel_id))).all())
     if channel_id not in ids:
         ids.append(channel_id)
-    removed = await session.scalar(
-        select(func.count())
-        .select_from(SearchMessage)
-        .where(SearchMessage.guild_id == guild_id, SearchMessage.channel_id.in_(ids))
-    ) or 0
-    await session.execute(
-        delete(SearchMessage).where(
-            SearchMessage.guild_id == guild_id, SearchMessage.channel_id.in_(ids)
-        )
-    )
     await session.execute(
         update(GuildChannelInfo)
         .where(GuildChannelInfo.channel_id.in_(ids))
         .values(backfill_done=True, last_indexed_message_id=None)
     )
-    return removed
+    await session.commit()
+    return await purge_existing(
+        session, SearchMessage, SearchMessage.guild_id == guild_id, SearchMessage.channel_id.in_(ids)
+    )
 
 
 async def clear_search_index(session: AsyncSession, guild_id: int) -> int:
     """Wipe the entire server-wide search index for a guild and halt all backfill
     (so it doesn't immediately re-crawl). Live indexing of new posts continues — use
     the per-channel "not indexed" toggle to stop that. ``/olisar reindex`` rebuilds it.
-    Returns the number of indexed messages removed."""
-    removed = await session.scalar(
-        select(func.count()).select_from(SearchMessage).where(SearchMessage.guild_id == guild_id)
-    ) or 0
-    await session.execute(delete(SearchMessage).where(SearchMessage.guild_id == guild_id))
+    Returns the number of indexed messages removed. Commits ``session``, like
+    delete_channel_index."""
     await session.execute(
         update(GuildChannelInfo)
         .where(GuildChannelInfo.guild_id == guild_id)
         .values(backfill_done=True, last_indexed_message_id=None)
     )
-    return removed
+    await session.commit()
+    return await purge_existing(session, SearchMessage, SearchMessage.guild_id == guild_id)
 
 
 async def rearm_search_index(session: AsyncSession, guild_id: int) -> int:
     """Re-walk every indexed channel's history into the search index (the console's
     **Re-index all**). Rows update in place, keyed by message id, so this is safe to run
-    anytime. Returns how many channels were queued."""
+    anytime. Returns how many channels were queued. Commits ``session``, like
+    delete_channel_index."""
     # Only channels that are actually in the index. Ones set to "not indexed" stay halted
     # (re-enabling one re-arms it via reindex_channel).
     result = await session.execute(
@@ -119,7 +115,8 @@ async def rearm_search_index(session: AsyncSession, guild_id: int) -> int:
     )
     # DMs are their own category: clearing their rows makes the DM backfill pass rebuild
     # them from the message table, since Discord can't page DM history.
-    await session.execute(delete(SearchMessage).where(SearchMessage.guild_id == 0))
+    await session.commit()
+    await purge_existing(session, SearchMessage, SearchMessage.guild_id == 0)
     return result.rowcount or 0
 
 

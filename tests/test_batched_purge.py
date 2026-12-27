@@ -16,13 +16,16 @@ journal_size_limit and truncated once a big purge is over.
 
 from __future__ import annotations
 
+import contextlib
 import os
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 from sqlalchemy import event, func, select, text
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from olisar import runtime_config, runtime_keys
 from olisar.db import engine
@@ -31,6 +34,7 @@ from olisar.db.models import GuildChannelInfo, Message, SearchMessage, UserMemor
 from olisar.guild_setup import ensure_guild_defaults
 from olisar.memory import purge
 from olisar.memory.vectors import upsert_embedding
+from olisar.memory.writer import clear_search_index, delete_channel_index, rearm_search_index
 
 HOME, OTHER = 1001, 2002
 MEMBER, SOMEONE = 7, 8
@@ -53,9 +57,10 @@ class BatchedPurgeTests(unittest.IsolatedAsyncioTestCase):
             await ensure_guild_defaults(s, OTHER, name="Other")
             s.add(GuildChannelInfo(channel_id=50, guild_id=HOME, name="general"))
         self._next = 1
-        batch = patch.object(purge, "PURGE_BATCH", BATCH)
-        batch.start()
-        self.addCleanup(batch.stop)
+        for size in ("PURGE_BATCH", "ID_SPAN"):
+            batch = patch.object(purge, size, BATCH)
+            batch.start()
+            self.addCleanup(batch.stop)
 
     async def asyncTearDown(self) -> None:
         for path in list(engine._engines):
@@ -184,6 +189,51 @@ class BatchedPurgeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self._count("SELECT count(*) FROM user_memory_embedding"), 4)
         self.assertEqual(await self._orphans(), (0, 0))
         self.assertTrue(channel.backfill_done)
+
+    async def test_clearing_the_search_index_lets_the_bot_write_between_batches(self):
+        for clear, guild, args in (
+            (clear_search_index, HOME, (HOME,)),
+            (delete_channel_index, HOME, (HOME, 50)),
+            (rearm_search_index, 0, (HOME,)),  # queues a rebuild of the DMs, which are guild 0
+        ):
+            with self.subTest(clear=clear.__name__):
+                await self._seed(OTHER, MEMBER, 2)
+                await self._seed(guild, MEMBER, 10)  # the newest rows, whose ids SQLite reuses
+                arrived: list[int] = []
+                halted: list[bool] = []
+                commit = AsyncSession.commit
+
+                async def commit_then_a_message_arrives(session):
+                    await commit(session)
+                    # Another connection, not waiting: the clear can't be holding the lock.
+                    with contextlib.closing(sqlite3.connect(self.path, timeout=0)) as bot:
+                        halted.append(bool(bot.execute(
+                            "SELECT backfill_done FROM guild_channel_info").fetchone()[0]))
+                        arrived.append(self._next)
+                        self._next += 1
+                        bot.execute(
+                            "INSERT INTO search_message (guild_id, channel_id, channel_name,"
+                            " message_id, author_id, author_name, content, created_at)"
+                            " VALUES (?, 50, '', ?, ?, '', 'new', '2026-01-01')",
+                            (guild, arrived[-1], MEMBER))
+                        bot.commit()
+
+                with patch.object(AsyncSession, "commit", commit_then_a_message_arrives):
+                    async with session_scope() as s:
+                        await clear(s, *args)
+                self.assertGreaterEqual(len(arrived), 4)
+                if clear is not rearm_search_index:
+                    self.assertTrue(all(halted))
+                async with session_scope() as s:
+                    left = list(await s.scalars(
+                        select(SearchMessage.message_id).where(SearchMessage.guild_id == guild)
+                        .order_by(SearchMessage.message_id)))
+                    others = await s.scalar(select(func.count()).select_from(SearchMessage)
+                                            .where(SearchMessage.guild_id == OTHER))
+                    # Posted before the first look at what's there: cleared like the rest.
+                    self.assertEqual(left, arrived[1:])
+                    self.assertGreaterEqual(others, 2)
+                    await s.execute(text("DELETE FROM search_message"))
 
     async def test_the_wal_is_capped_and_truncated_after_a_big_purge(self):
         async with get_engine().connect() as conn:
