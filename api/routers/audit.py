@@ -109,14 +109,14 @@ async def list_audit(
         actor_ids = {int(r.actor) for r in rows if r.actor and r.actor.isdigit()}
         names: dict[str, str] = {}
         if actor_ids:
-            profiles = (
-                await session.scalars(
-                    select(UserProfile).where(UserProfile.user_id.in_(actor_ids))
-                )
-            ).all()
-            for pr in profiles:
-                if pr.display_name:
-                    names.setdefault(str(pr.user_id), pr.display_name)
+            profiles = await session.execute(
+                select(UserProfile.user_id, UserProfile.display_name)
+                .where(UserProfile.user_id.in_(actor_ids))
+                .order_by(UserProfile.id)
+            )
+            for user_id, display_name in profiles:
+                if display_name:
+                    names.setdefault(str(user_id), display_name)
 
     entries = []
     for r in rows:

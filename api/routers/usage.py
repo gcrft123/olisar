@@ -153,25 +153,25 @@ async def live(
     tier = await _tier()
     async with session_scope() as session:
         month_rows = (
-            await session.scalars(
-                select(GeminiUsage).where(GeminiUsage.day >= spend.month_start(day))
+            await session.execute(
+                select(GeminiUsage.__table__).where(GeminiUsage.day >= spend.month_start(day))
             )
         ).all()
         rows = [r for r in month_rows if r.day == day]
+        # Each model's newest named limit. SQLite takes the other columns of a max() from
+        # the row that holds it.
         named = (
             await session.execute(
-                select(GeminiUsage.model, GeminiUsage.quota_limit)
+                select(GeminiUsage.model, GeminiUsage.quota_limit, func.max(GeminiUsage.day))
                 .where(GeminiUsage.quota_limit.is_not(None))
-                .order_by(GeminiUsage.day.desc())
+                .group_by(GeminiUsage.model)
             )
         ).all()
         chains = await chains_in_use(session)
     everyone = union_chain(chains.values())
     shown = chains.get(_selected_guild(admin, x_guild_id)) or everyone
     today = {r.model: r for r in rows}
-    google_limit: dict[str, int] = {}
-    for model, limit in named:
-        google_limit.setdefault(model, int(limit))
+    google_limit = {model: int(limit) for model, limit, _ in named}
 
     def stored_spent(model: str) -> datetime | None:
         row = today.get(model)
@@ -283,17 +283,21 @@ async def summary(_: AdminUser = Depends(require_admin)):
     yesterday = today - timedelta(days=1)
     async with session_scope() as session:
         sources = (
-            await session.scalars(select(UsageSource).where(UsageSource.day >= first))
+            await session.execute(
+                select(UsageSource.__table__).where(UsageSource.day >= first)
+            )
         ).all()
         # From the start of the first day's month: the month's free searches are counted
         # from its first day.
         usage = (
-            await session.scalars(
-                select(GeminiUsage).where(GeminiUsage.day >= spend.month_start(first_shown))
+            await session.execute(
+                select(GeminiUsage.__table__).where(GeminiUsage.day >= spend.month_start(first_shown))
             )
         ).all()
         hours = (
-            await session.scalars(select(UsageHour).where(UsageHour.day == yesterday))
+            await session.execute(
+                select(UsageHour.__table__).where(UsageHour.day == yesterday)
+            )
         ).all()
         ran_out = (
             await session.scalars(select(UsageDay).where(UsageDay.day >= first_shown))

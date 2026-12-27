@@ -14,6 +14,8 @@ import contextlib
 import json
 import logging
 import re
+import ssl
+from functools import lru_cache
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -50,12 +52,25 @@ log = logging.getLogger("olisar.api.marketplace")
 router = APIRouter(prefix="/api/marketplace", tags=["marketplace"])
 
 _TIMEOUT = 15.0
+# Registry lookups in flight at once when a page asks about every extension it lists.
+_LOOKUPS_AT_ONCE = 6
 _NS_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _VER_RE = re.compile(r"^[A-Za-z0-9._-]{1,32}$")
 
 
 def _registry_base() -> str:
     return (settings.registry_url or "").rstrip("/")
+
+
+@lru_cache(maxsize=1)
+def _tls() -> ssl.SSLContext:
+    """One TLS context for every registry call. Building it parses the whole CA bundle on the
+    event loop the bot shares, about 15 ms each time, and the console polls the registry."""
+    return httpx.create_ssl_context()
+
+
+def _client() -> httpx.AsyncClient:
+    return httpx.AsyncClient(timeout=_TIMEOUT, follow_redirects=True, verify=_tls())
 
 
 async def _registry_get(
@@ -66,7 +81,7 @@ async def _registry_get(
         raise HTTPException(status_code=503, detail="no marketplace registry is configured")
     headers = {"authorization": f"Bearer {token}"} if token else None
     try:
-        async with httpx.AsyncClient(timeout=_TIMEOUT, follow_redirects=True) as client:
+        async with _client() as client:
             return await client.get(base + path, params=params, headers=headers)
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=502, detail=f"couldn't reach the marketplace: {exc}") from exc
@@ -80,10 +95,25 @@ async def _registry_post(path: str, body: dict, token: str | None = None) -> htt
     if token:
         headers["authorization"] = f"Bearer {token}"
     try:
-        async with httpx.AsyncClient(timeout=_TIMEOUT, follow_redirects=True) as client:
+        async with _client() as client:
             return await client.post(base + path, json=body, headers=headers)
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=502, detail=f"couldn't reach the marketplace: {exc}") from exc
+
+
+async def _lookup_all(paths: list[str]) -> list[httpx.Response | None]:
+    """GET each registry path, a few at a time, answers in the order asked. None for one the
+    registry couldn't be reached for."""
+    slots = asyncio.Semaphore(_LOOKUPS_AT_ONCE)
+
+    async def one(path: str) -> httpx.Response | None:
+        async with slots:
+            try:
+                return await _registry_get(path)
+            except HTTPException:
+                return None
+
+    return await asyncio.gather(*(one(path) for path in paths))
 
 
 def _registry_error(r: httpx.Response, fallback: str) -> HTTPException:
@@ -222,20 +252,18 @@ async def installed(admin: AdminUser = Depends(require_admin)) -> dict:
     _operator(admin)
     async with session_scope() as session:
         rows = [
-            (p.key, p.version, p.marketplace_ref)
-            for p in (await session.scalars(
-                select(ExtensionPackage).where(ExtensionPackage.origin == "marketplace")
+            (key, version, ref)
+            for key, version, ref in (await session.execute(
+                select(ExtensionPackage.key, ExtensionPackage.version, ExtensionPackage.marketplace_ref)
+                .where(ExtensionPackage.origin == "marketplace")
             )).all()
         ]
     out: dict = {}
     detach: list[str] = []
-    for key, ver, refj in rows:
-        if not refj:
-            continue
-        ref = json.loads(refj)
-        try:
-            r = await _registry_get(f"/v1/ext/{ref['namespace']}/{ref['name']}")
-        except HTTPException:
+    listed = [(key, ver, json.loads(refj)) for key, ver, refj in rows if refj]
+    answers = await _lookup_all([f"/v1/ext/{ref['namespace']}/{ref['name']}" for _, _, ref in listed])
+    for (key, ver, _ref), r in zip(listed, answers, strict=True):
+        if r is None:
             continue
         if r.status_code == 404:
             out[key] = {"installed_version": ver, "yanked": True, "gone": True, "detached": True}
@@ -345,12 +373,9 @@ async def published(admin: AdminUser = Depends(require_admin)) -> dict:
     out: dict = {}
     if not registered:
         return out
-    for key, ver, chash in rows:
-        try:
-            r = await _registry_get(f"/v1/ext/{handle}/{key}")
-        except HTTPException:
-            continue
-        if r.status_code != 200:  # 404 → not published under our handle; skip
+    answers = await _lookup_all([f"/v1/ext/{handle}/{key}" for key, _, _ in rows])
+    for (key, ver, chash), r in zip(rows, answers, strict=True):
+        if r is None or r.status_code != 200:  # 404 → not published under our handle; skip
             continue
         d = r.json()
         if (d.get("publisher") or "").lower() != handle:  # someone else owns that name

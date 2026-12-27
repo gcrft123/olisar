@@ -44,24 +44,23 @@ def _iso(value: datetime | None) -> str | None:
 
 
 @router.get("")
-async def list_sources(gctx: GuildContext = Depends(require_guild_admin)):
+async def list_sources(gctx: GuildContext = Depends(require_guild_admin)) -> list[dict]:
+    chunks = (
+        select(func.count())
+        .select_from(KBChunk)
+        .where(KBChunk.source_id == KBSource.id)
+        .scalar_subquery()
+    )
     async with session_scope() as session:
         rows = (
-            await session.scalars(
-                select(KBSource).where(KBSource.guild_id == gctx.guild_id).order_by(KBSource.id)
+            await session.execute(
+                select(KBSource, chunks)
+                .where(KBSource.guild_id == gctx.guild_id)
+                .order_by(KBSource.id)
             )
         ).all()
-        counts = dict(
-            (
-                await session.execute(
-                    select(KBChunk.source_id, func.count())
-                    .where(KBChunk.source_id.in_([r.id for r in rows]))
-                    .group_by(KBChunk.source_id)
-                )
-            ).all()
-        )
         out = []
-        for r in rows:
+        for r, chunk_count in rows:
             out.append(
                 {
                     "id": r.id,
@@ -70,7 +69,7 @@ async def list_sources(gctx: GuildContext = Depends(require_guild_admin)):
                     "title": r.title,
                     "status": r.status.value,
                     "error": r.error,
-                    "chunks": counts.get(r.id, 0),
+                    "chunks": chunk_count,
                     "crawl_depth": r.crawl_depth,
                     "max_pages": r.max_pages,
                     "refresh_hours": r.refresh_interval_hours,

@@ -363,9 +363,6 @@ class Message(Base):
             "ix_message_unmined", "channel_id", "fact_mined", "author_is_bot", "created_at",
             sqlite_where=text("fact_mined = 0 AND author_is_bot = 0"),
         ),
-        # One member's newest in one server (their impression), and everything of theirs
-        # (export, forgetting). On author_id alone, SQLite read and sorted all they'd said.
-        Index("ix_message_author_guild_created", "author_id", "guild_id", "created_at"),
         # What each background pass still has to do. A full index on the flag holds an entry
         # for every message ever stored and is rewritten twice as each one is worked through;
         # these hold only what's left.
@@ -375,6 +372,10 @@ class Message(Base):
             sqlite_where=text("summarized = 0"),
         ),
         Index("ix_message_to_mine", "fact_mined", sqlite_where=text("fact_mined = 0")),
+        # One member's messages in one server: their newest (an impression) without a sort,
+        # and the member portal's counts without opening the messages, since every column
+        # those read is in the key. Also serves every author_id-only lookup.
+        Index("ix_message_author_guild", "author_id", "guild_id", "created_at", "channel_id"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)  # local PK (= vec rowid)
@@ -594,13 +595,21 @@ class SearchMessage(Base):
     __table_args__ = (
         # One channel over time: the messages around one, a day of it, everything in it.
         Index("ix_search_message_channel_history", "channel_id", "created_at"),
-        # The memory replay and the member portal read a server's whole index several ways,
-        # each answered in order by one of these, without a sort: every channel's messages
-        # counted, with when and by whom (all in the index, so none are opened), the server
-        # over time, and one member over time. All three serve lookups on guild_id alone.
-        Index("ix_search_message_channel_time", "guild_id", "channel_id", "created_at", "author_id"),
+        # Per-channel counts (the Knowledge page) and a replay's totals read this index and
+        # never the rows, which is most of their cost on a big server. created_at comes
+        # before author_id so one channel's rows are also in time order. Serves every
+        # guild_id-only lookup too.
+        Index(
+            "ix_search_message_guild_channel", "guild_id", "channel_id", "created_at", "author_id"
+        ),
+        # The server over time, for a replay.
         Index("ix_search_message_time", "guild_id", "created_at"),
-        Index("ix_search_message_author_time", "guild_id", "author_id", "created_at"),
+        # One member's rows in one server, newest or oldest first (impressions, the export),
+        # and their per-channel counts on the member portal, which group by the stored name.
+        # Serves every author_id-only lookup too.
+        Index(
+            "ix_search_message_author_guild", "author_id", "guild_id", "created_at", "channel_name"
+        ),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)  # = fts rowid

@@ -162,6 +162,11 @@ async def _typical_length(session, scope, count: int) -> float | None:
 
 
 async def check(guild_id: int, *, now: datetime, bots: set[int] | None = None) -> dict:
+    try:
+        tier = await gemini_tier.current()
+    except Exception:  # noqa: BLE001 — unknown reads as the free tier
+        tier = None
+    paid = tier == gemini_tier.PAID
     async with session_scope() as session:
         scope = await build_scope(session, guild_id, now=now, bots=bots)
         sizes = (
@@ -174,7 +179,7 @@ async def check(guild_id: int, *, now: datetime, bots: set[int] | None = None) -
         count = sum(n for n, _, _ in sizes)
         first = min((lo for _, lo, _ in sizes), default=None)
         last = max((hi for _, _, hi in sizes), default=None)
-        avg_chars = await _typical_length(session, scope, count)
+        avg_chars = await _typical_length(session, scope, count) if paid else None
         per_channel = dict(
             (await session.execute(
                 select(SearchMessage.channel_id, func.count())
@@ -188,11 +193,6 @@ async def check(guild_id: int, *, now: datetime, bots: set[int] | None = None) -
     calls = plan(count)
     avg_chars = float(avg_chars or 60)
 
-    try:
-        tier = await gemini_tier.current()
-    except Exception:  # noqa: BLE001 — unknown reads as the free tier
-        tier = None
-    paid = tier == gemini_tier.PAID
     requests = calls["lite"] + calls["strong"] + calls["chat"]
     seconds = 8 + count / 25000 + calls["lite"] * (4.5 if paid else 8.5) + calls["strong"] * 20 + calls["chat"] * 7
     cost: dict = {"tier": "paid" if paid else "free", "minutes": max(1, math.ceil(seconds / 60)), "requests": requests}

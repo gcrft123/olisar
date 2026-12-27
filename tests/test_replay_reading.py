@@ -242,7 +242,7 @@ class PlanTests(_Indexed):
                 self.assertFalse([p for p in plan if p.startswith("SCAN")], (sql, plan))
                 self.assertFalse([p for p in plan if "(guild_id=?)" in p and "ORDER BY" not in sql], (sql, plan))
                 if "channel_id = ?" in sql:
-                    self.assertRegex(" ".join(plan), "ix_search_message_channel_(history|time)", sql)
+                    self.assertRegex(" ".join(plan), "ix_search_message_(channel_history|guild_channel)", sql)
                 if "ORDER BY search_message.created_at" in sql or "ORDER BY created_at" in sql:
                     self.assertNotIn("TEMP B-TREE", " ".join(plan), sql)
         con.close()
@@ -255,8 +255,8 @@ class PlanTests(_Indexed):
             "ix_message_unsummarized": "SELECT * FROM message WHERE channel_id = 1 AND summarized = 0 ORDER BY created_at",
             "ix_message_unmined": "SELECT * FROM message WHERE channel_id = 1 AND fact_mined = 0 AND author_is_bot = 0 ORDER BY created_at",
             "ix_message_to_mine": "UPDATE message SET fact_mined = 1 WHERE fact_mined = 0 AND author_is_bot = 1",
-            "ix_message_author_guild_created": "SELECT * FROM message WHERE author_id = 1 AND guild_id IN (1, 2) AND author_is_bot = 0",
-            "ix_search_message_author_time": "SELECT * FROM search_message WHERE guild_id = 1 AND author_id = 1 ORDER BY created_at DESC LIMIT 60",
+            "ix_message_author_guild": "SELECT * FROM message WHERE author_id = 1 AND guild_id IN (1, 2) AND author_is_bot = 0",
+            "ix_search_message_author_guild": "SELECT * FROM search_message WHERE guild_id = 1 AND author_id = 1 ORDER BY created_at DESC LIMIT 60",
             "ix_search_message_time": "SELECT * FROM search_message WHERE guild_id = 1 ORDER BY created_at DESC LIMIT 600",
             "ix_search_message_channel_history": "SELECT count(*) FROM search_message WHERE channel_id = 1",
             "ix_user_profile_impression_due": "SELECT user_id FROM user_profile WHERE guild_id = 1 AND messages_since_persona >= 15",
@@ -278,7 +278,7 @@ class PlanTests(_Indexed):
 
         fresh = names()
         async with session_scope() as s:
-            for name in ("ix_message_unembedded", "ix_message_author_guild_created", "ix_search_message_time"):
+            for name in ("ix_message_unembedded", "ix_message_author_guild", "ix_search_message_time"):
                 await s.execute(text(f"DROP INDEX {name}"))
             await s.execute(text("CREATE INDEX ix_message_embedded ON message (embedded)"))
             await s.execute(text("CREATE INDEX ix_search_message_guild_id ON search_message (guild_id)"))

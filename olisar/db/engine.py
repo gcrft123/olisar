@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import sqlite3
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
@@ -23,6 +24,8 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 from sqlalchemy.util import await_only
+
+from olisar.db.driver import connect
 
 log = logging.getLogger("olisar.db")
 
@@ -57,30 +60,24 @@ def current_db_path() -> str:
 def _register_connection_setup(engine: AsyncEngine) -> None:
     @event.listens_for(engine.sync_engine, "connect")
     def _on_connect(dbapi_connection, _record):  # noqa: ANN001
-        # aiosqlite exposes enable_load_extension/load_extension as *coroutines*
-        # (they run on its worker thread), so we can't use sqlite_vec.load()
-        # directly. Reach the real aiosqlite connection and drive its async load
-        # methods with await_only, which bridges sync->async inside the greenlet.
-        driver = dbapi_connection.driver_connection  # aiosqlite.Connection
+        # The real connection is only usable on its own thread; await_only bridges the async
+        # call to get there from this sync listener.
+        await_only(dbapi_connection.driver_connection.run(_set_up))
 
-        async def _load_vec() -> None:
-            await driver.enable_load_extension(True)
-            await driver.load_extension(sqlite_vec.loadable_path())
-            await driver.enable_load_extension(False)
 
-        await_only(_load_vec())
-
-        # Pragmas: WAL lets the API read while the bot writes; foreign_keys
-        # enforces our ON DELETE CASCADE; busy_timeout avoids "database locked".
-        cur = dbapi_connection.cursor()
-        cur.execute("PRAGMA journal_mode=WAL")
-        cur.execute("PRAGMA foreign_keys=ON")
-        cur.execute("PRAGMA busy_timeout=5000")
-        # Without a limit the -wal file keeps its high-water mark for good: a big purge
-        # left it at 1.9 GB. With one, SQLite cuts it back to 64 MB whenever it restarts
-        # the log after a checkpoint.
-        cur.execute("PRAGMA journal_size_limit=67108864")
-        cur.close()
+def _set_up(conn: sqlite3.Connection) -> None:
+    conn.enable_load_extension(True)
+    sqlite_vec.load(conn)
+    conn.enable_load_extension(False)
+    # Pragmas: WAL lets the API read while the bot writes; foreign_keys
+    # enforces our ON DELETE CASCADE; busy_timeout avoids "database locked".
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA foreign_keys=ON")
+    conn.execute("PRAGMA busy_timeout=5000")
+    # Without a limit the -wal file keeps its high-water mark for good: a big purge
+    # left it at 1.9 GB. With one, SQLite cuts it back to 64 MB whenever it restarts
+    # the log after a checkpoint.
+    conn.execute("PRAGMA journal_size_limit=67108864")
 
 
 def get_engine() -> AsyncEngine:
@@ -91,7 +88,11 @@ def get_engine() -> AsyncEngine:
         # connections in all was a handful of replies' worth. Past it a session waits up to 30
         # seconds for one. They're opened as needed, and all but five close after use.
         engine = create_async_engine(
-            f"sqlite+aiosqlite:///{path}", echo=False, future=True, max_overflow=45
+            f"sqlite+aiosqlite:///{path}",
+            echo=False,
+            future=True,
+            max_overflow=45,
+            connect_args={"async_creator_fn": connect},
         )
         _register_connection_setup(engine)
         _engines[path] = engine
