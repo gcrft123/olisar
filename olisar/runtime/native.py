@@ -680,7 +680,9 @@ class _Windows(_Native):
             "$ErrorActionPreference = 'Stop'\n"
             "function send($to, $text) { $b = [Text.Encoding]::UTF8.GetBytes(\"$text`n\"); $to.Write($b, 0, $b.Length); $to.Flush() }\n"
             "function say($text) { send ([Console]::OpenStandardOutput()) $text }\n"
-            f"try {{\n{script}\n}} catch {{ send ([Console]::OpenStandardError()) $_.Exception.Message; exit 1 }}\n"
+            f"try {{\n{script}\n}} catch {{\n"
+            # Some messages end with where in the script it happened.
+            "send ([Console]::OpenStandardError()) ($_.Exception.Message -replace '(?s)\\s*At line:\\d+ char:\\d+.*', ''); exit 1 }\n"
         )
         loader = (
             f"$ProgressPreference='SilentlyContinue';$f=\"$env:USERPROFILE\\AppData\\Local\\Temp\\{name}\";"
