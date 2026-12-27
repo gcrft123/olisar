@@ -1076,7 +1076,8 @@ class AuditLog(Base):
 class BotActivity(Base):
     """Things Olisar did that leave no other row behind: the custom status it set itself
     (``kind="status"``) and the images it generated (``kind="image"``). Read by the server
-    app's activity feed (olisar/activity.py); nothing in the bot reads it back.
+    app's activity feed (olisar/activity.py), and at startup for the last status
+    (bot/cogs/presence.py).
 
     Holds no member id. Who asked for an image is found through ``request_message_id``,
     the message it was answering, the same way as for Olisar's own replies — so once that

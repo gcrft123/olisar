@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import time
 
 import discord
 from discord import app_commands
 from discord.ext import commands
+from discord.state import ConnectionState
 
 from bot.command_sync import CommandSync
 from bot.replies import SAFE_MENTIONS
@@ -36,6 +39,9 @@ INITIAL_COGS = [
     # Last: it adds the extensions' commands as it loads, after every cog's own are in.
     "bot.cogs.sdk_commands",
 ]
+
+# Discord lets a bot identify once every 5 seconds.
+IDENTIFY_INTERVAL = 5.0
 
 
 def _build_intents() -> discord.Intents:
@@ -67,6 +73,26 @@ class _Tree(app_commands.CommandTree):
         return True
 
 
+class _State(ConnectionState):
+    """Ready as soon as every server has arrived.
+
+    Discord names the bot's servers in READY and then sends each one. discord.py takes them
+    as all in once ``guild_ready_timeout`` (2 seconds) passes without another, and only then
+    fires ``on_ready``. While a server is still due this keeps that wait, for one that's down
+    and may not come. Once none is, there's nothing left to wait for."""
+
+    @property
+    def guild_ready_timeout(self) -> float:
+        # discord.py reads this once before it has a list of servers at all.
+        due = any(guild.unavailable for guild in getattr(self, "_guilds", {}).values())
+        # Not 0: asyncio.wait_for gives up at 0 without looking at what's already queued.
+        return self._guild_ready_timeout if due else 0.01
+
+    @guild_ready_timeout.setter
+    def guild_ready_timeout(self, seconds: float) -> None:
+        self._guild_ready_timeout = seconds
+
+
 class OlisarBot(commands.Bot):
     def __init__(self) -> None:
         super().__init__(
@@ -78,6 +104,26 @@ class OlisarBot(commands.Bot):
             allowed_mentions=SAFE_MENTIONS,
         )
         self.command_sync = CommandSync(self)
+        self._identified_at: float | None = None
+
+    def _get_state(self, **options) -> ConnectionState:
+        return _State(
+            dispatch=self.dispatch, handlers=self._handlers, hooks=self._hooks, http=self.http, **options
+        )
+
+    async def before_identify_hook(self, shard_id: int | None, *, initial: bool = False) -> None:
+        """Keep identifies 5 seconds apart. discord.py waits 5 seconds before every one after
+        the first, however long ago the last was."""
+        if self._identified_at is not None:
+            await asyncio.sleep(max(0.0, self._identified_at + IDENTIFY_INTERVAL - time.monotonic()))
+        self._identified_at = time.monotonic()
+
+    async def change_presence(self, *, activity=None, status=None) -> None:
+        """Set the status, and keep it for the next session: Discord forgets it when a
+        connection can't be resumed, and shows what the bot identifies with instead."""
+        await super().change_presence(activity=activity, status=status)
+        self.activity = activity
+        self.status = status or discord.Status.online
 
     async def setup_hook(self) -> None:
         # Before any cog's on_ready: which servers wait for the operator's approval.

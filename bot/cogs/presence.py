@@ -1,11 +1,12 @@
 """Presence / status — part of the 'living creature' feel.
 
-On startup Olisar invents its own Discord custom status, in character, via the
-model (so it's a little different each boot). Falls back to a curated line if the
-model is unavailable (no key, rate-limited). Olisar can also change it mid-run with
-the ``set_status`` tool. Status + avatar are settable at runtime; the profile *bio*
-is not (that stays a copy-paste affordance in the dashboard). Either way the status is
-noted in ``bot_activity`` for the server app's activity feed.
+On startup the bot connects with the last status it had, and Olisar invents a new
+Discord custom status, in character, via the model (so it's a little different each
+boot). Falls back to a curated line if the model is unavailable (no key, rate-limited).
+Olisar can also change it mid-run with the ``set_status`` tool. Status + avatar are
+settable at runtime; the profile *bio* is not (that stays a copy-paste affordance in the
+dashboard). Either way the status is noted in ``bot_activity`` for the server app's
+activity feed.
 """
 
 from __future__ import annotations
@@ -16,10 +17,11 @@ import random
 import discord
 from discord.ext import commands
 from google.genai import types
+from sqlalchemy import select
 
 from olisar.config import settings
 from olisar.db.engine import session_scope
-from olisar.db.models import Persona
+from olisar.db.models import BotActivity, Persona
 from olisar.gemini.client import get_gemini
 from olisar.memory.writer import record_bot_activity
 from olisar.persona import DEFAULT_PERSONA_NAME, DEFAULT_SYSTEM_PROMPT, DEFAULT_TONE_NOTES
@@ -39,6 +41,20 @@ class Presence(commands.Cog):
     def __init__(self, bot: commands.Bot) -> None:
         self.bot = bot
         self._set = False  # once per process (on_ready re-fires on reconnect)
+
+    async def cog_load(self) -> None:
+        """Identify with the last status, so there's one up while the model thinks of the next."""
+        try:
+            async with session_scope() as session:
+                last = await session.scalar(
+                    select(BotActivity.text).where(BotActivity.kind == "status")
+                    .order_by(BotActivity.id.desc()).limit(1)
+                )
+        except Exception:  # noqa: BLE001 — worth a blank status for a moment, not a failed start
+            log.exception("couldn't read the last status")
+            return
+        if last:
+            self.bot.activity = discord.CustomActivity(name=last[:128])
 
     @commands.Cog.listener()
     async def on_ready(self) -> None:
