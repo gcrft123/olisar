@@ -88,6 +88,7 @@ class Presence(commands.Cog):
                 temperature=1.0,
                 max_output_tokens=30,
                 source="status",
+                timeout=30.0,  # per model, then the next one is asked
             )
             # Collapse any whitespace/newlines into one line, drop wrapping quotes.
             text = " ".join((result.text or "").split()).strip('"').strip()[:128]
