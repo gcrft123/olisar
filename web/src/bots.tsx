@@ -37,8 +37,8 @@ let store: BotList | null | false = null
 let inflight: Promise<void> | null = null
 const listeners = new Set<() => void>()
 
-// The desktop window opens as soon as the bot on screen answers, which is before the other
-// bots' processes have. So the list read at page load has them all starting, and it stays
+// The desktop window opens as soon as there's a console to show, which is before the bots'
+// processes are up. So the list read at page load has them all starting, and it stays
 // that way on every screen until something reads it again. While any bot is on its way up,
 // the list is read again this often, until each one is up or has failed.
 const SETTLE_MS = 2000
