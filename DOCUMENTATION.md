@@ -2026,7 +2026,7 @@ When a message that addresses Olisar has images in it, Olisar sees them along wi
 
 Every image a member uploads to an indexed channel gets a one- or two-sentence description, including any text, usernames, links or logos visible in it. The description is added to the stored message, so a later search for "the screenshot with the 30k error" finds it. Channels set to `off` count too, since indexing doesn't depend on a channel's mode, and each image is described once.
 
-Older images are described after the posts they're in are searchable, at about three a minute, and not every image in a long history gets one. If Olisar restarts, the ones still waiting are skipped. When the Gemini models that write descriptions are busy, Olisar skips the image, and only its file name is searchable.
+Older images are described after the posts they're in are searchable, at about three a minute, and not every image in a long history gets one. When the Gemini models that write descriptions are busy, Olisar skips the image, and only its file name is searchable.
 
 Descriptions use your Gemini quota and show as **Image** in the by-feature breakdown on the Usage tab. To stop them in a channel, set it to **not indexed** on the Channels tab, which also takes the channel out of search. See [Memory & search](#memory--search) for the index.
 

@@ -16,7 +16,7 @@ On a large server, looking things up in memory took longer with every message st
 
 [77e906d] — Indexing a server's history reads up to 6,000 messages a minute instead of 600.
 
-[77e906d] — Images in old posts are described after the posts are indexed, at the same rate as before, and any still waiting are skipped if the bot restarts.
+[77e906d] — Images in old posts are described after the posts are indexed, at the same rate as before.
 
 [fbec6d4] — A bulk delete removes all its messages' vectors together, and an edit event that doesn't change the message isn't written.
 
@@ -30,9 +30,11 @@ On a large server, looking things up in memory took longer with every message st
 
 [7aa31c8] — A welcome message no longer prints a new member's username inside mention brackets, as in "welcome to rni <@xachilles1x>". Text an extension gets from the model shows a mention the model made up from a name as the plain name.
 
-[77e906d] — Re-indexing a channel, or turning its indexing off, while its history is being read is no longer overwritten by the page in progress.
+[77e906d] — Clearing the index, re-indexing, or turning a channel's indexing off while its history is being read is no longer undone by the page in progress.
 
 [ef37123] — Deleting a message while its batch of 50 is being indexed by meaning no longer makes the whole batch fail and get paid for again.
+
+[f3e3071] — A message posted just as another is deleted no longer ends up filed under the deleted one's meaning.
 
 [6f89c85] — Messages stored before keyword search existed are added to it at startup.
 
