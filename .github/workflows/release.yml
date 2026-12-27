@@ -244,11 +244,10 @@ jobs:
           python-version: '3.13'
 
       # cryptography has no Intel Mac wheel any more, so it's built here, with OpenSSL linked in
-      # rather than looked for on the server.
+      # rather than looked for on the server. The runner comes with Rust and OpenSSL; Homebrew
+      # compiles its own Rust on an Intel Mac, which takes longer than everything else here.
       - name: Install Python dependencies
-        run: |
-          brew install openssl@3 rust
-          OPENSSL_DIR="$(brew --prefix openssl@3)" OPENSSL_STATIC=1 uv sync --all-extras
+        run: OPENSSL_DIR="$(brew --prefix openssl@3)" OPENSSL_STATIC=1 uv sync --all-extras
 
       - name: Set up Node
         uses: actions/setup-node@v4
