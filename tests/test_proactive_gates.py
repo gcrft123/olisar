@@ -35,7 +35,6 @@ from bot.cogs.conversation import Conversation
 from bot.replies import is_reply_pending, reply_pending
 from olisar import moderation
 from olisar.db.models import (
-    Base,
     Guild,
     GuildConfig,
     Message,
@@ -43,6 +42,7 @@ from olisar.db.models import (
     ProactivityLevel,
     utcnow,
 )
+from tests.schema import create_tables
 
 GUILD, CHANNEL, ASKER = 1, 10, 500
 BLOCKED_ROLE = 77
@@ -81,8 +81,7 @@ class _DbCase(unittest.IsolatedAsyncioTestCase):
         self._tmp = tempfile.TemporaryDirectory()
         path = Path(self._tmp.name) / "test.db"
         self.engine = create_async_engine(f"sqlite+aiosqlite:///{path}")
-        async with self.engine.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
+        await create_tables(self.engine)
         self.Session = async_sessionmaker(self.engine, expire_on_commit=False)
 
         @contextlib.asynccontextmanager

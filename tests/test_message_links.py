@@ -30,6 +30,7 @@ from olisar.memory.search import _Cand, _only_readable
 from olisar.message_links import channel_filter, link_ids, message_link, strip_unoffered_links
 from olisar.pipeline import _without_invented_links, render_tools_note
 from olisar.tools import SANDBOX_TOOL_NAMES, ToolContext
+from tests.schema import create_tables
 
 GUILD = 100
 HERE = 200
@@ -293,13 +294,12 @@ class ContextChannelScope(unittest.IsolatedAsyncioTestCase):
 
         from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-        from olisar.db.models import Base, ChannelAllowlist, ChannelContextItem, ChannelMode, Guild
+        from olisar.db.models import ChannelAllowlist, ChannelContextItem, ChannelMode, Guild
         from olisar.memory.channels import channel_context_blocks
 
         with tempfile.TemporaryDirectory() as tmp:
             engine = create_async_engine(f"sqlite+aiosqlite:///{Path(tmp) / 't.db'}")
-            async with engine.begin() as conn:
-                await conn.run_sync(Base.metadata.create_all)
+            await create_tables(engine)
             async with async_sessionmaker(engine)() as session:
                 session.add(Guild(id=GUILD))
                 for cid, name, mode in ((OPEN, "rules", ChannelMode.resource),

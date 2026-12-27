@@ -31,7 +31,6 @@ from api.schemas import ConfigIn, PersonaIn, ProactivityIn
 from olisar import self_settings
 from olisar.db.models import (
     AuditLog,
-    Base,
     GuildChannelInfo,
     GuildConfig,
     GuildFact,
@@ -52,6 +51,7 @@ from olisar.tools import (
     tools_with_extensions,
     with_settings_tools,
 )
+from tests.schema import create_tables
 
 GUILD = 5001
 OTHER_GUILD = 5002
@@ -229,8 +229,7 @@ class WithThePinOff(_Replying, unittest.IsolatedAsyncioTestCase):
         self._tmp = tempfile.TemporaryDirectory()
         path = Path(self._tmp.name) / "test.db"
         self.engine = create_async_engine(f"sqlite+aiosqlite:///{path}")
-        async with self.engine.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
+        await create_tables(self.engine)
         self.Session = async_sessionmaker(self.engine, expire_on_commit=False)
         async with self.Session() as s:
             await ensure_guild_defaults(s, GUILD, name="Home")
@@ -299,8 +298,7 @@ class _Db(unittest.IsolatedAsyncioTestCase):
         self._tmp = tempfile.TemporaryDirectory()
         path = Path(self._tmp.name) / "test.db"
         self.engine = create_async_engine(f"sqlite+aiosqlite:///{path}")
-        async with self.engine.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
+        await create_tables(self.engine)
         self.Session = async_sessionmaker(self.engine, expire_on_commit=False)
         async with self.scope() as s:
             await ensure_guild_defaults(s, GUILD, name="Home")

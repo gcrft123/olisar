@@ -27,8 +27,9 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from api.routers import knowledge
 from bot.cogs import search_index
-from olisar.db.models import Base, MemoryOptOut, Message, SearchMessage, UserProfile, utcnow
+from olisar.db.models import MemoryOptOut, Message, SearchMessage, UserProfile, utcnow
 from olisar.memory.writer import dm_index_backlog, record_search_message
+from tests.schema import create_tables
 
 HOME = 1001
 DM_CHANNEL = 4004
@@ -39,8 +40,7 @@ class _Db(unittest.IsolatedAsyncioTestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.engine = create_async_engine(f"sqlite+aiosqlite:///{Path(self._tmp.name) / 't.db'}")
-        async with self.engine.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
+        await create_tables(self.engine)
         Session = async_sessionmaker(self.engine, expire_on_commit=False)
 
         @contextlib.asynccontextmanager

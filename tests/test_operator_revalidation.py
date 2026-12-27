@@ -37,7 +37,7 @@ APP_WITHOUT_THEM = {"id": "1", "owner": {"id": "5"}}
 
 class OperatorRecheckTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
-        from scripts.init_db import create_schema
+        from tests.schema import create_schema
 
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

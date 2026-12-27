@@ -37,8 +37,9 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from olisar import netguard
-from olisar.db.models import Base, KBSource, KBSourceType, KBStatus
+from olisar.db.models import KBSource, KBSourceType, KBStatus
 from olisar.knowledge import crawler, ingest, sources
+from tests.schema import create_tables
 
 PUBLIC = "public.test"  # passes as public; its connections land on the loopback test server
 
@@ -191,8 +192,7 @@ class EverySource(_Site):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.engine = create_async_engine(f"sqlite+aiosqlite:///{Path(tmp.name) / 'kb.db'}")
-        async with self.engine.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
+        await create_tables(self.engine)
         self.Session = async_sessionmaker(self.engine, expire_on_commit=False)
         p = patch.object(ingest, "session_scope", self.scope)
         p.start()

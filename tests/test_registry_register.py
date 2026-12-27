@@ -26,8 +26,9 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from api.routers import dev, marketplace
 from api.schemas import MarketplaceRegisterIn
-from olisar.db.models import Base, SigningIdentity
+from olisar.db.models import SigningIdentity
 from olisar.extensions import bundle, signing
+from tests.schema import create_tables
 
 CHALLENGE = "/v1/publishers/challenge"
 REGISTER = "/v1/publishers/register"
@@ -68,8 +69,7 @@ class _DB(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.engine = create_async_engine(f"sqlite+aiosqlite:///{Path(self._tmp.name) / 't.db'}")
-        async with self.engine.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
+        await create_tables(self.engine)
         Session = async_sessionmaker(self.engine, expire_on_commit=False)
 
         @contextlib.asynccontextmanager

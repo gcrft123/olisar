@@ -30,10 +30,11 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from bot.access import member_allowed, resolve_member
 from bot.actions import BotActions
 from olisar import pipeline
-from olisar.db.models import Base, GuildFact
+from olisar.db.models import GuildFact
 from olisar.guild_setup import ensure_guild_defaults
 from olisar.memory import retriever
 from olisar.tools import GUILD_TOOLS, ToolContext, execute_tool
+from tests.schema import create_tables
 
 HOME = 1001
 OTHER = 2002
@@ -84,8 +85,7 @@ class _Db(unittest.IsolatedAsyncioTestCase):
         self._tmp = tempfile.TemporaryDirectory()
         path = Path(self._tmp.name) / "test.db"
         self.engine = create_async_engine(f"sqlite+aiosqlite:///{path}")
-        async with self.engine.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
+        await create_tables(self.engine)
         self.Session = async_sessionmaker(self.engine, expire_on_commit=False)
         async with self.Session() as s:
             await ensure_guild_defaults(s, HOME, name="Home")

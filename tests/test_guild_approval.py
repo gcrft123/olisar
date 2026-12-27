@@ -42,7 +42,7 @@ MANAGE_GUILD = 1 << 5
 
 class _DB(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
-        from scripts.init_db import create_schema
+        from tests.schema import create_schema
 
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -119,7 +119,7 @@ class ArrivalTests(_DB):
             await engine.reset_engine(path)
         with sqlite3.connect(self.tmp / "bot.db") as con:
             con.execute("ALTER TABLE guild DROP COLUMN approved")
-        from scripts.init_db import create_schema
+        from tests.schema import create_schema
 
         await create_schema()
         self.assertTrue(await self.approved(STRANGER))

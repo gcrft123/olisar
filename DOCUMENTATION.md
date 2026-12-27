@@ -659,7 +659,15 @@ There's no `tests/__init__.py`, so `unittest discover` doesn't find the tests. N
 uv run python -m unittest $(ls tests/test_*.py | sed 's#/#.#; s#\.py$##')
 ```
 
-One file runs on its own with `uv run python -m unittest tests.test_gateway -v`. Some tests exercise failure paths and print tracebacks as they pass; `OK` on the last line is what counts.
+To run them in four processes at once, which takes about a third as long, use `xargs`. Each process prints its own result, and the command exits with an error if any test failed:
+
+```bash
+ls tests/test_*.py | sed 's#/#.#; s#\.py$##' | xargs -n 12 -P 4 uv run python -m unittest
+```
+
+One file runs on its own with `uv run python -m unittest tests.test_gateway -v`. Some tests exercise failure paths and print tracebacks as they pass; the `OK` or `FAILED` line at the end is what counts.
+
+A new test that needs a database should call `create_schema()` or `create_tables(engine)` from `tests/schema.py`. The first call in a run builds the tables, and later calls copy that file, which takes about a millisecond.
 
 #### Build the desktop installer
 

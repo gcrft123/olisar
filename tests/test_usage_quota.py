@@ -26,7 +26,6 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from api.routers import usage as usage_router
 from olisar.db.models import (
     AdminUser,
-    Base,
     GeminiUsage,
     Guild,
     GuildConfig,
@@ -39,6 +38,7 @@ from olisar.gemini.client import GeminiClient
 from olisar.gemini.models import RANKED, RANKED_NAMES, model_chain, quota_model
 from olisar.gemini.quota import day_start, next_reset, quota_day, quota_hour, read_refusal
 from olisar.gemini.rate_limiter import RateLimiter, RateLimitExceeded, key_id
+from tests.schema import create_tables
 
 
 def _quota_429(
@@ -453,8 +453,7 @@ class _Db(unittest.IsolatedAsyncioTestCase):
         self._tmp = tempfile.TemporaryDirectory()
         path = Path(self._tmp.name) / "test.db"
         self.engine = create_async_engine(f"sqlite+aiosqlite:///{path}")
-        async with self.engine.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
+        await create_tables(self.engine)
         self.Session = async_sessionmaker(self.engine, expire_on_commit=False)
         self.limiter = RateLimiter()
         # The key in effect, as the dashboard or .env would give it. The limiter learns it

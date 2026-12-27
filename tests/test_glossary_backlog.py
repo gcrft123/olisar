@@ -36,7 +36,7 @@ BOT = 999
 
 class GlossaryBacklogTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
-        from scripts.init_db import create_schema
+        from tests.schema import create_schema
 
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -84,7 +84,7 @@ class GlossaryBacklogTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(human.fact_mined)
 
     async def test_startup_marks_bot_rows_stored_before_as_mined(self):
-        from scripts.init_db import create_schema
+        from tests.schema import create_schema
 
         async with session_scope() as s:
             s.add_all([
