@@ -255,7 +255,12 @@ async def _fts_pass(
 async def _vec_pass(
     session: AsyncSession, guilds: list[int], dm_channels: list[int], query: str
 ) -> list[_Cand]:
-    qvec = await embed_query(query) if query.strip() else []
+    try:
+        qvec = await embed_query(query) if query.strip() else []
+    except (RateLimitExceeded, TimeoutError) as exc:
+        # Expected whenever the model is resting; the keyword pass answers without it.
+        log.info("search: keywords only, %s", str(exc) or "the embedding model timed out")
+        return []
     if not qvec:
         return []
     # A DM channel's messages are filed under guild 0 with every other DM; the scope
@@ -484,8 +489,6 @@ async def search_messages(
     ):
         try:
             passes.append(await runner)
-        except RateLimitExceeded as exc:
-            log.info("searching without the vector pass: %s", exc)
         except Exception:
             log.exception("a search pass failed; continuing with the others")
 

@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+from functools import partial
 from urllib.parse import urlparse
 
 import discord
@@ -301,14 +302,32 @@ async def _fetch_gif_still(url: str) -> tuple[bytes, str, str] | None:
     return await asyncio.to_thread(_still_from_bytes, data, ctype)
 
 
+async def download_images(message: discord.Message) -> list[tuple[bytes, str, str]]:
+    """Read a message's images as ``(data, mime, note)`` triples. ``note`` is normally ''
+    but describes the medium when it isn't a plain still (e.g. a GIF the bot is reading a
+    single frame of). Covers uploaded images/GIFs AND Giphy/Tenor GIFs posted via Discord's
+    GIF picker or a link. GIFs are flattened to a first-frame PNG so vision can see them.
+    Best-effort — a failed read, unreachable link, or undecodable GIF is skipped."""
+    # Uploads first, then Giphy/Tenor GIFs (picker or link).
+    waiting = [partial(_read_attachment, att, message.id) for att in image_attachments(message)]
+    waiting += [partial(_fetch_gif_still, url) for url in _gif_urls_in(message)]
+    out: list[tuple[bytes, str, str]] = []
+    while waiting and len(out) < MAX_IMAGES:
+        # As many as there's room for at once; whatever fails is made up from the rest.
+        room = MAX_IMAGES - len(out)
+        batch, waiting = waiting[:room], waiting[room:]
+        out += [got for got in await asyncio.gather(*(read() for read in batch)) if got]
+    return out
+
+
 async def _read_attachment(
-    message: discord.Message, att: discord.Attachment
+    att: discord.Attachment, message_id: int
 ) -> tuple[bytes, str, str] | None:
-    """One image attachment as ``download_images`` returns it, or None if it can't be read."""
+    """One uploaded image as a ``(data, mime, note)`` triple; None if it can't be read."""
     try:
         data = await att.read()
     except Exception:
-        log.debug("couldn't read attachment %s on message %s", att.filename, message.id)
+        log.debug("couldn't read attachment %s on message %s", att.filename, message_id)
         return None
     mime = att.content_type or "image/png"
     note = ""
@@ -322,21 +341,3 @@ async def _read_attachment(
         mime = "image/png"
     data, mime = await asyncio.to_thread(shrink_image, data, mime)
     return data, mime, note
-
-
-async def download_images(message: discord.Message) -> list[tuple[bytes, str, str]]:
-    """Read a message's images as ``(data, mime, note)`` triples. ``note`` is normally ''
-    but describes the medium when it isn't a plain still (e.g. a GIF the bot is reading a
-    single frame of). Covers uploaded images/GIFs AND Giphy/Tenor GIFs posted via Discord's
-    GIF picker or a link. GIFs are flattened to a first-frame PNG so vision can see them.
-    Best-effort — a failed read, unreachable link, or undecodable GIF is skipped."""
-    read = await asyncio.gather(*(_read_attachment(message, a) for a in image_attachments(message)))
-    out = [image for image in read if image is not None]
-    # Giphy/Tenor GIFs (picker or link): resolve + fetch a readable still.
-    for url in _gif_urls_in(message):
-        if len(out) >= MAX_IMAGES:
-            break
-        got = await _fetch_gif_still(url)
-        if got is not None:
-            out.append(got)
-    return out

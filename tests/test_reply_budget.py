@@ -135,7 +135,7 @@ class _Db(unittest.IsolatedAsyncioTestCase):
 
 @contextlib.asynccontextmanager
 async def _quiet(*_a, **_k):
-    yield
+    yield NS(typed=0.0)
 
 
 class InChat(_Db):
@@ -151,7 +151,7 @@ class InChat(_Db):
             conv, "generate_reply", gen
         ), patch.object(conv, "send_paced", send), patch.object(
             conv, "record_bot_messages", AsyncMock()
-        ), patch.object(conv, "composing", _quiet):
+        ), patch.object(conv, "composing", _quiet), patch.object(conv, "prefetch_query"):
             for i in range(30):
                 await cog._handle(NS(
                     id=20_000_000_000_000_000 + i,

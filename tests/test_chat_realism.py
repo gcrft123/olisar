@@ -11,6 +11,8 @@ decidable without a live gateway.
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import unittest
 from datetime import timedelta
 from types import SimpleNamespace
@@ -194,6 +196,53 @@ class SendPacedTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_canned_text_is_sent_whole(self) -> None:
         self.assertEqual(await self._send(self.BANNER, split=False), [self.BANNER])
+
+
+class TypingAlreadyShownTest(unittest.IsolatedAsyncioTestCase):
+    """A slow answer brings "typing…" up while it's still being written. The reply used to be
+    typed out in full again after that, so the slowest answers also waited the longest."""
+
+    class _Channel:
+        @contextlib.asynccontextmanager
+        async def typing(self):
+            yield
+
+    async def _paces(self, text: str, **kwargs) -> list[float]:
+        pace = AsyncMock()
+        with patch.object(replies, "send_reply", AsyncMock(return_value=[])), \
+                patch.object(replies, "_pace", pace), \
+                patch.object(replies, "TYPING_JITTER", (1.0, 1.0)), \
+                patch.object(replies.asyncio, "sleep", AsyncMock()):
+            await replies.send_paced(object(), text, **kwargs)
+        return [call.args[1] for call in pace.await_args_list]
+
+    async def test_it_comes_off_the_first_message_only(self) -> None:
+        text = "x" * 72 + "\n" + "y" * 72  # 4 s each
+        self.assertEqual(await self._paces(text), [4.0, 4.0])
+        self.assertEqual(await self._paces(text, typed=1.5), [2.5, 4.0])
+        self.assertEqual(await self._paces(text, typed=9.0), [4.0])
+
+    async def test_a_quick_answer_has_shown_nothing(self) -> None:
+        async with replies.composing(self._Channel()) as draft:
+            await asyncio.sleep(0)
+        self.assertEqual(draft.typed, 0.0)
+
+    async def test_a_slow_answer_counts_from_when_the_indicator_came_up(self) -> None:
+        with patch.object(replies, "QUIET_THINKING", 0.05):
+            async with replies.composing(self._Channel()) as draft:
+                await asyncio.sleep(0.25)
+        self.assertGreater(draft.typed, 0.1)
+        self.assertLess(draft.typed, 0.25)
+
+    async def test_typing_from_before_a_pause_doesnt_count(self) -> None:
+        """A PIN prompt takes the indicator down, for as long as someone takes to answer."""
+        with patch.object(replies, "QUIET_THINKING", 0.0):
+            async with replies.composing(self._Channel()) as draft:
+                await asyncio.sleep(0.3)
+                with replies.typing_paused():
+                    await asyncio.sleep(0.02)
+                await asyncio.sleep(0.05)
+        self.assertLess(draft.typed, 0.25)
 
 
 class AnchorForTest(unittest.TestCase):

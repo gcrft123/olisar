@@ -8,15 +8,16 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import itertools
 import logging
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 
 from google.genai import types
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from olisar import discord_app, prompt_overrides
+from olisar import discord_app, prompt_overrides, toolpin
 from olisar.config import settings
 from olisar.context import (
     CHANNEL_TASK_HISTORY_NOTE,
@@ -27,6 +28,7 @@ from olisar.context import (
     channel_note,
     people_directory,
 )
+from olisar.db.engine import session_scope
 from olisar.db.models import GuildConfig, Persona
 from olisar.gemini.client import get_gemini, safe_text, was_truncated
 from olisar.gemini import trace
@@ -58,6 +60,7 @@ from olisar.tools import (
     DiscordActions,
     ToolContext,
     ack_declarations,
+    commit_tool_writes,
     execute_tool,
     presence_declarations,
     sandbox_tools,
@@ -729,6 +732,55 @@ async def _force_final_answer(
     return ""
 
 
+async def _run_calls(calls: list, ctx: ToolContext) -> list[str]:
+    """Run one turn's tool calls and return their results in the same order.
+
+    Lookups asked for one after another run at the same time: none of them can depend on
+    another's result, since the model wrote them all before seeing any, and three web
+    searches of five seconds each used to take fifteen. Everything else runs in turn, in the
+    order the model gave, because what it changes may be what the next call reads."""
+    results: list[str] = []
+    for together, group in itertools.groupby(calls, lambda c: _runs_alongside(c.name, ctx)):
+        batch = [(call.name, dict(call.args or {})) for call in group]
+        if together and len(batch) > 1:
+            results += await _run_together(batch, ctx)
+        else:
+            for name, args in batch:
+                results.append(await execute_tool(name, args, ctx))
+    return results
+
+
+def _runs_alongside(name: str, ctx: ToolContext) -> bool:
+    """Whether a call to ``name`` may share its turn's time with others: a built-in lookup
+    that needs no PIN. Two prompts for a PIN can't be up at once, and an extension's tool of
+    the same name could do anything."""
+    return (
+        name in LOOKUP_TOOLS
+        and name not in ctx.extension_tools
+        and name.lower() not in toolpin.gated_tools()
+    )
+
+
+async def _run_together(batch: list[tuple[str, dict]], ctx: ToolContext) -> list[str]:
+    """Run lookups at the same time, each with a database session to itself, since one
+    session can't be used by two tasks at once."""
+
+    async def run(name: str, args: dict) -> str:
+        async with session_scope() as session:
+            return await execute_tool(name, args, replace(ctx, session=session))
+
+    # The reply's own session gives its connection back first. Holding one while waiting for
+    # others is how a few replies at once could each keep the pool's last from the rest.
+    await commit_tool_writes("the last tool", ctx)
+    # Every one is let finish before a failure is raised, so none is left running behind a
+    # reply that has already given up.
+    done = await asyncio.gather(*(run(*call) for call in batch), return_exceptions=True)
+    for result in done:
+        if isinstance(result, BaseException):
+            raise result
+    return done
+
+
 async def _run_tool_loop(
     contents: list,
     system_instruction: str,
@@ -800,28 +852,27 @@ async def _run_tool_loop(
         # Every call below runs before ctx.silent is looked at, so `acknowledge` checks
         # this and refuses to be one of several.
         ctx.batch = [call.name for call in calls]
-        for call in calls:
-            if call.name in LOOKUP_TOOLS:
-                lookups[call.name] = lookups.get(call.name, 0) + 1
-                cap = _lookup_cap(call.name, routing)
-                if lookups[call.name] > cap:
-                    log.info(
-                        "%s called %d times this reply — capped at %d, telling the model "
-                        "to answer with what it has",
-                        call.name, lookups[call.name], cap,
-                    )
-                    responses.append(
-                        types.Part.from_function_response(
-                            name=call.name,
-                            response={
-                                "result": LOOKUP_CAP_NOTE.format(name=call.name, cap=cap)
-                            },
-                        )
-                    )
-                    continue  # not a real result — never goes into `gathered`
-            result = await execute_tool(call.name, dict(call.args or {}), ctx)
-            if _useful(result):
-                gathered.append(result)
+        capped: dict[int, str] = {}  # position in the turn -> what a call over its cap gets
+        for i, call in enumerate(calls):
+            if call.name not in LOOKUP_TOOLS:
+                continue
+            lookups[call.name] = lookups.get(call.name, 0) + 1
+            cap = _lookup_cap(call.name, routing)
+            if lookups[call.name] > cap:
+                log.info(
+                    "%s called %d times this reply — capped at %d, telling the model "
+                    "to answer with what it has",
+                    call.name, lookups[call.name], cap,
+                )
+                capped[i] = LOOKUP_CAP_NOTE.format(name=call.name, cap=cap)
+        results = await _run_calls([c for i, c in enumerate(calls) if i not in capped], ctx)
+        for i, call in enumerate(calls):
+            if i in capped:
+                result = capped[i]  # not a real result — never goes into `gathered`
+            else:
+                result = results.pop(0)
+                if _useful(result):
+                    gathered.append(result)
             responses.append(
                 types.Part.from_function_response(
                     name=call.name, response={"result": result}

@@ -133,7 +133,7 @@ class TheServerTools(_Db):
 
         busy = AsyncMock(side_effect=RateLimitExceeded("gemini-embedding-001", "per-minute"))
         async with self.Session() as session:
-            with patch("olisar.tools.search_knowledge", busy):
+            with patch("olisar.knowledge.retrieval.embed_query", busy):
                 out = await execute_tool(
                     "query_knowledge", {"query": "hours"}, self.ctx(session, member_of_home=True)
                 )
