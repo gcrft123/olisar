@@ -113,7 +113,7 @@ class _FakeConn:
         self.sftp = sftp
 
     async def run(self, cmd, input=None, check=False):  # noqa: A002 — asyncssh's name
-        out = "olisar_olisar-data\n" if "docker volume ls" in cmd else ""
+        out = "olisar_olisar-data\n" if "dk volume ls" in input else ""
         return SimpleNamespace(stdout=out, stderr="", exit_status=0)
 
     def start_sftp_client(self):
@@ -135,7 +135,7 @@ class ExportTests(unittest.IsolatedAsyncioTestCase):
     async def export(self, tree: dict[str, _Node]) -> None:
         conn = _FakeConn(_FakeSFTP(tree))
         with mock.patch.object(remote, "_connect", mock.AsyncMock(return_value=conn)):
-            await remote.export_data("203.0.113.5", "ubuntu", self.dest, "olisar")
+            await remote.export_data(remote.Target("203.0.113.5"), self.dest, "olisar")
 
     def symlinks(self) -> list[str]:
         return [

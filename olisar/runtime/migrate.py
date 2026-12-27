@@ -9,8 +9,8 @@ another. The matrix, keyed by the bot's current ``hosting_mode``:
     creds/keys (server-hosted bots keep those on the VM, not locally), run the bot here. The
     old local DB is renamed to ``*.pre-move.bak`` and the VM's volume is left intact — two
     backups.
-  - **server → server, same IP**: no-op.
-  - **server → server, different IP**: download the old VM's data + ``.env``, deploy + upload
+  - **server → server, same address and port**: no-op.
+  - **server → server, a different one**: download the old VM's data + ``.env``, deploy + upload
     to the new VM. The old VM is stopped but kept as a backup.
 
 A destination VM that already runs other bots gets this one alongside them (see
@@ -36,6 +36,9 @@ import shutil
 import sqlite3
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
+
+from olisar.runtime.machine import Target
 
 log = logging.getLogger("olisar.runtime.migrate")
 
@@ -169,7 +172,10 @@ async def _snapshot_config() -> dict:
             "tunnel_token": _g(c, "tunnel_token"),
             "server_host": _g(c, "server_host"),
             "server_app_dir": _g(c, "server_app_dir"),
+            "server_synced_version": _g(c, "server_synced_version"),
+            "hosting_mode": _g(c, "hosting_mode") or "local",
             "server_ssh_user": _g(c, "server_ssh_user") or "ubuntu",
+            "server_ssh_port": _g(c, "server_ssh_port") or 22,
             "server_ssh_pubkey": _g(c, "server_ssh_pubkey"),
             "server_ssh_privkey": _g(c, "server_ssh_privkey"),
             "gemini_api_key": _g(k, "gemini_api_key"),
@@ -243,6 +249,7 @@ async def _restore_config(snap: dict, env: dict[str, str]) -> None:
         tunnel_enabled=False,   # loopback is enough for the desktop app; re-enable to publish
         public_base_url="",
         server_ssh_user=snap.get("server_ssh_user") or "ubuntu",
+        server_ssh_port=snap.get("server_ssh_port") or 22,
         server_ssh_pubkey=snap.get("server_ssh_pubkey") or "",
         server_ssh_privkey=snap.get("server_ssh_privkey") or "",
         hosting_mode="local",
@@ -267,41 +274,53 @@ async def _restore_config(snap: dict, env: dict[str, str]) -> None:
 # ── orchestration ─────────────────────────────────────────────────────────────────
 
 
-async def move(app, target: str, host: str, user: str) -> dict:
-    """Move this bot to ``target`` ('local' or 'server'). ``host``/``user`` name the
-    destination VM for a server target. Returns ``{ok, hosting_mode, host?, note?/log?, error?}``.
+async def move(app, target: str, host: str, user: str, *, port: object = None, password: str = "") -> dict:
+    """Move this bot to ``target`` ('local' or 'server'). ``host``/``user``/``port`` name the
+    destination for a server target, and ``password`` is what ``remote.deploy`` takes. Returns
+    ``{ok, hosting_mode, host?, note?/log?, error?}``, with ``needs_password`` and ``fix`` when
+    the destination turned the app away.
     """
     global _moving
     from olisar import runtime_config
+    from olisar.runtime import remote
 
     target = (target or "").strip()
-    host = (host or "").strip()
     if target not in ("local", "server"):
         return {"ok": False, "error": "Target must be 'local' or 'server'."}
 
     cur_mode = await runtime_config.hosting_mode()
     snap = await _snapshot_config()
-    cur_host = (snap.get("server_host") or "").strip()
+    current = remote.server_of(SimpleNamespace(**snap))
 
     if cur_mode == "local" and target == "local":
         return {"ok": True, "hosting_mode": "local", "note": "This bot already runs on this computer."}
-    if cur_mode == "server" and target == "server" and host and host == cur_host:
-        return {"ok": True, "hosting_mode": "server", "note": "That’s the same server — nothing to move."}
-    if target == "server" and not host:
-        return {"ok": False, "error": "Enter the destination server’s IP address."}
-    if cur_mode == "server" and not cur_host:
+    dest = None
+    if target == "server":
+        try:
+            dest = remote.parse_target(host, user, port)
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc), "stage": "address"}
+        if cur_mode == "server" and dest.key == current.key:
+            return {"ok": True, "hosting_mode": "server", "note": "That’s the same server — nothing to move."}
+    if cur_mode == "server" and not current.host:
         return {"ok": False, "error": "No current server on record to move from."}
 
     if _moving:
         return {"ok": False, "error": "A move is already in progress."}
     _moving = True
     try:
+        if dest is not None:
+            # Before the bot is stopped where it runs now: a server that would turn the deploy
+            # away does it here, with the bot still up.
+            found = await remote.check(dest.host, dest.user, port=dest.port, password=password)
+            if not found["ok"]:
+                return {k: found[k] for k in ("ok", "error", "needs_password", "fix", "stage")}
         if cur_mode == "local" and target == "server":
-            return await _local_to_server(app, host, (user or "ubuntu"), snap)
+            return await _local_to_server(app, dest, password, snap)
         if cur_mode == "server" and target == "local":
-            return await _server_to_local(app, cur_host, snap)
+            return await _server_to_local(app, current, snap)
         if cur_mode == "server" and target == "server":
-            return await _server_to_server(app, cur_host, host, (user or "ubuntu"), snap)
+            return await _server_to_server(app, current, dest, password, snap)
         return {"ok": False, "error": f"Unsupported move: {cur_mode} → {target}."}
     except Exception as exc:  # noqa: BLE001 — surfaced to the operator
         log.exception("bot move %s → %s failed", cur_mode, target)
@@ -310,8 +329,28 @@ async def move(app, target: str, host: str, user: str) -> dict:
         _moving = False
 
 
-async def _local_to_server(app, host: str, user: str, snap: dict) -> dict:
+# Where a bot runs, among what ``_snapshot_config`` reads.
+_WHERE = (
+    "hosting_mode", "server_host", "server_ssh_user", "server_ssh_port", "server_app_dir", "server_synced_version",
+)
+
+
+async def _undo(snap: dict, dest: Target, app_dir: str) -> None:
+    """Point this bot back at where it ran before a move that failed, and stop what the move
+    started. A deploy that got as far as ``app_dir`` can have left the bot running there, on the
+    same Discord token and with none of its data."""
     from olisar import runtime_config
+    from olisar.runtime import remote
+
+    if app_dir:
+        try:
+            await remote.stop_install(dest, app_dir)
+        except Exception as exc:  # noqa: BLE001 — the bot still has to come back where it was
+            log.warning("couldn't stop ~/%s on %s after a failed move: %s", app_dir, dest.host, exc)
+    await runtime_config.save(**{k: snap[k] for k in _WHERE})
+
+
+async def _local_to_server(app, dest: Target, password: str, snap: dict) -> dict:
     from olisar.db import engine
     from olisar.runtime import remote, server
 
@@ -326,49 +365,50 @@ async def _local_to_server(app, host: str, user: str, snap: dict) -> dict:
     await server.stop_bot(app)
     await engine.reset_engine(local_db)
 
+    app_dir = ""  # where the deploy put it, once it has
     staging = Path(tempfile.mkdtemp(prefix="olisar-move-"))
     try:
         _copy_db_files(local_db, staging)
         await asyncio.to_thread(_stage_docs, str(staging / "olisar.db"), staging / "kb_uploads")
         await asyncio.to_thread(_finalize_db, str(staging / "olisar.db"), remote.VM_KB)
 
-        steps.append(f"Deploying Olisar to {host} — Docker install + image pull (a few minutes)…")
-        dep = await remote.deploy(host, user, env)  # flips this profile to server mode on success
+        steps.append(f"Deploying Olisar to {dest.host} — Docker install + image pull (a few minutes)…")
+        dep = await remote.deploy(dest.host, dest.user, env, port=dest.port, password=password)  # flips this profile to server mode on success
+        app_dir = dep.get("app_dir") or ""
         if not dep.get("ok"):
             raise RuntimeError(dep.get("error") or "Deploy failed.")
 
         steps.append("Uploading your bot’s data to the server…")
-        await remote.import_data(host, user, staging, dep.get("app_dir") or remote.APP_DIR)
+        await remote.import_data(dest, staging, app_dir)
     except Exception as exc:  # noqa: BLE001 — surfaced to the operator
-        # If we never flipped to server (deploy didn't persist), the local bot was left stopped
-        # — restart it so a failed move doesn't strand the operator with a dead bot.
-        if await runtime_config.hosting_mode() == "local":
-            with contextlib.suppress(Exception):
-                await server.start_bot(app)
+        # The local bot was stopped for the copy: start it again, so a failed move doesn't
+        # strand the operator with a dead bot.
+        await _undo(snap, dest, app_dir)
+        with contextlib.suppress(Exception):
+            await server.start_bot(app)
         return {"ok": False, "error": str(exc), "log": "\n".join(steps)}
     finally:
         shutil.rmtree(staging, ignore_errors=True)
 
     steps.append("Done — the bot now runs on your server. The old local copy is kept as a backup.")
-    return {"ok": True, "hosting_mode": "server", "host": host, "log": "\n".join(steps)}
+    return {"ok": True, "hosting_mode": "server", "host": dest.host, "log": "\n".join(steps)}
 
 
-async def _server_to_local(app, src_host: str, snap: dict) -> dict:
+async def _server_to_local(app, src: Target, snap: dict) -> dict:
     from olisar.db import engine
     from olisar.runtime import paths, remote, server
 
     local_db = engine.current_db_path()
     local_kb = str(paths.kb_uploads_dir())
-    src_user = snap.get("server_ssh_user") or "ubuntu"
     src_dir = remote.app_dir_of_name(snap.get("server_app_dir"))
-    steps = [f"Reading configuration from {src_host}…"]
+    steps = [f"Reading configuration from {src.host}…"]
 
-    env = remote.parse_env(await remote.read_env(src_host, src_user, src_dir))
+    env = remote.parse_env(await remote.read_env(src, src_dir))
 
-    steps.append(f"Downloading your bot’s data from {src_host}…")
+    steps.append(f"Downloading your bot’s data from {src.host}…")
     staging = Path(tempfile.mkdtemp(prefix="olisar-move-"))
     try:
-        await remote.export_data(src_host, src_user, staging, src_dir)  # stops the VM container
+        await remote.export_data(src, staging, src_dir)  # stops the VM container
         db_in = staging / "olisar.db"
         if not db_in.exists():
             return {"ok": False, "error": "No database found on the server to download."}
@@ -388,34 +428,41 @@ async def _server_to_local(app, src_host: str, snap: dict) -> dict:
     return {"ok": True, "hosting_mode": "local", "log": "\n".join(steps)}
 
 
-async def _server_to_server(app, src_host: str, dst_host: str, user: str, snap: dict) -> dict:
+async def _server_to_server(app, src: Target, dest: Target, password: str, snap: dict) -> dict:
     from olisar.runtime import remote
 
-    src_user = snap.get("server_ssh_user") or "ubuntu"
     src_dir = remote.app_dir_of_name(snap.get("server_app_dir"))
-    steps = [f"Reading configuration from {src_host}…"]
-    env = await remote.read_env(src_host, src_user, src_dir)
+    steps = [f"Reading configuration from {src.host}…"]
+    env = await remote.read_env(src, src_dir)
     if not env.strip():
-        return {"ok": False, "error": f"Couldn’t read the current server’s configuration ({src_host})."}
+        return {"ok": False, "error": f"Couldn’t read the current server’s configuration ({src.host})."}
 
-    steps.append(f"Downloading data from {src_host}…")
+    steps.append(f"Downloading data from {src.host}…")
+    app_dir = ""  # where the deploy put it, once it has
     staging = Path(tempfile.mkdtemp(prefix="olisar-move-"))
     try:
-        await remote.export_data(src_host, src_user, staging, src_dir)  # stops the old VM container
+        await remote.export_data(src, staging, src_dir)  # stops the old VM container
         if not (staging / "olisar.db").exists():
-            return {"ok": False, "error": "No database found on the current server to move."}
+            raise RuntimeError("No database found on the current server to move.")
         # Both VMs keep docs under /var/lib/olisar, so this re-points nothing — just merges the WAL.
         await asyncio.to_thread(_finalize_db, str(staging / "olisar.db"), remote.VM_KB)
 
-        steps.append(f"Deploying Olisar to {dst_host}…")
-        dep = await remote.deploy(dst_host, user, env)  # updates this profile's server_host
+        steps.append(f"Deploying Olisar to {dest.host}…")
+        dep = await remote.deploy(dest.host, dest.user, env, port=dest.port, password=password)  # updates this profile's server_host
+        app_dir = dep.get("app_dir") or ""
         if not dep.get("ok"):
-            return {"ok": False, "error": dep.get("error") or "Deploy failed.", "log": dep.get("log", "")}
+            steps.append(dep.get("log", ""))
+            raise RuntimeError(dep.get("error") or "Deploy failed.")
 
-        steps.append(f"Uploading data to {dst_host}…")
-        await remote.import_data(dst_host, user, staging, dep.get("app_dir") or remote.APP_DIR)
+        steps.append(f"Uploading data to {dest.host}…")
+        await remote.import_data(dest, staging, app_dir)
+    except Exception as exc:  # noqa: BLE001 — surfaced to the operator
+        await _undo(snap, dest, app_dir)
+        started = await remote.power("up")
+        left = "" if started.get("ok") else " The bot is stopped on its old server. Start it from the server panel."
+        return {"ok": False, "error": f"{exc}{left}", "log": "\n".join(s for s in steps if s)}
     finally:
         shutil.rmtree(staging, ignore_errors=True)
 
     steps.append("Done — the bot now runs on the new server. The old server is stopped but kept as a backup.")
-    return {"ok": True, "hosting_mode": "server", "host": dst_host, "log": "\n".join(steps)}
+    return {"ok": True, "hosting_mode": "server", "host": dest.host, "log": "\n".join(steps)}

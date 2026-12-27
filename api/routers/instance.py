@@ -21,6 +21,7 @@ import os
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
+from api.server_input import ServerIn, ServerRoute
 from api.trust import is_loopback_request
 from olisar import runtime_config, runtime_keys
 from olisar.db.engine import session_scope
@@ -38,7 +39,9 @@ def require_gateway(request: Request) -> None:
         raise HTTPException(status_code=404, detail="Not Found")
 
 
-router = APIRouter(prefix="/api/instance", tags=["instance"], dependencies=[Depends(require_gateway)])
+router = APIRouter(
+    prefix="/api/instance", tags=["instance"], dependencies=[Depends(require_gateway)], route_class=ServerRoute,
+)
 
 # Deployment config a "reset" clears (to defaults), hosting included: a reset bot starts the
 # setup wizard from the top, like a new one. Deliberately KEEPS the SSH keypair
@@ -49,15 +52,13 @@ _RESET_CONFIG = dict(
     discord_token="", discord_client_id="", discord_client_secret="",
     target_guild_id=0, public_base_url="",
     tunnel_enabled=False, tunnel_hostname="", tunnel_node="", tunnel_token="",
-    hosting_mode="local", server_host="", server_ssh_user="ubuntu", server_synced_version="",
-    server_known_hosts="", configured=False,
+    hosting_mode="local", server_host="", server_ssh_user="ubuntu", server_ssh_port=22,
+    server_synced_version="", server_known_hosts="", configured=False,
 )
 
 
-class MoveIn(BaseModel):
-    target: str            # 'local' | 'server'
-    host: str | None = ""  # destination VM IP (server target)
-    user: str | None = "ubuntu"
+class MoveIn(ServerIn):  # the server is the destination, for a server target
+    target: str  # 'local' | 'server'
 
 
 class KeyIn(BaseModel):
@@ -80,6 +81,7 @@ async def status(request: Request) -> dict:
         "configured": await runtime_config.is_configured(),
         "hosting_mode": await runtime_config.hosting_mode(),
         "server_host": (cfg.server_host if cfg else "") or "",
+        "server_port": (cfg.server_ssh_port if cfg else 0) or 22,
         "bot": {
             "running": bool(supervisor is not None and supervisor.running),
             "ready": ready,
@@ -128,11 +130,11 @@ async def reset(request: Request) -> dict:
 
 @router.post("/move")
 async def move(body: MoveIn, request: Request) -> dict:
-    """Move this bot between hosts (local ↔ cloud VM), carrying its data + keeping the old
+    """Move this bot between hosts (local ↔ server), carrying its data + keeping the old
     copy as a backup. Long-running — the gateway waits on it with no timeout."""
     from olisar.runtime import migrate
 
-    return await migrate.move(request.app, body.target, body.host or "", body.user or "ubuntu")
+    return await migrate.move(request.app, body.target, body.host or "", body.user or "", **body.where)
 
 
 @router.get("/server")

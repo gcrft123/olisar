@@ -22,7 +22,7 @@ import asyncssh
 
 from olisar import runtime_config, runtime_keys
 from olisar.db import engine
-from olisar.runtime import remote
+from olisar.runtime import machine, remote
 
 
 class _Server(asyncssh.SSHServer):
@@ -68,9 +68,7 @@ class HostKeyPinningTests(unittest.IsolatedAsyncioTestCase):
             self.server = None
 
     async def connect(self):
-        with mock.patch.object(remote.asyncssh, "connect",
-                               functools.partial(asyncssh.connect, port=self.port)):
-            return await remote._connect("127.0.0.1", "ubuntu")
+        return await remote._connect(remote.Target("127.0.0.1", "ubuntu", self.port))
 
     async def pinned(self) -> dict[str, str]:
         cfg = await remote._load()
@@ -81,15 +79,15 @@ class HostKeyPinningTests(unittest.IsolatedAsyncioTestCase):
         await self.serve(first)
         (await self.connect()).close()
         want = " ".join(first.export_public_key().decode().split()[:2])
-        self.assertEqual(await self.pinned(), {"127.0.0.1": want})
+        self.assertEqual(await self.pinned(), {f"[127.0.0.1]:{self.port}": want})
 
         (await self.connect()).close()  # same server, same key: fine
 
         await self.serve(asyncssh.generate_private_key("ssh-ed25519"))  # someone else answers
-        with self.assertRaises(remote.HostKeyChanged) as refused:
+        with self.assertRaises(machine.HostKeyChanged) as refused:
             await self.connect()
         self.assertIn("127.0.0.1", str(refused.exception))
-        self.assertEqual(await self.pinned(), {"127.0.0.1": want}, "a refused key replaced the pinned one")
+        self.assertEqual(await self.pinned(), {f"[127.0.0.1]:{self.port}": want}, "a refused key replaced the pinned one")
 
     async def test_a_reset_forgets_the_key(self) -> None:
         """A rebuilt server has a new key. Resetting the bot's hosting is the way to start
@@ -100,18 +98,31 @@ class HostKeyPinningTests(unittest.IsolatedAsyncioTestCase):
         (await self.connect()).close()
         rebuilt = asyncssh.generate_private_key("ssh-ed25519")
         await self.serve(rebuilt)
-        with self.assertRaises(remote.HostKeyChanged):
+        with self.assertRaises(machine.HostKeyChanged):
             await self.connect()
 
         await runtime_config.save(**_RESET_CONFIG)
         (await self.connect()).close()
-        self.assertEqual(await self.pinned(), {"127.0.0.1": " ".join(rebuilt.export_public_key().decode().split()[:2])})
+        self.assertEqual(await self.pinned(), {f"[127.0.0.1]:{self.port}": " ".join(rebuilt.export_public_key().decode().split()[:2])})
 
     async def test_each_server_is_pinned_on_its_own(self) -> None:
         await runtime_config.save(server_known_hosts="203.0.113.5 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGq0m2cHn1f3n3xk2c9k0l7wYx2Wq8Vt9kQzQ0n1c2dE\n")
         await self.serve(asyncssh.generate_private_key("ssh-ed25519"))
         (await self.connect()).close()
-        self.assertEqual(set(await self.pinned()), {"203.0.113.5", "127.0.0.1"})
+        self.assertEqual(set(await self.pinned()), {"203.0.113.5", f"[127.0.0.1]:{self.port}"})
+
+    async def test_a_key_pinned_before_ports_still_counts_on_port_22(self) -> None:
+        """Port 22 keeps the bare host as its name, the only one there was. Another port on the
+        same address can be another machine, so it's pinned on its own."""
+        self.assertEqual(remote.Target("Server.example.com", "gyp").key, "server.example.com")
+        old = asyncssh.generate_private_key("ssh-ed25519").export_public_key().decode().split()
+        await runtime_config.save(server_known_hosts=f"127.0.0.1 {old[0]} {old[1]}\n")
+        await self.serve(asyncssh.generate_private_key("ssh-ed25519"))
+        (await self.connect()).close()  # not the machine on port 22, so nothing to match
+        connect = asyncssh.connect
+        with mock.patch.object(remote.asyncssh, "connect", functools.partial(connect, port=self.port)):
+            with self.assertRaises(machine.HostKeyChanged):
+                await remote._connect(remote.Target("127.0.0.1", "ubuntu"))
 
 
 if __name__ == "__main__":

@@ -108,6 +108,7 @@ printf '{"tag_name": "%s", "name": "%s"}\n' "$RELEASE_TAG" "$RELEASE_TAG"
 """
 
 SUDO_STUB = """#!/usr/bin/env bash
+[ "$1" = "-n" ] && shift
 exec "$@"
 """
 
@@ -517,6 +518,43 @@ class UpdateScriptTests(unittest.TestCase):
         self.assertIn("env_file: .env", body)
         self.assertIn("olisar-data:/var/lib/olisar", body)
         self.assertIn("restart: unless-stopped", body)
+
+
+class BootstrapTests(unittest.TestCase):
+    """deploy/bootstrap.sh, run by hand on a machine whose ~/olisar may be something else. The
+    faked docker is Podman, which stops it right after the directory has been looked at."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.app = self.root / "olisar"
+        (self.root / "bin").mkdir()
+        for name, body in (("docker", "echo podman version 5.2.3"), ("uname", "echo Linux")):
+            (self.root / "bin" / name).write_text(f"#!/bin/sh\n{body}\n")
+            (self.root / "bin" / name).chmod(0o755)
+
+    def run_with(self, files: dict[str, str]) -> str:
+        shutil.rmtree(self.app, ignore_errors=True)
+        self.app.mkdir()
+        for name, text in files.items():
+            (self.app / name).write_text(text)
+        r = subprocess.run(
+            ["bash", str(REPO_ROOT / "deploy" / "bootstrap.sh")], capture_output=True, text=True, timeout=30,
+            env={"HOME": str(self.root), "PATH": f"{self.root / 'bin'}:/usr/bin:/bin"}, stdin=subprocess.DEVNULL,
+        )
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual({p.name: p.read_text() for p in self.app.iterdir()}, files)  # either way
+        return r.stderr
+
+    def test_a_directory_that_isnt_an_install_is_refused(self) -> None:
+        for files in ({"README.md": "", ".env": "X=1"}, {"docker-compose.yml": "services: {}"}):
+            self.assertIn("isn't an Olisar install", self.run_with(files))
+
+    def test_an_install_or_an_empty_directory_is_used(self) -> None:
+        for files in ({}, {".env": "X=1"}, {".olisar-owner": "abc", "notes": ""},
+                      {"docker-compose.yml": f"image: {IMAGE}@{OLD_DIGEST}", "notes": ""}):
+            self.assertIn("Podman", self.run_with(files))
 
 
 if __name__ == "__main__":

@@ -40,7 +40,15 @@ IMAGE="ghcr.io/${REPO}"
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HEALTH_TIMEOUT="${OLISAR_HEALTH_TIMEOUT:-180}"   # Dockerfile start-period is 60s
 
-SUDO=""; [ "$(id -u)" -ne 0 ] && SUDO="sudo"
+# A command run over SSH gets a shorter PATH than a login shell's.
+PATH="$PATH:/usr/local/bin:/usr/bin:/bin:/snap/bin"; export PATH
+
+# Docker as this account when it can use it (root, or in the docker group), else through sudo.
+# With no terminal to ask on, sudo has to fail rather than wait for a password.
+SUDO=""
+if [ "$(id -u)" -ne 0 ] && ! docker ps >/dev/null 2>&1; then
+  SUDO="sudo"; { : >/dev/tty; } 2>/dev/null || SUDO="sudo -n"
+fi
 if $SUDO docker compose version >/dev/null 2>&1; then DC="$SUDO docker compose"; else DC="$SUDO docker-compose"; fi
 
 FORCE=0
@@ -328,7 +336,8 @@ if ! FAIL_LOG="$($DC up -d 2>&1)"; then
 fi
 if wait_healthy "$NEW_REF"; then
   UPDATED=true
-  $SUDO docker image prune -f >/dev/null 2>&1 || true
+  # Only Olisar's: the machine may hold images of other projects.
+  $SUDO docker image prune -f --filter "label=org.opencontainers.image.source=https://github.com/${REPO}" >/dev/null 2>&1 || true
   emit true updated "updated to ${TAG} and healthy"
   exit 0
 fi

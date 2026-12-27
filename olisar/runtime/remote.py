@@ -1,8 +1,10 @@
 """Drive a remote Olisar container over SSH (the "server shared hosting" mode).
 
-The app generates its own SSH keypair once; the operator pastes the public key when
-creating their cloud VM, so the private key never leaves this machine. With that we can,
-with no terminal work from the operator:
+The server is a cloud VM or a Linux machine the operator owns. The app generates its own SSH
+keypair once, and the private key never leaves this machine: the operator pastes the public key
+when creating the VM, or gives the account's password once and the app adds the key itself.
+With that we can, with no terminal work from the operator:
+  - check that a deploy would work there and say what it would change (`check`)
   - install Docker + write the .env / compose file + start the container (`deploy`)
   - start/stop it later from the in-app control panel (`power`)
   - apply the newest release whenever this client is ahead of the VM (`autoupdate`)
@@ -14,8 +16,8 @@ One VM can run several bots. Each is its own Docker Compose project in its own d
 bots that run locally. A deploy finds its directory by which Discord application an install
 belongs to, so redeploying a bot replaces it and deploying a different one sits alongside.
 
-Host-key checking is disabled: the target is the operator's own freshly-created VM,
-addressed by IP, so there's no prior known-hosts entry to pin.
+What a machine has to be like, and how the app talks itself onto one, is in
+:mod:`olisar.runtime.machine`.
 """
 
 from __future__ import annotations
@@ -30,8 +32,10 @@ import re
 import secrets
 import shlex
 import sys
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import asyncssh
 from sqlalchemy import select
@@ -39,6 +43,8 @@ from sqlalchemy import select
 from olisar import runtime_config, updates
 from olisar.db.engine import session_scope
 from olisar.db.models import AppConfig
+from olisar.runtime import machine
+from olisar.runtime.machine import DEFAULT_PORT, DEFAULT_USER, ConnectFailed, Target, parse_target
 from olisar.updates import UNKNOWN_VERSION, current_version
 from olisar.versioning import display, is_newer, parse, same_version
 
@@ -49,6 +55,7 @@ APP_DIR = "olisar"          # ~/olisar holds the first bot's .env + docker-compo
 # so anything that doesn't match this is refused rather than quoted.
 _APP_DIR_RE = re.compile(r"^olisar(-[a-z0-9]{1,32})?$")
 CONNECT_TIMEOUT = 20        # seconds to establish the SSH connection
+CHECK_TIMEOUT = 55          # the whole of `check`, which the console gives 60
 KEEPALIVE_INTERVAL = 15     # seconds between SSH keepalives (4 unanswered = dead)
 # Seconds to wait for a recreated container to pass its first healthcheck. The funnel alone
 # may take 100 before the backend serves, and the check runs every 30.
@@ -96,6 +103,15 @@ async def _load() -> AppConfig | None:
         return await session.scalar(select(AppConfig).where(AppConfig.id == 1))
 
 
+def server_of(cfg: AppConfig) -> Target:
+    """The server this bot runs on."""
+    return Target(
+        (cfg.server_host or "").strip(),
+        getattr(cfg, "server_ssh_user", "") or DEFAULT_USER,
+        getattr(cfg, "server_ssh_port", 0) or DEFAULT_PORT,
+    )
+
+
 def valid_app_dir(name: str) -> bool:
     return bool(_APP_DIR_RE.match(name or ""))
 
@@ -132,15 +148,34 @@ def parse_env(text: str) -> dict[str, str]:
 
 # ── which installs a VM already has ──────────────────────────────────────────────
 
+# A name is ours to write in when nothing is there, or when what's there is an install: it has
+# our owner mark, or a compose file for our image (every version of the app has written one), or
+# it's a deploy that stopped before either, a bot's .env beside nothing the app doesn't put
+# there. Anything else called ~/olisar (a clone of the repo, .env and all) is somebody's and only
+# counts as taken. So does a compose project of that name run from another directory, such as
+# another account's ~/olisar: Compose tells projects apart by name alone, so bringing ours up
+# would replace theirs.
 _INSTALLS_SCRIPT = r"""set +e
+OWN='\.env|\.olisar-owner|olisar-update\.(sh|timer|service)|last-update\.json|versions\.json|export|import'
 for d in ~/olisar ~/olisar-*; do
-  [ -d "$d" ] || continue
-  [ -f "$d/.env" ] || [ -f "$d/docker-compose.yml" ] || continue
+  [ -e "$d" ] || [ -L "$d" ] || continue
+  if ! [ -s "$d/.olisar-owner" ] && ! grep -qs 'ghcr.io/gcrft123/olisar' "$d/docker-compose.yml"; then
+    if ! [ -d "$d" ] || ! [ -r "$d" ] || [ -n "$(ls -A "$d" | grep -vxE "$OWN")" ]; then
+      printf '__OLISAR_TAKEN__|%s\n' "$(basename "$d")"; continue
+    fi
+    [ -f "$d/.env" ] || continue
+  fi
   cid=$(grep -m1 '^DISCORD_CLIENT_ID=' "$d/.env" 2>/dev/null | cut -d= -f2- | tr -d "\r\"' ")
   node=$(grep -m1 '^OLISAR_FUNNEL_HOSTNAME=' "$d/.env" 2>/dev/null | cut -d= -f2- | tr -d "\r\"' ")
   compose=0; [ -f "$d/docker-compose.yml" ] && compose=1
   owner=$(tr -dc 'a-f0-9' < "$d/.olisar-owner" 2>/dev/null | head -c 64)
   printf '__OLISAR_INSTALL__|%s|%s|%s|%s|%s\n' "$(basename "$d")" "$cid" "$node" "$compose" "$owner"
+done
+dk ps -a --filter label=com.docker.compose.project --format \
+  '{{.Label "com.docker.compose.project"}}|{{.Label "com.docker.compose.project.working_dir"}}' 2>/dev/null \
+  | while IFS='|' read -r p wd; do
+  case "$p" in olisar|olisar-*) ;; *) continue ;; esac
+  [ -z "$wd" ] || [ "$wd" = "$HOME/$p" ] || [ "$wd" -ef "$HOME/$p" ] || printf '__OLISAR_TAKEN__|%s\n' "$p"
 done
 """
 
@@ -182,29 +217,38 @@ async def _mark_owner(conn, app_dir: str, owner: str, *, if_unmarked: bool = Fal
     await _run(conn, write, timeout=30)
 
 
+async def _scan(conn) -> tuple[list[dict], set[str]]:
+    """The installs on the server, and the names a new one can't have because something that
+    isn't an install has them."""
+    out = (await _bash(conn, _INSTALLS_SCRIPT, timeout=30)).stdout
+    taken = {ln.split("|", 1)[1].strip() for ln in out.splitlines() if ln.startswith("__OLISAR_TAKEN__|")}
+    return parse_installs(out), taken
+
+
 async def _list_installs(conn) -> list[dict]:
-    r = await asyncio.wait_for(conn.run("bash -s", input=_INSTALLS_SCRIPT, check=False), timeout=30)
-    return parse_installs(r.stdout or "")
+    return (await _scan(conn))[0]
 
 
-def remembered_app_dir(cfg: AppConfig | None, host: str) -> str:
-    """The install this bot remembers running as, for a deploy onto ``host``, or "".
+def remembered_app_dir(cfg: AppConfig | None, server: Target) -> str:
+    """The install this bot remembers running as, for a deploy onto ``server``, or "".
 
     ``server_app_dir`` once it's set, which a reset keeps. Blank is what every bot deployed
     before one VM could run several has, and means ``~/olisar``, but it's also what a bot
-    that never deployed has: so it only counts while the bot still points at ``host``."""
+    that never deployed has: so it only counts while the bot still points at ``server``."""
     name = ((getattr(cfg, "server_app_dir", "") or "") if cfg is not None else "").strip()
     if valid_app_dir(name):
         return name
-    if cfg is not None and host and (getattr(cfg, "server_host", "") or "").strip() == host:
+    if cfg is not None and server_of(cfg).key == server.key:
         return APP_DIR
     return ""
 
 
 def choose_app_dir(
     installs: list[dict], *, client_id: str, own: str, owner: str = "", remembered: str = "",
+    taken: set[str] | frozenset[str] = frozenset(),
 ) -> str:
-    """Where a deploy of the Discord application ``client_id`` goes on a VM with ``installs``.
+    """Where a deploy of the Discord application ``client_id`` goes on a VM with ``installs``,
+    where ``taken`` names directories that are something else.
 
     Pure, because it's the whole difference between "redeploy this bot" and "add a bot next
     to that one", and getting it backwards either runs one bot twice or overwrites another's
@@ -233,7 +277,7 @@ def choose_app_dir(
         for install in installs:
             if install.get("client_id") == client_id:
                 return install["dir"]
-    taken = {i.get("dir") for i in installs}
+    taken = taken | {i.get("dir") for i in installs}
     if APP_DIR not in taken:
         return APP_DIR
     # Whatever is in ``own`` would have matched above if it were this bot's.
@@ -283,23 +327,43 @@ def known_hosts(text: str) -> dict[str, str]:
     return out
 
 
-class HostKeyChanged(RuntimeError):
-    """A server presented a different SSH host key than the first time the app connected."""
+class _SignIn(asyncssh.SSHClient):
+    """One attempt to sign in. Asked about a host key asyncssh doesn't already trust: accepted
+    only when the app has never connected to this server before (trust on first use), and kept
+    to be pinned. Asked for a password: given once, however the server asks for it (many only
+    offer keyboard-interactive), and the asking itself says the server takes them."""
 
-
-class _HostKeyCheck(asyncssh.SSHClient):
-    """Asked about a host key asyncssh doesn't already trust: accepted only when the app
-    has never connected to this host before (trust on first use), and kept to be pinned."""
-
-    def __init__(self, first_use: bool) -> None:
+    def __init__(self, first_use: bool, password: str = "") -> None:
         self.first_use = first_use
         self.new_key: asyncssh.SSHKey | None = None
+        self.takes_password = False
+        self.gave_password = False
+        self._password = password
 
     def validate_host_public_key(self, host, addr, port, key) -> bool:
         if not self.first_use:
             return False
         self.new_key = key
         return True
+
+    def password_auth_requested(self) -> str | None:
+        self.takes_password = True
+        if not self._password or self.gave_password:
+            return None
+        self.gave_password = True
+        return self._password
+
+    def kbdint_auth_requested(self) -> str | None:
+        self.takes_password = True
+        return "" if self._password and not self.gave_password else None
+
+    def kbdint_challenge_received(self, name, instructions, lang, prompts) -> list[str] | None:
+        if not prompts:  # just a message
+            return []
+        if len(prompts) > 1 or prompts[0][1]:  # an echoed answer isn't a password
+            return None
+        password = self.password_auth_requested()
+        return None if password is None else [password]
 
 
 async def _pinned_host_keys() -> dict[str, str]:
@@ -311,15 +375,19 @@ async def _save_pinned_host_keys(pinned: dict[str, str]) -> None:
     await runtime_config.save(server_known_hosts="".join(f"{h} {k}\n" for h, k in sorted(pinned.items())))
 
 
-async def _pin_host_key(host: str, key: asyncssh.SSHKey) -> None:
+async def _pin_host_key(name: str, key: asyncssh.SSHKey) -> None:
     pinned = await _pinned_host_keys()
     keytype, data = key.export_public_key().decode().split()[:2]
-    pinned[host] = f"{keytype} {data}"
+    pinned[name] = f"{keytype} {data}"
     await _save_pinned_host_keys(pinned)
 
 
-async def _connect(host: str, user: str, *, connect_timeout: float = CONNECT_TIMEOUT):
-    """Open an SSH connection with the app's private key. Caller must close it.
+async def _connect(server: Target, *, password: str = "", connect_timeout: float = CONNECT_TIMEOUT):
+    """Open an SSH connection with the app's private key. Caller must close it. Raises
+    ``ConnectFailed``, whose message is ready to show.
+
+    With a ``password``, a server that refuses the key is signed in to with that instead, once,
+    to add the key; the connection returned always uses the key.
 
     The server's host key is pinned the first time the app connects to it, and every later
     connection has to present the same one. Without that, anyone who can answer on the
@@ -327,51 +395,235 @@ async def _connect(host: str, user: str, *, connect_timeout: float = CONNECT_TIM
     cfg = await _load()
     priv = cfg.server_ssh_privkey if cfg else ""
     if not priv:
-        raise RuntimeError("no SSH key yet — generate one first")
+        raise RuntimeError("There's no SSH key yet. Generate one first.")
+    pub = cfg.server_ssh_pubkey
     ck = asyncssh.import_private_key(priv)
-    name = host.strip().lower()
-    pinned = known_hosts(getattr(cfg, "server_known_hosts", "") or "").get(name)
-    check = _HostKeyCheck(first_use=pinned is None)
+    pinned = known_hosts(getattr(cfg, "server_known_hosts", "") or "").get(server.key)
     trusted = [asyncssh.import_public_key(pinned)] if pinned else []
-    try:
-        conn = await asyncssh.connect(
-            host, username=user, client_keys=[ck], known_hosts=(trusted, [], []),
-            client_factory=lambda: check, connect_timeout=connect_timeout,
-            # A silently-dead peer (the VM rebooted, a NAT dropped the flow) would otherwise
-            # leave a `conn.run` waiting on the OS TCP timeout — tens of minutes, during which
-            # an automatic update holds the panel in "Updating…". Keepalives turn that into a
-            # raised ConnectionLost in about a minute.
-            keepalive_interval=KEEPALIVE_INTERVAL, keepalive_count_max=4,
+    # Named only when it isn't 22, so a Port for this host in ~/.ssh/config still applies.
+    port = {} if server.port == DEFAULT_PORT else {"port": server.port}
+
+    async def attempt(password: str = "", **auth):
+        """The connection, or None when the server turned this sign-in away."""
+        client = _SignIn(first_use=not trusted, password=password)
+        try:
+            return client, await asyncssh.connect(
+                server.host, username=server.user, known_hosts=(list(trusted), [], []),
+                client_factory=lambda: client, connect_timeout=connect_timeout,
+                # A silently-dead peer (the VM rebooted, a NAT dropped the flow) would otherwise
+                # leave a `conn.run` waiting on the OS TCP timeout — tens of minutes, during which
+                # an automatic update holds the panel in "Updating…". Keepalives turn that into a
+                # raised ConnectionLost in about a minute.
+                keepalive_interval=KEEPALIVE_INTERVAL, keepalive_count_max=4, **port, **auth,
+            )
+        except asyncssh.PermissionDenied:
+            return client, None
+        except asyncssh.HostKeyNotVerifiable:
+            raise machine.host_key_changed(server) from None
+        except Exception as exc:  # noqa: BLE001 — put into words for the operator
+            raise machine.connect_error(exc, server, hosted=server_of(cfg).key == server.key) from exc
+        finally:
+            if client.new_key is not None:  # the next attempt has to reach the same machine
+                trusted[:] = [client.new_key]
+
+    def turned_away(message: str, *, needs_password: bool = False) -> ConnectFailed:
+        return ConnectFailed(
+            message, stage="auth", needs_password=needs_password, fix=machine.authorize_command(pub),
         )
-    except asyncssh.HostKeyNotVerifiable:
-        raise HostKeyChanged(
-            f"{host} answered with a different SSH host key than the one Olisar saved the first "
-            "time it connected, so nothing was sent to it. If you rebuilt or replaced the "
-            "server, reset this bot's hosting and set the server up again. If you didn't, "
-            "something may be intercepting the connection."
-        ) from None
-    if check.new_key is not None:
-        await _pin_host_key(name, check.new_key)
-        log.info("pinned the SSH host key of %s", host)
+
+    client, conn = await attempt(client_keys=[ck], agent_path=None)
+    if conn is None and password:
+        client, conn = await attempt(password, client_keys=None)
+        if conn is None and not client.gave_password:
+            raise turned_away(
+                "The server doesn't allow signing in with a password. Add Olisar's SSH key to it with the SSH key option."
+            )
+        if conn is None:
+            root = " Many servers don't let root sign in with one." if server.user == "root" else ""
+            raise turned_away(f"The server didn't accept that password for {server.user}.{root}", needs_password=True)
+        try:
+            r = await _bash(conn, machine.authorize_script(pub), timeout=30, shell="sh")
+        finally:
+            conn.close()
+        if r.exit_status != 0:
+            raise ConnectFailed(
+                f"The password worked, but Olisar couldn't add its SSH key for {server.user}. "
+                "It needs a Linux account with a normal shell and a home folder it can write to.", stage="auth",
+            )
+        _, conn = await attempt(client_keys=[ck], agent_path=None)
+        if conn is None:
+            raise ConnectFailed(
+                f"Olisar added its SSH key for {server.user}, but the server still doesn't accept it. The "
+                "server's SSH settings may turn keys off, or the account's home folder may be writable by others.",
+                stage="auth",
+            )
+    elif conn is None and os.environ.get("SSH_AUTH_SOCK"):
+        # A server that never got the app's key but knows one in this computer's SSH agent.
+        client, conn = await attempt(client_keys=[ck])
+    if conn is None:
+        if client.takes_password:
+            raise turned_away(
+                f"The server didn't accept Olisar's SSH key for {server.user}. Enter that account's password, "
+                "or add the key to the server.", needs_password=True,
+            )
+        raise turned_away(
+            f"The server didn't accept Olisar's SSH key for {server.user}, and it doesn't allow signing in with a "
+            "password. Add the key to it with the SSH key option."
+        )
+    if not pinned and trusted:
+        await _pin_host_key(server.key, trusted[0])
+        log.info("pinned the SSH host key of %s", server.key)
     return conn
+
+
+_OUT = "__OLISAR_OUT__"
+
+
+async def _bash(conn, script: str, *, timeout: float, shell: str = "bash"):
+    """Run ``script`` on the server: ``stdout``, ``stderr`` and ``exit_status``.
+
+    It goes to bash over stdin, because sshd gives a command to the account's own shell, and
+    fish or csh would read the quoting differently. The braces have bash read all of it before
+    running any, with nothing left on stdin for a command in it to swallow. Whatever the
+    account's startup files print comes before the marker, and is dropped."""
+    docker = machine.DOCKER_PRELUDE if re.search(r"\bdk ", script) else ""
+    body = f"echo {_OUT}\n{machine.PRELUDE}{docker}{{\n{script}\n}} </dev/null\n"
+    r = await asyncio.wait_for(conn.run(f"{shell} -s", input=body, check=False), timeout=timeout)
+    return SimpleNamespace(
+        stdout=(r.stdout or "").split(f"{_OUT}\n", 1)[-1], stderr=r.stderr or "", exit_status=r.exit_status,
+    )
 
 
 async def _run(conn, cmd: str, *, timeout: float = 180.0) -> str:
     """Run one command, returning combined stdout+stderr; raises on non-zero exit."""
-    r = await asyncio.wait_for(conn.run(cmd, check=False), timeout=timeout)
-    out = (r.stdout or "") + (r.stderr or "")
+    r = await _bash(conn, cmd, timeout=timeout)
+    out = r.stdout + r.stderr
     if r.exit_status != 0:
-        raise RuntimeError(f"`{cmd.splitlines()[0]}…` failed ({r.exit_status}):\n{out.strip()[-800:]}")
+        shown = cmd.splitlines()[0].replace("dk ", "docker ")
+        raise RuntimeError(f"`{shown}…` failed ({r.exit_status}):\n{out.strip()[-800:]}")
     return out
+
+
+async def _read_file(conn, path: str, *, timeout: float = 30.0) -> str:
+    """A small text file off the server, "" if it isn't there."""
+    return (await _bash(conn, f"cat {path} 2>/dev/null || true", timeout=timeout)).stdout
+
+
+async def _write_file(conn, path: str, body: str) -> None:
+    """Write a file only this account can read. The body goes over stdin, so secrets never
+    appear in the server's process list or shell history the way an inline command would."""
+    await asyncio.wait_for(
+        conn.run(f"bash -c 'umask 077; cat > {path}'", input=body, check=True), timeout=60,
+    )
+
+
+async def _as_root(conn, script: str, *, password: str = "", timeout: float):
+    """Run ``script`` with bash as root: as this account if it is root, else through sudo, with
+    ``password`` when sudo asks for one. The password goes to sudo on stdin and nowhere else.
+    The script travels as base64, which no login shell can misread."""
+    blob = base64.b64encode(script.encode()).decode()
+    sudo = "sudo -k -S" if password else "sudo -n"
+    r = await asyncio.wait_for(
+        conn.run(
+            f"bash -c 'S=$(echo {blob} | base64 -d); export LC_ALL=C; "
+            f'if [ "$(id -u)" -eq 0 ]; then exec bash -c "$S"; fi; exec {sudo} bash -c "$S"\'',
+            input=f"{password}\n" if password else "", check=False,
+        ),
+        timeout=timeout,
+    )
+    return SimpleNamespace(
+        stdout=r.stdout or "", stderr=machine.without_prompt(r.stderr or ""), exit_status=r.exit_status,
+    )
+
+
+# ── getting a server ready ───────────────────────────────────────────────────────
+
+
+async def _facts(conn, password: str = "") -> machine.Facts | None:
+    """What the server is like, including whether sudo takes ``password`` if it'll be needed."""
+    facts = machine.parse_facts((await _bash(conn, machine.FACTS_SCRIPT, timeout=40, shell="sh")).stdout)
+    if facts and password and facts.root == "password" and facts.bash and machine.changes(facts):
+        r = await _as_root(conn, f"echo {machine.ROOT_MARK}", password=password, timeout=30)
+        facts = replace(facts, sudo_password=machine.sudo_verdict(r.stdout, r.stderr))
+    return facts
+
+
+async def _inspect(conn, password: str) -> tuple[machine.Facts | None, dict, list[dict]]:
+    """The server's facts, whether a deploy would work there (``machine.assess``), and the
+    installs it has. Changes nothing."""
+    facts = await _facts(conn, password)
+    installs = []
+    if facts and facts.kernel == "Linux" and facts.bash:
+        installs = [i for i in await _list_installs(conn) if i["compose"]]
+    return facts, machine.assess(facts, bots=len(installs)), installs
+
+
+async def _set_up(conn, server: Target, facts: machine.Facts, will: list[str], password: str):
+    """Do the root steps in ``will``, and return a new connection in place of ``conn``: an
+    account's groups are read when it signs in."""
+    try:
+        r = await _as_root(
+            conn, machine.root_script(will, facts.user), timeout=900,
+            password=password if facts.root == "password" else "",
+        )
+    finally:
+        conn.close()
+    if r.exit_status != 0:
+        raise RuntimeError(f"Couldn't set Docker up on the server:\n{(r.stderr or r.stdout).strip()[-800:]}")
+    conn = await _connect(server)
+    try:
+        facts = await _facts(conn)
+        if facts is None or not facts.usable or not facts.compose:
+            raise RuntimeError(f"Docker is set up on the server, but {server.user} still can't use it.")
+    except BaseException:
+        conn.close()
+        raise
+    return conn
+
+
+_REFUSAL = ("error", "needs_password", "fix", "stage")
+
+
+def _refused(exc: BaseException) -> dict:
+    """A server that turned the app away, as every route that takes one answers it."""
+    return {
+        "ok": False, "error": str(exc) or "The server took too long to answer.",
+        "needs_password": getattr(exc, "needs_password", False), "fix": getattr(exc, "fix", ""),
+        "stage": getattr(exc, "stage", "address"),
+    }
+
+
+async def check(host: str, user: str, *, port: object = None, password: str = "") -> dict:
+    """Whether a deploy onto this server would work from here, and what it would change there.
+    Nothing on it changes, except that with a ``password`` the app's key is added if it isn't
+    there yet."""
+    answer = {"machine": None, "will": [], "bots": 0, "host": host, "user": user, "port": port or DEFAULT_PORT}
+    try:
+        server = parse_target(host, user, port)
+    except ValueError as exc:
+        return {**answer, **_refused(exc)}
+    answer.update(host=server.host, user=server.user, port=server.port)
+    conn = None
+    try:
+        async with asyncio.timeout(CHECK_TIMEOUT):
+            await public_key()
+            conn = await _connect(server, password=password)
+            _, found, installs = await _inspect(conn, password)
+        return {**answer, **found, "bots": len(installs)}
+    except Exception as exc:  # noqa: BLE001 — surfaced to the operator
+        return {**answer, **_refused(exc)}
+    finally:
+        if conn is not None:
+            conn.close()
 
 
 async def _read_json(conn, path: str, *, timeout: float = 30.0) -> dict:
     """Read a small JSON file off the VM, or ``{}`` if it's missing or malformed. Bounded
     like every other remote call: this one runs inside the automatic update's "in flight"
     window, and a read that never returns would strand the panel there."""
-    r = await asyncio.wait_for(conn.run(f"cat {path} 2>/dev/null || true", check=False), timeout)
+    out = await _read_file(conn, path, timeout=timeout)
     try:
-        parsed = json.loads((r.stdout or "").strip() or "{}")
+        parsed = json.loads(out.strip() or "{}")
     except ValueError:
         return {}
     return parsed if isinstance(parsed, dict) else {}
@@ -383,10 +635,7 @@ async def _install_managed(conn, app_dir: str) -> None:
     Idempotent, and run on connect as well as deploy — this is what brings a VM that an
     older client set up onto the current layout."""
     await _run(conn, f"mkdir -p ~/{app_dir}", timeout=30)
-    await asyncio.wait_for(
-        conn.run(f"cat > ~/{app_dir}/{UPDATE_SCRIPT}", input=_asset(UPDATE_SCRIPT), check=True),
-        timeout=60,
-    )
+    await _write_file(conn, f"~/{app_dir}/{UPDATE_SCRIPT}", _asset(UPDATE_SCRIPT))
     await _run(conn, f"chmod +x ~/{app_dir}/{UPDATE_SCRIPT}", timeout=30)
     await _retire_timer(conn, app_dir)
 
@@ -396,50 +645,55 @@ async def _retire_timer(conn, app_dir: str) -> None:
 
     Best-effort: a host without systemd never had one, and a VM that keeps it doesn't
     break — it just updates on a schedule nobody asked for any more."""
-    units = " ".join(f"/etc/systemd/system/{unit}" for unit in _RETIRED_UNITS)
+    units = [f"/etc/systemd/system/{unit}" for unit in _RETIRED_UNITS]
     try:
         await _run(
             conn,
-            "if command -v systemctl >/dev/null 2>&1; then "
-            "  sudo systemctl disable --now olisar-update.timer >/dev/null 2>&1 || true; "
-            f"  sudo rm -f {units}; "
-            "  sudo systemctl daemon-reload || true; "
+            f"if [ -e {units[0]} ] || [ -e {units[1]} ]; then "
+            "  as_root systemctl disable --now olisar-update.timer >/dev/null 2>&1 || true; "
+            f"  as_root rm -f {' '.join(units)}; "
+            "  as_root systemctl daemon-reload || true; "
             "fi; "
             f"rm -f ~/{app_dir}/olisar-update.timer ~/{app_dir}/olisar-update.service",
             timeout=90,
         )
     except Exception as exc:  # noqa: BLE001 — a leftover timer must not fail a deploy
-        log.warning("could not retire the VM's update timer: %s", exc)
+        log.warning("could not retire the server's update timer: %s", exc)
 
 
-async def deploy(host: str, user: str, env_text: str) -> dict:
-    """Install Docker and the updater, write the .env, then let the updater put the newest
-    release on the VM and start it (or start the newer one an existing install already runs;
-    see ``hold``). On success, persist the connection and switch the app into server-hosting
-    mode.
+async def deploy(host: str, user: str, env_text: str, *, port: object = None, password: str = "") -> dict:
+    """Get the server ready the way ``check`` said (Docker, usually), install the updater,
+    write the .env, then let the updater put the newest release on the VM and start it (or
+    start the newer one an existing install already runs; see ``hold``). On success, persist
+    the connection and switch the app into server-hosting mode.
 
     The install goes wherever ``choose_app_dir`` says: over this bot's own install if the VM
     has one, else alongside whatever other bots are there. Returns ``app_dir`` so a move can
-    load data into the same place."""
-    host = (host or "").strip()
-    user = (user or "").strip() or "ubuntu"
-    if not host:
-        return {"ok": False, "error": "Enter the VM's public IP address."}
+    load data into the same place. A server that fails the check answers with its ``stage``,
+    ``needs_password`` and ``fix`` too, and nothing on it has changed."""
     log_lines: list[str] = []
+    app_dir = ""
     try:
-        conn = await _connect(host, user)
+        server = parse_target(host, user, port)
+        await public_key()
+        conn = await _connect(server, password=password)
     except Exception as exc:  # noqa: BLE001 — surfaced to the operator
-        return {"ok": False, "error": f"Couldn't reach the VM over SSH: {exc}"}
+        return _refused(exc)
     try:
-        log_lines.append("Installing Docker (skipped if already present)…")
-        await _run(conn, "command -v docker >/dev/null 2>&1 || (curl -fsSL https://get.docker.com | sudo sh)", timeout=300)
-        installs = await _list_installs(conn)
+        facts, found, _ = await _inspect(conn, password)
+        if not found["ok"]:
+            conn.close()
+            return {"ok": False, **{k: found[k] for k in _REFUSAL}}
+        if found["will"]:
+            log_lines.append("Setting up Docker…")
+            conn = await _set_up(conn, server, facts, found["will"], password)
+        installs, not_ours = await _scan(conn)
         env = parse_env(env_text)
         cfg = await _load()
         owner = owner_of(cfg)
         app_dir = choose_app_dir(
             installs, client_id=env.get("DISCORD_CLIENT_ID", ""), own=_own_app_dir(), owner=owner,
-            remembered=remembered_app_dir(cfg, host),
+            remembered=remembered_app_dir(cfg, server), taken=not_ours,
         )
         taken = {i["node"] for i in installs if i["dir"] != app_dir and i.get("node")}
         node = distinct_node(env.get("OLISAR_FUNNEL_HOSTNAME", ""), taken, app_dir)
@@ -454,33 +708,32 @@ async def deploy(host: str, user: str, env_text: str) -> dict:
         # reaches it. With no release to pin at all, the script would take GitHub's latest,
         # which may be off the app's channel, so the deploy stops here.
         target = await _target()
-        server = ""
+        running = ""
         if any(i["dir"] == app_dir and i["compose"] for i in installs):
             try:
-                server = (await _probe(conn, app_dir))["version"]
+                running = (await _probe(conn, app_dir))["version"]
             except Exception as exc:  # noqa: BLE001 — the script also refuses to go back
                 log.warning("couldn't read the release ~/%s runs: %s", app_dir, exc)
-        held = hold(target=target, server=server, channel=updates.channel())
+        held = hold(target=target, server=running, channel=updates.channel())
         tag = target
         if held is not None:
-            if not parse(server):
+            if not parse(running):
                 raise RuntimeError(
                     "Couldn't find the newest Olisar release on GitHub. Check this computer's "
                     "internet connection and try again."
                 )
-            tag = server
+            tag = running
             log_lines.append(
-                f"This server runs {display(server)}, which is newer than {display(target)}. Keeping it."
-                if target else f"Couldn't find the newest release on GitHub. Keeping this server on {display(server)}."
+                f"This server runs {display(running)}, which is newer than {display(target)}. Keeping it."
+                if target else f"Couldn't find the newest release on GitHub. Keeping this server on {display(running)}."
             )
         log_lines.append("Writing configuration…")
-        # File bodies go over stdin (via `input=`), so secrets never appear in the VM's
-        # process list / shell history the way an inline command would.
         await _run(conn, f"mkdir -p ~/{app_dir}", timeout=30)
-        await conn.run(f"cat > ~/{app_dir}/.env", input=env_text, check=True)
-        _forget_vm_token(host, app_dir)
-        await _run(conn, f"chmod 600 ~/{app_dir}/.env", timeout=30)
+        # The mark goes first: a deploy that stops here still left a directory known to be ours.
         await _mark_owner(conn, app_dir, owner)
+        await _write_file(conn, f"~/{app_dir}/.env", env_text)
+        _forget_vm_token(server, app_dir)
+        await _run(conn, f"chmod 600 ~/{app_dir}/.env", timeout=30)
         await _install_managed(conn, app_dir)
         # A first deploy and an update are the same code path — the script pins the release's
         # digest into the compose file, starts it, and rolls back if it doesn't pass its
@@ -503,10 +756,13 @@ async def deploy(host: str, user: str, env_text: str) -> dict:
             log.warning("couldn't read the new install's state: %s", exc)
     except Exception as exc:  # noqa: BLE001
         conn.close()
-        return {"ok": False, "error": str(exc), "log": "\n".join(log_lines)}
+        return {
+            "ok": False, "error": str(exc) or "The server took too long to answer.",
+            "app_dir": app_dir, "log": "\n".join(log_lines),
+        }
     conn.close()
     await runtime_config.save(
-        server_host=host, server_ssh_user=user, server_app_dir=app_dir,
+        server_host=server.host, server_ssh_user=server.user, server_ssh_port=server.port, server_app_dir=app_dir,
         hosting_mode="server", configured=True,
         # The VM is on the newest release as of this build, so the launch after this one
         # has nothing to reconcile (see ``autoupdate``). One that kept its own release
@@ -519,36 +775,41 @@ async def deploy(host: str, user: str, env_text: str) -> dict:
     return {"ok": True, "app_dir": app_dir, "console_error": console_error, "log": "\n".join(log_lines)}
 
 
-async def connect(host: str, user: str, app_dir: str = "") -> dict:
+async def connect(host: str, user: str, app_dir: str = "", *, port: object = None, password: str = "") -> dict:
     """Adopt a VM that's ALREADY running Olisar (deployed elsewhere, set up by hand, or
     before a reinstall of this app): find the install over SSH, then persist the connection
     and switch to server-hosting mode — no install, no config overwrite. The app's public key
-    must already be in the VM's authorized_keys.
+    must already be in the VM's authorized_keys, or ``password`` given to put it there. That
+    also lets the account use Docker, if it can't: the panel signs in without the password.
 
     A VM running several bots needs to be told which one this is: pass ``app_dir``, or get
     back ``choose`` — the installs, named — for the operator to pick from."""
-    host = (host or "").strip()
-    user = (user or "").strip() or "ubuntu"
     app_dir = (app_dir or "").strip()
-    if not host:
-        return {"ok": False, "error": "Enter the VM's public IP address."}
     if app_dir and not valid_app_dir(app_dir):
         return {"ok": False, "error": "That isn't an Olisar install directory."}
     try:
-        conn = await _connect(host, user)
+        server = parse_target(host, user, port)
+        await public_key()
+        conn = await _connect(server, password=password)
     except Exception as exc:  # noqa: BLE001
-        return {"ok": False, "error": f"Couldn't reach the VM over SSH: {exc}"}
+        return _refused(exc)
     try:
-        installs = [i for i in await _list_installs(conn) if i["compose"]]
+        facts, found, installs = await _inspect(conn, password)
+        if installs and facts and "docker_group" in machine.changes(facts):
+            if not found["ok"]:
+                conn.close()
+                return {"ok": False, **{k: found[k] for k in _REFUSAL}}
+            conn = await _set_up(conn, server, facts, found["will"], password)
     except Exception as exc:  # noqa: BLE001
         conn.close()
-        return {"ok": False, "error": str(exc)}
+        return _refused(exc)
     if not installs:
         conn.close()
+        if not (facts and facts.kernel == "Linux" and facts.bash):  # nowhere to look for one
+            return {"ok": False, **{k: found[k] for k in _REFUSAL}}
         return {
             "ok": False,
-            "error": "No Olisar install found on this VM — deploy it first, or check the IP "
-            "and that the SSH key was added.",
+            "error": f"There's no Olisar install on this server for {server.user}. Deploy one first, or check the address and user.",
         }
     cfg = await _load()
     owner = owner_of(cfg)
@@ -570,7 +831,7 @@ async def connect(host: str, user: str, app_dir: str = "") -> dict:
             }
     elif not any(i["dir"] == app_dir for i in installs):
         conn.close()
-        return {"ok": False, "error": f"No Olisar install in ~/{app_dir} on this VM."}
+        return {"ok": False, "error": f"There's no Olisar install in ~/{app_dir} on this server."}
     # Reconcile the files we own so a VM deployed by an older client picks up the current
     # update script, and the install is marked as this bot's. `.env` is never touched — the
     # operator's secrets live there.
@@ -578,11 +839,11 @@ async def connect(host: str, user: str, app_dir: str = "") -> dict:
         await _mark_owner(conn, app_dir, owner)
         await _install_managed(conn, app_dir)
     except Exception as exc:  # noqa: BLE001 — adoption must still succeed
-        log.warning("could not reconcile managed files on %s: %s", host, exc)
+        log.warning("could not reconcile managed files on %s: %s", server.host, exc)
     conn.close()
-    _forget_vm_token(host, app_dir)
+    _forget_vm_token(server, app_dir)
     await runtime_config.save(
-        server_host=host, server_ssh_user=user, server_app_dir=app_dir,
+        server_host=server.host, server_ssh_user=server.user, server_ssh_port=server.port, server_app_dir=app_dir,
         hosting_mode="server", configured=True,
         # The stamp describes a *particular* VM (``_apply_update`` only writes it while the
         # app is still pointed at the one it updated), and this is a different one — or the
@@ -639,16 +900,16 @@ _PUBKEY_RE = re.compile(r"^ssh-(ed25519|rsa) [A-Za-z0-9+/=]{16,}( [A-Za-z0-9@._-
 _vm_tokens: dict[str, str] = {}
 
 
-def _forget_vm_token(host: str, app_dir: str) -> None:
-    _vm_tokens.pop(f"{host}/{app_dir}", None)
+def _forget_vm_token(server: Target, app_dir: str) -> None:
+    _vm_tokens.pop(f"{server.key}/{app_dir}", None)
 
 
 async def _vm_token(cfg: AppConfig) -> str:
-    key = f"{cfg.server_host}/{app_dir_of(cfg)}"
+    key = f"{server_of(cfg).key}/{app_dir_of(cfg)}"
     if key not in _vm_tokens:
-        conn = await _connect(cfg.server_host, cfg.server_ssh_user or "ubuntu")
+        conn = await _connect(server_of(cfg))
         try:
-            env = parse_env(await _run(conn, f"cat ~/{app_dir_of(cfg)}/.env 2>/dev/null || true", timeout=30))
+            env = parse_env(await _read_file(conn, f"~/{app_dir_of(cfg)}/.env"))
         finally:
             conn.close()
         if env.get("DISCORD_TOKEN"):
@@ -666,7 +927,7 @@ async def _vm_app(cfg: AppConfig, read) -> dict:
     try:
         return await read(token)
     except discord_app.BadToken:
-        _forget_vm_token(cfg.server_host, app_dir_of(cfg))
+        _forget_vm_token(server_of(cfg), app_dir_of(cfg))
         fresh = await _vm_token(cfg)
         if not fresh or fresh == token:
             raise
@@ -731,13 +992,13 @@ async def share_info() -> dict:
     cfg = await _load()
     if not (cfg and cfg.server_host):
         return {"ok": False, "error": "This bot isn't running on a server."}
-    user = cfg.server_ssh_user or "ubuntu"
+    server = server_of(cfg)
     try:
-        conn = await _connect(cfg.server_host, user)
+        conn = await _connect(server)
     except Exception as exc:  # noqa: BLE001
-        return {"ok": False, "error": f"Couldn't reach the VM: {exc}"}
+        return {"ok": False, "error": str(exc)}
     try:
-        env = parse_env(await _run(conn, f"cat ~/{app_dir_of(cfg)}/.env 2>/dev/null || true", timeout=30))
+        env = parse_env(await _read_file(conn, f"~/{app_dir_of(cfg)}/.env"))
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "error": str(exc)}
     finally:
@@ -746,8 +1007,9 @@ async def share_info() -> dict:
     # was single-use or has since expired can't join another. Each bot brings its own.
     return {
         "ok": True,
-        "host": cfg.server_host,
-        "user": user,
+        "host": server.host,
+        "user": server.user,
+        "port": server.port,
         "admin_allowlist": env.get("ADMIN_ALLOWLIST", ""),
     }
 
@@ -803,27 +1065,21 @@ async def _apply_env(key: str, value: str, *, check=None) -> dict:
     if not (cfg and cfg.server_host):
         return {"ok": False, "error": "No server configured yet."}
     try:
-        conn = await _connect(cfg.server_host, cfg.server_ssh_user or "ubuntu")
+        conn = await _connect(server_of(cfg))
     except Exception as exc:  # noqa: BLE001
-        return {"ok": False, "error": f"Couldn't reach the VM: {exc}"}
+        return {"ok": False, "error": str(exc)}
     app_dir = app_dir_of(cfg)
     try:
         async with _gate:  # not while an update is recreating the same container
             refused = await check(conn, app_dir) if check else ""
             if refused:
                 return {"ok": False, "error": refused}
-            env_text = await _run(conn, f"cat ~/{app_dir}/.env", timeout=30)
-            # Over stdin, like deploy, so a key never shows in the VM's process list.
-            await asyncio.wait_for(
-                conn.run(
-                    f"cat > ~/{app_dir}/.env",
-                    input=_set_env_line(env_text, key, value) + "\n",
-                    check=True,
-                ),
-                timeout=30,
-            )
+            env_text = await _read_file(conn, f"~/{app_dir}/.env")
+            if not env_text.strip():
+                return {"ok": False, "error": "Couldn't read this bot's configuration on the server."}
+            await _write_file(conn, f"~/{app_dir}/.env", _set_env_line(env_text, key, value) + "\n")
             await _run(conn, f"chmod 600 ~/{app_dir}/.env", timeout=30)
-            await _run(conn, f"cd ~/{app_dir} && sudo docker compose up -d --force-recreate", timeout=180)
+            await _run(conn, f"cd ~/{app_dir} && dk compose up -d --force-recreate", timeout=180)
             probe = await _settled_probe(conn, app_dir)
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "error": str(exc)}
@@ -846,17 +1102,11 @@ async def authorize_key(pubkey: str) -> dict:
     if not (cfg and cfg.server_host):
         return {"ok": False, "error": "This bot isn't running on a server."}
     try:
-        conn = await _connect(cfg.server_host, cfg.server_ssh_user or "ubuntu")
+        conn = await _connect(server_of(cfg))
     except Exception as exc:  # noqa: BLE001
-        return {"ok": False, "error": f"Couldn't reach the VM: {exc}"}
-    # The key matched a pattern with no quotes or shell metacharacters, so single quotes
-    # hold it safely.
-    script = (
-        "set -e; umask 077; mkdir -p ~/.ssh; touch ~/.ssh/authorized_keys; "
-        f"grep -qxF '{key}' ~/.ssh/authorized_keys || printf '%s\\n' '{key}' >> ~/.ssh/authorized_keys"
-    )
+        return {"ok": False, "error": str(exc)}
     try:
-        await _run(conn, script, timeout=30)
+        await _run(conn, machine.authorize_script(key), timeout=30)
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "error": str(exc)}
     finally:
@@ -897,28 +1147,28 @@ _FMT_IMAGE = (
 # Placeholders rather than an f-string: the Go templates above are all braces.
 _PROBE_TEMPLATE = """set +e
 cd ~/@APP_DIR@ || exit 0
-CID=$(sudo docker compose ps -q 2>/dev/null | head -1)
-IMG=$(sudo docker compose images -q 2>/dev/null | head -1)
+CID=$(dk compose ps -q 2>/dev/null | head -1)
+IMG=$(dk compose images -q 2>/dev/null | head -1)
 STATE=""
-[ -n "$CID" ] && STATE=$(sudo docker exec "$CID" cat @DATA@/state.json 2>/dev/null)
+[ -n "$CID" ] && STATE=$(dk exec "$CID" cat @DATA@/state.json 2>/dev/null)
 echo '__OLISAR_CONTAINER__'
-[ -n "$CID" ] && sudo docker inspect --format '@FMT_CONTAINER@' "$CID" 2>/dev/null
+[ -n "$CID" ] && dk inspect --format '@FMT_CONTAINER@' "$CID" 2>/dev/null
 echo '__OLISAR_IMAGE__'
-[ -n "$IMG" ] && sudo docker image inspect --format '@FMT_IMAGE@' "$IMG" 2>/dev/null
+[ -n "$IMG" ] && dk image inspect --format '@FMT_IMAGE@' "$IMG" 2>/dev/null
 echo '__OLISAR_STATE__'
 printf '%s\\n' "$STATE"
 echo '__OLISAR_PS__'
-sudo docker compose ps 2>/dev/null
+dk compose ps 2>/dev/null
 echo '__OLISAR_LOGS__'
-sudo docker compose logs --tail 40 --no-color 2>/dev/null
+dk compose logs --tail 40 --no-color 2>/dev/null
 echo '__OLISAR_URL__'
 case "$STATE" in
   *ts.net*|*tunnel_error*) : ;;
   *)
-    url=$(sudo docker compose logs --tail 5000 --no-color 2>/dev/null \\
+    url=$(dk compose logs --tail 5000 --no-color 2>/dev/null \\
       | grep -oiE 'https://[A-Za-z0-9._-]+\\.ts\\.net' | tail -1)
     if [ -z "$url" ]; then
-      url=$(sudo docker compose logs --no-color 2>/dev/null \\
+      url=$(dk compose logs --no-color 2>/dev/null \\
         | grep -m1 -oiE 'https://[A-Za-z0-9._-]+\\.ts\\.net')
     fi
     printf '%s\\n' "$url"
@@ -1076,10 +1326,8 @@ def tunnel_problem(reason: str) -> str:
 
 async def _probe(conn, app_dir: str) -> dict:
     """Run the probe over an open connection and parse it. Raises on a failed probe."""
-    r = await asyncio.wait_for(
-        conn.run("bash -s", input=_probe_script(app_dir), check=False), timeout=45
-    )
-    out = (r.stdout or "") + (r.stderr or "")
+    r = await _bash(conn, _probe_script(app_dir), timeout=45)
+    out = r.stdout + r.stderr
     if r.exit_status not in (0, None):
         raise RuntimeError(f"status probe failed ({r.exit_status}):\n{out.strip()[-800:]}")
     return parse_probe(out)
@@ -1105,7 +1353,7 @@ async def last_update() -> dict:
     if not (cfg and cfg.server_host):
         return {}
     try:
-        conn = await _connect(cfg.server_host, cfg.server_ssh_user or "ubuntu")
+        conn = await _connect(server_of(cfg))
     except Exception:  # noqa: BLE001 — informational only
         return {}
     try:
@@ -1153,10 +1401,10 @@ def hold(*, target: str | None, server: str, channel: str) -> dict | None:
     return None
 
 
-async def _apply_update(conn, host: str, app_dir: str, server_version: str) -> dict:
+async def _apply_update(conn, server: Target, app_dir: str, server_version: str) -> dict:
     """Run the VM's update script over an open connection and report what it did.
 
-    ``host`` and ``app_dir`` are the install this connection belongs to, so the outcome is
+    ``server`` and ``app_dir`` are the install this connection belongs to, so the outcome is
     recorded against the right bot. ``server_version`` is what the VM reports running.
     """
     tag = await _target()
@@ -1169,11 +1417,8 @@ async def _apply_update(conn, host: str, app_dir: str, server_version: str) -> d
         await _install_managed(conn, app_dir)
         # Long enough to wait out another bot's update on the same VM (the script serialises
         # them) and then run this one.
-        r = await asyncio.wait_for(
-            conn.run(f"bash ~/{app_dir}/{UPDATE_SCRIPT} --tag {shlex.quote(tag)}", check=False),
-            timeout=2400,
-        )
-        out = ((r.stdout or "") + (r.stderr or "")).strip()
+        r = await _bash(conn, f"bash ~/{app_dir}/{UPDATE_SCRIPT} --tag {shlex.quote(tag)}", timeout=2400)
+        out = (r.stdout + r.stderr).strip()
         script_ok = r.exit_status == 0
         result = await _read_json(conn, f"~/{app_dir}/last-update.json")
     state = await _probe(conn, app_dir)
@@ -1187,7 +1432,7 @@ async def _apply_update(conn, host: str, app_dir: str, server_version: str) -> d
     if decided(result):
         try:
             current = await _load()
-            if current and current.server_host == host and app_dir_of(current) == app_dir:
+            if current and server_of(current).key == server.key and app_dir_of(current) == app_dir:
                 await runtime_config.save(server_synced_version=current_version())
         except Exception as exc:  # noqa: BLE001 — the update itself already happened
             log.warning("could not record the synced version: %s", exc)
@@ -1302,7 +1547,7 @@ async def _reconcile() -> dict:
         return {"skipped": "no-server"}
     client = current_version()
     try:
-        conn = await _connect(cfg.server_host, cfg.server_ssh_user or "ubuntu")
+        conn = await _connect(server_of(cfg))
     except Exception as exc:  # noqa: BLE001
         log.info("auto-update: %s unreachable (%s) — retrying on the next launch", cfg.server_host, exc)
         return {"skipped": "unreachable"}
@@ -1330,7 +1575,7 @@ async def _reconcile() -> dict:
         )
         _auto.update(running=True, reason=reason)
         try:
-            applied = await _apply_update(conn, cfg.server_host, app_dir, state.get("version") or "")
+            applied = await _apply_update(conn, server_of(cfg), app_dir, state.get("version") or "")
         finally:
             _auto.update(running=False, reason="")
     except Exception as exc:  # noqa: BLE001 — a failed update must not take the app down
@@ -1353,22 +1598,31 @@ async def power(action: str) -> dict:
     if not (cfg and cfg.server_host):
         return {"ok": False, "error": "No server configured yet."}
     try:
-        conn = await _connect(cfg.server_host, cfg.server_ssh_user or "ubuntu")
+        conn = await _connect(server_of(cfg))
     except Exception as exc:  # noqa: BLE001
-        return {"ok": False, "error": f"Couldn't reach the VM: {exc}"}
+        return {"ok": False, "error": str(exc)}
     app_dir = app_dir_of(cfg)
     try:
         if action == "up":
-            await _run(conn, f"cd ~/{app_dir} && sudo docker compose up -d", timeout=180)
+            await _run(conn, f"cd ~/{app_dir} && dk compose up -d", timeout=180)
         elif action == "restart":
-            await _run(conn, f"cd ~/{app_dir} && sudo docker compose restart", timeout=180)
+            await _run(conn, f"cd ~/{app_dir} && dk compose restart", timeout=180)
         else:
-            await _run(conn, f"cd ~/{app_dir} && sudo docker compose stop", timeout=120)
+            await _run(conn, f"cd ~/{app_dir} && dk compose stop", timeout=120)
     except Exception as exc:  # noqa: BLE001
         conn.close()
         return {"ok": False, "error": str(exc)}
     conn.close()
     return {"ok": True, "running": action != "stop"}
+
+
+async def stop_install(server: Target, app_dir: str) -> None:
+    """Stop the bot in ``~/<app_dir>`` on ``server``, whichever one this app points at."""
+    conn = await _connect(server)
+    try:
+        await _run(conn, f"cd ~/{app_dir} && [ ! -f docker-compose.yml ] || dk compose stop", timeout=120)
+    finally:
+        conn.close()
 
 
 # Ask the running container to start its Discord bot. The console's power button does this
@@ -1405,9 +1659,9 @@ def _bot_on_script(app_dir: str = APP_DIR) -> str:
     return (
         "set +e\n"
         f"cd ~/{app_dir} 2>/dev/null || {{ echo '{{\"ok\":false,\"error\":\"No Olisar install on the server.\"}}'; exit 0; }}\n"
-        "CID=$(sudo docker compose ps -q 2>/dev/null | head -1)\n"
+        "CID=$(dk compose ps -q 2>/dev/null | head -1)\n"
         "[ -n \"$CID\" ] || { echo '{\"ok\":false,\"error\":\"The server is not running.\"}'; exit 0; }\n"
-        f"printf '%s' '{payload}' | base64 -d | sudo docker exec -i \"$CID\" python -\n"
+        f"printf '%s' '{payload}' | base64 -d | dk exec -i \"$CID\" python -\n"
     )
 
 
@@ -1450,19 +1704,16 @@ async def turn_bot_on() -> dict:
     if not (cfg and cfg.server_host):
         return {"ok": False, "error": "No server configured yet."}
     try:
-        conn = await _connect(cfg.server_host, cfg.server_ssh_user or "ubuntu")
+        conn = await _connect(server_of(cfg))
     except Exception as exc:  # noqa: BLE001
-        return {"ok": False, "error": f"Couldn't reach the VM: {exc}"}
+        return {"ok": False, "error": str(exc)}
     try:
-        r = await asyncio.wait_for(
-            conn.run("bash -s", input=_bot_on_script(app_dir_of(cfg)), check=False),
-            timeout=40,
-        )
+        r = await _bash(conn, _bot_on_script(app_dir_of(cfg)), timeout=40)
     except Exception as exc:  # noqa: BLE001
-        return {"ok": False, "error": str(exc) or "Couldn't reach the VM."}
+        return {"ok": False, "error": str(exc) or "The server took too long to answer."}
     finally:
         conn.close()
-    return parse_bot_on(r.stdout or "", r.stderr or "")
+    return parse_bot_on(r.stdout, r.stderr)
 
 
 async def logs(which: str = "bot", tail: int = 200) -> dict:
@@ -1474,10 +1725,10 @@ async def logs(which: str = "bot", tail: int = 200) -> dict:
         return {"ok": False, "error": "No server configured yet."}
     n = max(1, min(int(tail or 200), 2000))
     try:
-        conn = await _connect(cfg.server_host, cfg.server_ssh_user or "ubuntu")
+        conn = await _connect(server_of(cfg))
     except Exception as exc:  # noqa: BLE001
-        return {"ok": False, "error": f"Couldn't reach the VM: {exc}"}
-    cmd = f"cd ~/{app_dir_of(cfg)} && sudo docker compose logs --tail {n} --no-color 2>/dev/null || true"
+        return {"ok": False, "error": str(exc)}
+    cmd = f"cd ~/{app_dir_of(cfg)} && dk compose logs --tail {n} --no-color 2>/dev/null || true"
     if which == "funnel":
         # Match the local funnel-log filter: tunnel loggers + the sidecar URL/error markers.
         cmd += " | grep -Ei 'olisar\\.tunnel|olisar\\.api\\.tunnel|tailscale|funnel|ts\\.net|OLISAR_FUNNEL_(URL|ERROR)'"
@@ -1505,11 +1756,15 @@ async def status() -> dict:
     # ``auto_updating`` rides along on every answer, including the failures: while an
     # automatic update recreates the container, the probe legitimately reads as stopped or
     # unreachable, and the panel would otherwise report that as a server that fell over.
-    base = {"configured": True, "host": cfg.server_host, "auto_updating": _auto["running"]}
+    server = server_of(cfg)
+    base = {
+        "configured": True, "host": server.host, "port": server.port, "user": server.user,
+        "private": server.private, "auto_updating": _auto["running"],
+    }
     try:
-        conn = await _connect(cfg.server_host, cfg.server_ssh_user or "ubuntu")
+        conn = await _connect(server)
     except Exception as exc:  # noqa: BLE001
-        return {**base, "reachable": False, "error": str(exc)}
+        return {**base, "reachable": False, "error": str(exc), "stage": getattr(exc, "stage", "")}
     try:
         probe = await _probe(conn, app_dir_of(cfg))
     except Exception as exc:  # noqa: BLE001
@@ -1531,9 +1786,9 @@ ACTIVITY_TIMEOUT = 24          # the whole call, whatever it's stuck on
 
 _ACTIVITY_TEMPLATE = """set +e
 cd ~/@APP_DIR@ 2>/dev/null || { echo '__OLISAR_NO_INSTALL__'; exit 0; }
-CID=$(sudo docker compose ps -q 2>/dev/null | head -1)
+CID=$(dk compose ps -q 2>/dev/null | head -1)
 [ -n "$CID" ] || { echo '__OLISAR_NOT_RUNNING__'; exit 0; }
-sudo docker exec "$CID" timeout @RUN@ python -m olisar.activity
+dk exec "$CID" timeout @RUN@ python -m olisar.activity
 """
 
 
@@ -1597,24 +1852,18 @@ async def activity() -> dict:
 
 async def _activity(cfg: AppConfig) -> dict:
     try:
-        conn = await _connect(
-            cfg.server_host, cfg.server_ssh_user or "ubuntu",
-            connect_timeout=ACTIVITY_CONNECT_TIMEOUT,
-        )
+        conn = await _connect(server_of(cfg), connect_timeout=ACTIVITY_CONNECT_TIMEOUT)
     except Exception as exc:  # noqa: BLE001
-        return {"ok": False, "error": f"Couldn't reach the VM: {exc}"}
+        return {"ok": False, "error": str(exc)}
     try:
-        r = await asyncio.wait_for(
-            conn.run("bash -s", input=_activity_script(app_dir_of(cfg)), check=False),
-            timeout=ACTIVITY_RUN_TIMEOUT,
-        )
+        r = await _bash(conn, _activity_script(app_dir_of(cfg)), timeout=ACTIVITY_RUN_TIMEOUT)
     except asyncio.TimeoutError:
         return {"ok": False, "error": "The server took too long to answer."}
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "error": str(exc) or type(exc).__name__}
     finally:
         conn.close()
-    return parse_activity(r.stdout or "", r.stderr or "")
+    return parse_activity(r.stdout, r.stderr)
 
 
 # ── cross-host data transfer (used by olisar.runtime.migrate) ───────────────────
@@ -1644,11 +1893,24 @@ def pick_volume(names: list[str], app_dir: str) -> str:
 async def _volume_name(conn, app_dir: str) -> str:
     """The actual Docker volume backing ``~/<app_dir>``'s `olisar-data` (Compose prefixes
     it with the project name, e.g. `olisar_olisar-data`)."""
-    out = await _run(conn, "sudo docker volume ls -q 2>/dev/null || true", timeout=30)
+    out = await _run(conn, "dk volume ls -q 2>/dev/null || true", timeout=30)
     name = pick_volume(out.splitlines(), app_dir)
     if not name:
-        raise RuntimeError(f"couldn't find the data volume for ~/{app_dir} on the VM")
+        raise RuntimeError(f"couldn't find the data volume for ~/{app_dir} on the server")
     return name
+
+
+async def _empty_staging(conn, app_dir: str, name: str) -> None:
+    """An empty ``~/<app_dir>/<name>``, only open to this account: it's about to hold the bot's
+    whole database. The helper container writes there as root, and what it leaves behind when
+    it's stopped partway is only root's to delete, so then a container deletes it."""
+    path = f"~/{app_dir}/{name}"
+    await _run(
+        conn,
+        f"mkdir -p {path} && chmod 700 {path} && {{ rm -rf {path}/* 2>/dev/null; "
+        f"[ -z \"$(ls -A {path})\" ] || dk run --rm -v {path}:/s:z {_HELPER_IMAGE} sh -c 'rm -rf /s/*'; }}",
+        timeout=120,
+    )
 
 
 async def _sftp_exists(sftp, path: str) -> bool:
@@ -1659,32 +1921,32 @@ async def _sftp_exists(sftp, path: str) -> bool:
         return False
 
 
-async def read_env(host: str, user: str, app_dir: str = APP_DIR) -> str:
+async def read_env(server: Target, app_dir: str = APP_DIR) -> str:
     """The VM's `.env` text. For server-hosted bots the Discord creds + API keys live here
     (not in the local DB), so a move to local / another server reads them from here."""
-    conn = await _connect(host, (user or "ubuntu").strip() or "ubuntu")
+    conn = await _connect(server)
     try:
-        return await _run(conn, f"cat ~/{app_dir}/.env 2>/dev/null || true", timeout=30)
+        return await _read_file(conn, f"~/{app_dir}/.env")
     finally:
         conn.close()
 
 
-async def export_data(host: str, user: str, dest_dir: Path, app_dir: str = APP_DIR) -> None:
+async def export_data(server: Target, dest_dir: Path, app_dir: str = APP_DIR) -> None:
     """Stop the VM's container and copy its data — `olisar.db` (+ any WAL/SHM sidecars) and
     `kb_uploads/` — into the local `dest_dir` over SFTP. Leaves the container stopped and the
     volume intact, so the VM remains a full backup."""
-    conn = await _connect(host, (user or "ubuntu").strip() or "ubuntu")
+    conn = await _connect(server)
     try:
-        await _run(conn, f"cd ~/{app_dir} && sudo docker compose stop", timeout=120)
+        await _run(conn, f"cd ~/{app_dir} && dk compose stop", timeout=120)
         vol = await _volume_name(conn, app_dir)
-        await _run(conn, f"mkdir -p ~/{app_dir}/export && sudo rm -rf ~/{app_dir}/export/*", timeout=30)
+        await _empty_staging(conn, app_dir, "export")
         await _run(
             conn,
-            f"sudo docker run --rm -v {vol}:/v -v ~/{app_dir}/export:/out {_HELPER_IMAGE} sh -c "
+            f"dk run --rm -v {vol}:/v -v ~/{app_dir}/export:/out:z {_HELPER_IMAGE} sh -c "
             "'set -e; for f in olisar.db olisar.db-wal olisar.db-shm; do "
             "if [ -f /v/$f ]; then cp /v/$f /out/$f; fi; done; "
             "if [ -d /v/kb_uploads ]; then cp -a /v/kb_uploads /out/kb_uploads; fi; "
-            "chmod -R a+rwX /out'",
+            "chmod -R a+rwX /out; chmod 700 /out'",
             timeout=600,
         )
         dest_dir.mkdir(parents=True, exist_ok=True)
@@ -1721,7 +1983,7 @@ async def _download_docs(sftp, remote_dir: str, local_dir: Path) -> None:
     on the VM, but what lands here is still a plain file."""
     top = await sftp.lstat(remote_dir)
     if top.type != asyncssh.FILEXFER_TYPE_DIRECTORY:
-        log.warning("not downloading %s from the VM: it isn't a directory", remote_dir)
+        log.warning("not downloading %s from the server: it isn't a directory", remote_dir)
         return
     local_dir.mkdir(parents=True, exist_ok=True)
     for entry in await sftp.readdir(remote_dir):
@@ -1729,23 +1991,23 @@ async def _download_docs(sftp, remote_dir: str, local_dir: Path) -> None:
         if name in (".", ".."):
             continue
         if not _plain_name(name):
-            log.warning("not downloading %r from the VM's kb_uploads: not a plain file name", name)
+            log.warning("not downloading %r from the server's kb_uploads: not a plain file name", name)
             continue
         remote = f"{remote_dir}/{name}"
         if (await sftp.lstat(remote)).type != asyncssh.FILEXFER_TYPE_REGULAR:
-            log.warning("not downloading %s from the VM: not a plain file", remote)
+            log.warning("not downloading %s from the server: not a plain file", remote)
             continue
         await sftp.get(remote, str(local_dir / name), follow_symlinks=True)
 
 
-async def import_data(host: str, user: str, src_dir: Path, app_dir: str = APP_DIR) -> None:
+async def import_data(server: Target, src_dir: Path, app_dir: str = APP_DIR) -> None:
     """Load a staged `olisar.db` (+ `kb_uploads/`) from `src_dir` into ``~/<app_dir>``'s data
     volume and (re)start the container. The compose file must already be present (deploy
     first). Removes any stale WAL/SHM so the replaced DB opens clean."""
-    conn = await _connect(host, (user or "ubuntu").strip() or "ubuntu")
+    conn = await _connect(server)
     try:
-        await _run(conn, f"cd ~/{app_dir} && sudo docker compose stop", timeout=120)
-        await _run(conn, f"mkdir -p ~/{app_dir}/import && sudo rm -rf ~/{app_dir}/import/*", timeout=30)
+        await _run(conn, f"cd ~/{app_dir} && dk compose stop", timeout=120)
+        await _empty_staging(conn, app_dir, "import")
         async with conn.start_sftp_client() as sftp:
             base = f"{await sftp.realpath('.')}/{app_dir}/import"
             await sftp.put(str(src_dir / "olisar.db"), f"{base}/olisar.db")
@@ -1755,13 +2017,13 @@ async def import_data(host: str, user: str, src_dir: Path, app_dir: str = APP_DI
         vol = await _volume_name(conn, app_dir)
         await _run(
             conn,
-            f"sudo docker run --rm -v {vol}:/v -v ~/{app_dir}/import:/in {_HELPER_IMAGE} sh -c "
+            f"dk run --rm -v {vol}:/v -v ~/{app_dir}/import:/in:z {_HELPER_IMAGE} sh -c "
             "'set -e; rm -f /v/olisar.db /v/olisar.db-wal /v/olisar.db-shm; "
             "cp /in/olisar.db /v/olisar.db; rm -rf /v/kb_uploads; "
             "if [ -d /in/kb_uploads ]; then cp -a /in/kb_uploads /v/kb_uploads; fi; "
             "chmod -R a+rwX /v'",
             timeout=600,
         )
-        await _run(conn, f"cd ~/{app_dir} && sudo docker compose up -d", timeout=180)
+        await _run(conn, f"cd ~/{app_dir} && dk compose up -d", timeout=180)
     finally:
         conn.close()
