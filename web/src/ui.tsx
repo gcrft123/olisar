@@ -1063,6 +1063,11 @@ export function Markdown(props: { md: string; onDocLink?: (id: string) => void }
 // host with it — leaving a blank window and no way back but a reload. The backend and this
 // frontend update independently, so a payload that drifted shape is a real case, not a
 // hypothetical. Keep the shell up and let the operator retry or move to another tab.
+//
+// A screen whose script didn't download fails here too, and React keeps that failure for as
+// long as the document lasts, so trying one of those again means reloading. Chrome, Firefox
+// and Safari each word it their own way.
+const SCRIPT_FAILED = /dynamically imported module|Importing a module script failed/i
 export class PageBoundary extends React.Component<
   { children: React.ReactNode; onReset?: () => void; /** The page's name, for the report. */ page?: string },
   { error: Error | null }
@@ -1090,7 +1095,10 @@ export class PageBoundary extends React.Component<
             </div>
           </div>
           <div className="savebar">
-            <button className="primary" onClick={() => { this.setState({ error: null }); this.props.onReset?.() }}>
+            <button className="primary" onClick={() => {
+              if (SCRIPT_FAILED.test(this.state.error?.message ?? '')) { location.reload(); return }
+              this.setState({ error: null }); this.props.onReset?.()
+            }}>
               <Icon.refresh size={14} /> Try again
             </button>
             {/* A crash is a bug by definition, and the error is already on screen: this is

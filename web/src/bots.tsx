@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { api } from './api'
 import { Icon } from './icons'
 import { Modal, confirmDialog, promptDialog, toast } from './overlays'
-import { PubkeyBox, usePubkey } from './setup'
+import { PubkeyBox, usePubkey } from './setup-parts'
 import { ScreenCorners } from './settings'
 import { Badge, Field, Select, Text, type BadgeGlyph, type BadgeTone } from './ui'
 

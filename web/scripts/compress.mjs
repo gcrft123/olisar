@@ -3,7 +3,7 @@
  * Writes a Brotli (.br) and a gzip (.gz) copy beside every text file in dist/, so the backend
  * (olisar/runtime/console_files.py) can send a browser that accepts them the compressed copy
  * as it is, instead of compressing on every start. Runs after `vite build` in `npm run build`.
- * The console's main script is about 1.1 MB as built and 300 KB compressed; the extension
+ * The console's main script is about 630 KB as built and 165 KB compressed; the extension
  * editor's TypeScript worker alone is 6 MB. No dependencies: node:zlib does both.
  *
  * The file types and the size floor match COMPRESSIBLE and MIN_COMPRESS_BYTES there. A copy

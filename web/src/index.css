@@ -2174,7 +2174,7 @@ input[aria-invalid="true"]:focus { border-color: var(--danger); box-shadow: 0 0 
 /* Docs — OpenClaw-style three-pane layout (left nav · content · on-this-page) */
 /* Docs keeps the page's centered 1180 width (matching every other page) but drops the
    padding so its two-pane shell can run edge-to-edge inside that box. */
-.main.docs-mode { padding: 0; }
+.main.docs-mode:not(:has(> .boundary-body)) { padding: 0; }
 .docs-shell {
   display: grid;
   grid-template-columns: 230px minmax(0, 1fr);

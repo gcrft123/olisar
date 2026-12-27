@@ -6,7 +6,7 @@ import { Area, Badge, Field, Segmented, Select, Spinner, Text, Toggle, hasDraft,
 import { ActivityCard } from './pages'
 import { Modal, toast, confirmDialog } from './overlays'
 import { BotMenu, BotsPane, deviceNameFor, useBots } from './bots'
-import { RedirectRow } from './setup'
+import { RedirectRow } from './setup-parts'
 import { SCALES, getScale, setScale } from './theme'
 import { openFeedback, registerFeedbackHost, type FeedbackPrefill } from './feedback'
 import { isBeta } from './version'
