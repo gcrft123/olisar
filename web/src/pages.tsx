@@ -1130,7 +1130,7 @@ function PinActionsCard({ initial }: { initial: string[] }) {
   const write = async (key: string, v: boolean) => {
     if (!v && !(await confirmDialog({
       title: `Let ${botName()} change its settings without the PIN?`,
-      message: `Anyone who can use ${botName()} on this server could rewrite its persona, behavior and knowledge from Discord.`,
+      message: `Anyone with Manage Server on this server, and the operator, could rewrite its persona, behavior and knowledge from Discord.`,
       confirmLabel: 'Turn off',
       tone: 'danger',
     }))) return
