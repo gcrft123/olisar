@@ -10,7 +10,7 @@ Some replies took two minutes to start. Olisar embeds each message to look up re
 
 [ae6caa3] — Indexing leaves 10 of each minute's embedding requests for replies.
 
-[ae6caa3] — Asked to search the knowledge base or its memory while embeddings are rate limited, Olisar says it couldn't check.
+[5eb62f6] — Asked to search the knowledge base or its memory while embeddings are rate limited, Olisar says it couldn't check.
 
 [ec863c9] — Searches and memory lookups the model asks for together run at the same time.
 
@@ -19,6 +19,8 @@ Some replies took two minutes to start. Olisar embeds each message to look up re
 [9bdb71b] — Time the typing indicator was already up while a slow reply was being written counts toward the first message's typing time.
 
 ### Fixed
+
+[8db7260] — Many replies searching at once no longer wait up to 30 seconds for a database connection, or fail for want of one.
 
 [ec863c9] — Two web searches finishing at the same moment both count toward the server's search cap.
 
