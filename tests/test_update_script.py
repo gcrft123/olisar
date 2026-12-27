@@ -405,7 +405,7 @@ class UpdateScriptTests(unittest.TestCase):
         self.set_running(True)
         self.set_health("starting")
         (self.stub_dir / "answers").touch()
-        r = self.run_script()
+        r = self.run_script(OLISAR_HEALTH_TIMEOUT="30")  # five of them are the settling time
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.last_update()["status"], "updated")
 
