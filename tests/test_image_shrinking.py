@@ -40,6 +40,14 @@ class ShrinkTests(unittest.TestCase):
         self.assertLess(len(small), len(data) / 1.5)
         self.assertEqual(Image.open(io.BytesIO(small)).size, (2048, 1024))
 
+    def test_a_long_screenshot_keeps_a_readable_width(self):
+        small, _ = vision.shrink_image(_bytes(_noise(1200, 6000), "PNG"), "image/png")
+        self.assertEqual(Image.open(io.BytesIO(small)).size, (1024, 5120))
+
+    def test_a_16_bit_image_is_sent_as_posted(self):
+        data = _bytes(Image.frombytes("I;16", (1000, 1000), os.urandom(2_000_000)), "PNG")
+        self.assertEqual(vision.shrink_image(data, "image/png"), (data, "image/png"))
+
     def test_a_small_file_is_sent_as_posted(self):
         data = _bytes(_noise(100, 100), "PNG")
         self.assertEqual(vision.shrink_image(data, "image/png"), (data, "image/png"))

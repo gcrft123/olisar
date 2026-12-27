@@ -37,6 +37,8 @@ _PROMPT = (
 # prompt tokens (Gemini scales images itself) and the same small print read back.
 _SHRINK_OVER = 1_000_000
 _SHRINK_TO = 2048  # longest side, in pixels
+# The shortest side is never shrunk below this, so the text in a long screenshot stays legible.
+_SHRINK_SHORT_SIDE = 1024
 # The largest image worth decoding to shrink. A file states its size in its first bytes,
 # whatever its length, so a small one can claim a canvas that takes gigabytes to decode.
 _SHRINK_MAX_PIXELS = 50_000_000
@@ -54,9 +56,13 @@ def shrink_image(data: bytes, mime: str) -> tuple[bytes, str]:
         with Image.open(io.BytesIO(data)) as im:
             if im.width * im.height > _SHRINK_MAX_PIXELS or getattr(im, "is_animated", False):
                 return data, mime
-            im.draft("RGB", (_SHRINK_TO, _SHRINK_TO))  # a JPEG decodes straight to near this size
+            if im.mode[0] in "IF":
+                return data, mime  # 16 bits or more a pixel, which JPEG would clip to white
+            scale = max(_SHRINK_TO / max(im.size), _SHRINK_SHORT_SIDE / min(im.size))
+            size = tuple(round(side * min(1, scale)) for side in im.size)
+            im.draft("RGB", size)  # a JPEG decodes straight to near this size
+            im.thumbnail(size)
             still = ImageOps.exif_transpose(im)
-            still.thumbnail((_SHRINK_TO, _SHRINK_TO))
             if still.has_transparency_data:
                 # JPEG has no transparency, and dropping it can turn a clear background black.
                 rgba = still.convert("RGBA")
