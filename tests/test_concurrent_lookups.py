@@ -45,12 +45,16 @@ class _Search:
     def __init__(self, delay: float = 0.05) -> None:
         self.now = self.most = self.ran = 0
         self.delay = delay
+        self.together: asyncio.Barrier | None = None  # wait here for this many to be running
 
     async def __call__(self, query):
         self.now += 1
         self.ran += 1
         self.most = max(self.most, self.now)
         try:
+            if self.together is not None:
+                async with asyncio.timeout(10):
+                    await self.together.wait()
             await asyncio.sleep(self.delay)
             if query == "boom":
                 raise RuntimeError("boom")
@@ -109,6 +113,7 @@ class ConcurrentLookups(unittest.IsolatedAsyncioTestCase):
             return await tools._searches_used(s, GUILD, quota_day())
 
     async def test_searches_in_one_turn_overlap_and_answer_in_order(self):
+        self.search.together = asyncio.Barrier(3)
         out = await self._reply(*[("web_search", {"query": q}) for q in "abc"])
         self.assertEqual(self.search.most, 3)
         self.assertEqual(out, ["about a", "about b", "about c"])
@@ -119,10 +124,13 @@ class ConcurrentLookups(unittest.IsolatedAsyncioTestCase):
         """The reply's session and each search's used to keep theirs, so eight replies with
         three searches each ran the pool dry and waited 30 seconds for it."""
         held = []
+        all_searching = asyncio.Barrier(3)
 
         async def search(query):
-            await asyncio.sleep(0.05)
-            held.append(engine.get_engine().pool.checkedout())
+            async with asyncio.timeout(10):
+                if await all_searching.wait() == 0:
+                    held.append(engine.get_engine().pool.checkedout())
+                await all_searching.wait()  # none finishes, and counts itself, before that
             return "found", []
 
         with patch.object(tools, "get_gemini", lambda: SimpleNamespace(search=search)):
@@ -133,7 +141,7 @@ class ConcurrentLookups(unittest.IsolatedAsyncioTestCase):
                                         display_name="Ann", in_guild=True)
                 calls = [types.FunctionCall(name="web_search", args={"query": q}) for q in "abc"]
                 await pipeline._run_calls(calls, ctx)
-        self.assertEqual(held[0], 0)
+        self.assertEqual(held, [0])
 
     async def test_the_cap_on_calls_per_reply_still_holds(self):
         out = await self._reply(*[("web_search", {"query": q}) for q in "abcde"])
