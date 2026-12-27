@@ -115,6 +115,9 @@ async def embed_documents(texts: list[str]) -> list[list[float]]:
 # afterwards rather than paying a second request for it.
 _QUERY_CACHE: OrderedDict[tuple[str, str], list[float]] = OrderedDict()
 _QUERY_CACHE_SIZE = 64
+# Queries being embedded right now. A second caller with the same words waits for the first
+# one's answer.
+_IN_FLIGHT: dict[tuple[str, str], asyncio.Task[list[float]]] = {}
 
 
 async def embed_query(text: str, *, max_wait: float = QUERY_MAX_WAIT) -> list[float]:
@@ -128,13 +131,40 @@ async def embed_query(text: str, *, max_wait: float = QUERY_MAX_WAIT) -> list[fl
     if cached is not None:
         _QUERY_CACHE.move_to_end(key)
         return cached
-    result = await _embed([text], "RETRIEVAL_QUERY", max_wait=max_wait, timeout=QUERY_TIMEOUT)
+    # Shielded, so a caller that gives up doesn't take the answer away from the others.
+    return await asyncio.shield(_start_query(key, max_wait))
+
+
+def prefetch_query(text: str) -> None:
+    """Start embedding ``text`` without waiting for it, so ``embed_query`` has less left to
+    wait for. A failure is raised there, not here."""
+    key = (settings.gemini_embed_model, text)
+    if text.strip() and key not in _QUERY_CACHE:
+        _start_query(key, QUERY_MAX_WAIT)
+
+
+def _start_query(key: tuple[str, str], max_wait: float) -> asyncio.Task[list[float]]:
+    task = _IN_FLIGHT.get(key)
+    if task is None:
+        task = _IN_FLIGHT[key] = asyncio.create_task(_fetch_query(key, max_wait))
+        task.add_done_callback(lambda done: _query_done(key, done))
+    return task
+
+
+async def _fetch_query(key: tuple[str, str], max_wait: float) -> list[float]:
+    result = await _embed([key[1]], "RETRIEVAL_QUERY", max_wait=max_wait, timeout=QUERY_TIMEOUT)
     vector = result[0] if result else []
     if vector:
         _QUERY_CACHE[key] = vector
         while len(_QUERY_CACHE) > _QUERY_CACHE_SIZE:
             _QUERY_CACHE.popitem(last=False)
     return vector
+
+
+def _query_done(key: tuple[str, str], task: asyncio.Task) -> None:
+    _IN_FLIGHT.pop(key, None)
+    if not task.cancelled():
+        task.exception()  # read, or asyncio logs a prefetch nobody came back for
 
 
 def cached_query_vector(text: str) -> list[float] | None:

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import gc
 import tempfile
 import time
 import unittest
@@ -106,6 +107,45 @@ class Waiting(_Embedding):
         await embeddings.embed_query("hello")
         self.assertEqual(self.google.texts, ["hello"])
         self.assertEqual(embeddings.cached_query_vector("hello"), [0.6, 0.8])
+
+
+class Sharing(_Embedding):
+    google_args = {"delay": 0.05}
+
+    async def test_a_prefetch_is_what_the_query_waits_for(self):
+        embeddings.prefetch_query("hello")
+        self.assertEqual(await embeddings.embed_query("hello"), [0.6, 0.8])
+        embeddings.prefetch_query("hello")  # cached by now
+        await asyncio.sleep(0.01)
+        self.assertEqual(self.google.texts, ["hello"])
+
+    async def test_nothing_to_embed_asks_nothing(self):
+        embeddings.prefetch_query("  ")
+        await asyncio.sleep(0.01)
+        self.assertEqual(self.google.texts, [])
+
+    async def test_giving_up_leaves_the_answer_for_the_others(self):
+        with self.assertRaises(TimeoutError):
+            await asyncio.wait_for(embeddings.embed_query("hello"), 0.01)
+        self.assertEqual(await embeddings.embed_query("hello"), [0.6, 0.8])
+        self.assertEqual(self.google.texts, ["hello"])
+
+
+class FailingGoogle(_Embedding):
+    google_args = {"error": RuntimeError("boom")}
+
+    async def test_a_failed_prefetch_is_asked_again(self):
+        """And is quiet about it: asyncio reports a task whose error nobody read."""
+        loop = asyncio.get_running_loop()
+        unread: list = []
+        loop.set_exception_handler(lambda _loop, context: unread.append(context))
+        embeddings.prefetch_query("hello")
+        await asyncio.sleep(0.01)
+        gc.collect()
+        self.assertEqual(unread, [])
+        with self.assertRaises(RuntimeError):
+            await embeddings.embed_query("hello")
+        self.assertEqual(self.google.texts, ["hello", "hello"])
 
 
 class SlowGoogle(_Embedding):

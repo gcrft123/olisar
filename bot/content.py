@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+from functools import partial
 from urllib.parse import urlparse
 
 import discord
@@ -305,31 +306,34 @@ async def download_images(message: discord.Message) -> list[tuple[bytes, str, st
     single frame of). Covers uploaded images/GIFs AND Giphy/Tenor GIFs posted via Discord's
     GIF picker or a link. GIFs are flattened to a first-frame PNG so vision can see them.
     Best-effort — a failed read, unreachable link, or undecodable GIF is skipped."""
+    # Uploads first, then Giphy/Tenor GIFs (picker or link).
+    waiting = [partial(_read_attachment, att, message.id) for att in image_attachments(message)]
+    waiting += [partial(_fetch_gif_still, url) for url in _gif_urls_in(message)]
     out: list[tuple[bytes, str, str]] = []
-    for att in image_attachments(message):
-        try:
-            data = await att.read()
-        except Exception:
-            log.debug("couldn't read attachment %s on message %s", att.filename, message.id)
-            continue
-        mime = att.content_type or "image/png"
-        note = ""
-        if mime == "image/gif" or (att.filename or "").lower().endswith(".gif"):
-            # Off the event loop: this runs for every image posted in an indexed channel
-            # (live captioning), not only for messages addressed to Olisar.
-            frame = await asyncio.to_thread(_gif_first_frame, data)
-            if frame is None:
-                continue  # unreadable GIF; skip rather than send bytes vision will reject
-            data, note = frame
-            mime = "image/png"
-        out.append((data, mime, note))
-        if len(out) >= MAX_IMAGES:
-            return out
-    # Giphy/Tenor GIFs (picker or link): resolve + fetch a readable still.
-    for url in _gif_urls_in(message):
-        if len(out) >= MAX_IMAGES:
-            break
-        got = await _fetch_gif_still(url)
-        if got is not None:
-            out.append(got)
+    while waiting and len(out) < MAX_IMAGES:
+        # As many as there's room for at once; whatever fails is made up from the rest.
+        room = MAX_IMAGES - len(out)
+        batch, waiting = waiting[:room], waiting[room:]
+        out += [got for got in await asyncio.gather(*(read() for read in batch)) if got]
     return out
+
+
+async def _read_attachment(
+    att: discord.Attachment, message_id: int
+) -> tuple[bytes, str, str] | None:
+    """One uploaded image as a ``(data, mime, note)`` triple; None if it can't be read."""
+    try:
+        data = await att.read()
+    except Exception:
+        log.debug("couldn't read attachment %s on message %s", att.filename, message_id)
+        return None
+    mime = att.content_type or "image/png"
+    if mime != "image/gif" and not (att.filename or "").lower().endswith(".gif"):
+        return data, mime, ""
+    # Off the event loop: this runs for every image posted in an indexed channel (live
+    # captioning), not only for messages addressed to Olisar.
+    frame = await asyncio.to_thread(_gif_first_frame, data)
+    if frame is None:
+        return None  # unreadable GIF; skip rather than send bytes vision will reject
+    png, note = frame
+    return png, "image/png", note
