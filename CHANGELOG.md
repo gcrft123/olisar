@@ -2,7 +2,29 @@
 
 Some replies Olisar meant as two messages went out as one, with an emoji pressed against the next word: "forgot you were the expert on yellow dustballs 💀could swear nyx had that same ugly tint lately". Nothing was dropping a break. Gemini reads the parts of a turn run together, so each reply Olisar had sent in pieces came back to it in the history as one glued line, and it wrote new replies the same way. Members' lines in the history were glued the same way, speaker into speaker.
 
+Starting and reconnecting did far more than they had to. Each start put every server's slash commands up twice, and Discord takes two such changes a minute, so startup then sat out the rest of that minute half finished, and a reconnect or an extension change in that time waited too. Every member was downloaded again just after the connection had delivered them, and saved one at a time: with ten servers of 1,000 members, catching up after a reconnect took 85 seconds. The bot also waited a fixed 2 seconds after its last server arrived and 5 seconds before every new session. On a small test server a start now finishes in 3 seconds instead of 65, and a reconnect in 2 instead of 9.
+
+### Changed
+
+[99d7283] — A server's slash commands are sent to Discord only when they've changed, once, after checking what Discord already has.
+
+[24c98a4] — The member list is saved in batches from what the connection already delivered, and downloaded only when that came up short.
+
+[07606a3] — Channels and roles are saved only when something about them changed, instead of every 90 seconds, and every server's are saved before any channel's messages are read.
+
+[23caaaf] — Olisar is ready as soon as its last server arrives, and waits before a new session only when the last one began under 5 seconds ago.
+
+[23caaaf] — Olisar connects showing its last status until it has thought of a new one.
+
 ### Fixed
+
+[23caaaf] — Olisar's status no longer disappears when Discord makes it start a new session.
+
+[99d7283] — Uninstalling an extension takes its slash commands down right away, not at the next restart.
+
+[99d7283] — A server Olisar was added to while it was reconnecting is recorded, and waits for approval, without a restart, and one still waiting no longer gets slash commands when Olisar starts.
+
+[07606a3] — A Discord outage in a server no longer erases its channel list, along with which channels were left out of search.
 
 [9e328c5] — Olisar's earlier replies reach the model with a break between their messages, and members' lines with a line break between them.
 
