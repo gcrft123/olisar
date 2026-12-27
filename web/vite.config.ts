@@ -1,4 +1,5 @@
-import { defineConfig, type Plugin } from 'vite'
+import { readFileSync } from 'node:fs'
+import { defineConfig, transformWithEsbuild, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import { configureMock, handle } from './mock/fixture'
 
@@ -25,6 +26,23 @@ function mockPlugin(): Plugin {
           res.end(JSON.stringify(obj))
         }, next)
       })
+    },
+  }
+}
+
+// Puts src/early.ts inline at the top of index.html (see that file). Left out of a demo build,
+// where the script answers the API and nothing else can.
+function earlyPlugin(): Plugin {
+  const file = new URL('./src/early.ts', import.meta.url).pathname
+  return {
+    name: 'olisar-early',
+    async transformIndexHtml(html) {
+      if (process.env.VITE_DEMO) return html
+      const { code } = await transformWithEsbuild(readFileSync(file, 'utf8'), file, { minify: true, sourcemap: false })
+      // After the charset, which a browser only looks for in the first 1024 bytes.
+      const charset = '<meta charset="UTF-8" />'
+      if (!html.includes(charset)) throw new Error(`index.html has no ${charset} to put early.ts after`)
+      return html.replace(charset, () => `${charset}\n    <script>${code.trim()}</script>`)
     },
   }
 }
@@ -56,7 +74,7 @@ function iconWeightsPlugin(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [react(), iconWeightsPlugin(), ...(MOCK ? [mockPlugin()] : [])],
+  plugins: [react(), earlyPlugin(), iconWeightsPlugin(), ...(MOCK ? [mockPlugin()] : [])],
   server: {
     port: process.env.PORT ? Number(process.env.PORT) : 5173,
     // In dev, proxy API + auth to the FastAPI server so the browser sees a

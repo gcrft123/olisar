@@ -82,6 +82,8 @@ type Guild = { id: string; name: string; icon: string }
 type Invite = { url: string; available: boolean }
 type TunnelInfo = { available: boolean; running: boolean; helper: boolean; hostname: string; public_url: string }
 const GUILD_KEY = 'olisar_guild'
+// The server on screen last, whichever bot's it was: early.ts reads it before the script loads.
+const LAST_GUILD_KEY = 'olisar.guild.last'
 // Every bot's console is the same origin, so each remembers its server under its own key
 // (the original bot keeps the old one, and with it the selection it already had).
 const guildKey = (botId: string) => (botId && botId !== 'default' ? `${GUILD_KEY}:${botId}` : GUILD_KEY)
@@ -394,6 +396,7 @@ export default function App() {
       const sel = gs.find((g) => g.id === saved)?.id ?? gs[0].id
       apiSetGuild(sel)
       setGuildState(sel)
+      localStorage.setItem(LAST_GUILD_KEY, sel)
     }
   }
   useEffect(() => {
@@ -461,6 +464,7 @@ export default function App() {
     if (id === guild || !(await leaveGuard('this server'))) return
     apiSetGuild(id)
     localStorage.setItem(guildKey(bots.activeId), id)
+    localStorage.setItem(LAST_GUILD_KEY, id)
     setGuildState(id)
   }
   const current = guilds.find((g) => g.id === guild) ?? guilds[0]
