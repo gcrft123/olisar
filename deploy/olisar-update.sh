@@ -124,6 +124,19 @@ running_id() {
   [ "$(container_state "$cid")" = "running" ] && echo "$cid"
 }
 
+repo_digest() {  # repo_digest <image> — the digest it was pulled by, "" if there's none
+  $SUDO docker image inspect --format '{{if .RepoDigests}}{{index .RepoDigests 0}}{{end}}' "$1" 2>/dev/null | sed -E 's/.*@//'
+}
+
+up_digest() {  # up_digest <container id> — of the image it runs: the one it's pinned to, else its image's
+  local up; up="$($SUDO docker inspect --format '{{.Config.Image}}|{{.Image}}' "$1" 2>/dev/null)"
+  case "${up%%|*}" in
+    "") ;;
+    *@sha256:*) up="${up%%|*}"; echo "${up##*@}" ;;
+    *) repo_digest "${up##*|}" ;;
+  esac
+}
+
 image_id() {  # image_id <image-ref> — that image's ID on this host, "" if it isn't here
   $SUDO docker image inspect --format '{{.Id}}' "$1" 2>/dev/null
 }
@@ -337,22 +350,19 @@ if ! PULL_OUT="$($SUDO docker pull "${IMAGE}:${TAG}" 2>&1)"; then
   echo "$PULL_OUT" | tail -20 >&2
   exit 1
 fi
-DIGEST="$($SUDO docker image inspect --format '{{if .RepoDigests}}{{index .RepoDigests 0}}{{end}}' "${IMAGE}:${TAG}" 2>/dev/null | sed -E 's/.*@//')"
+DIGEST="$(repo_digest "${IMAGE}:${TAG}")"
 if [ -z "$DIGEST" ]; then
   emit false no-digest "pulled ${TAG} but could not resolve its digest"
   exit 1
 fi
 
 PREV_VERSIONS="$(cat "$DIR/versions.json" 2>/dev/null)"
-if [ "$DIGEST" = "$PREV_DIGEST" ] && [ "$WAS_RUNNING" -eq 1 ]; then
-  # An earlier run may have pinned this release and never started it: cut off in between, or
-  # taking a server that kept crashing for a stopped one. What's up is then still the release
-  # before, and that's the one to move on from, and to go back to.
-  UP_REF="$($SUDO docker inspect --format '{{.Config.Image}}' "$NOW_ID" 2>/dev/null)"
-  case "$UP_REF" in
-    "${IMAGE}@${DIGEST}") ;;
-    "${IMAGE}@sha256:"*) PREV_DIGEST="${UP_REF##*@}"; PREV_VERSIONS="" ;;
-  esac
+if [ -n "$PREV_DIGEST" ] && [ "$WAS_RUNNING" -eq 1 ]; then
+  # What's pinned may never have been started: an earlier run was cut off in between, or took
+  # a server that kept crashing for a stopped one. The release to move on from, and to go back
+  # to, is the one the container runs.
+  UP_DIGEST="$(up_digest "$NOW_ID")"
+  if [ "$UP_DIGEST" != "$PREV_DIGEST" ]; then PREV_DIGEST="$UP_DIGEST"; PREV_VERSIONS=""; fi
 fi
 
 if [ "$DIGEST" = "$PREV_DIGEST" ] && [ "$FORCE" -eq 0 ]; then

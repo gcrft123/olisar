@@ -86,7 +86,7 @@ case "$1" in
     fmt="$3"
     status="$(cat "$STATE_DIR/status" 2>/dev/null || echo running)"
     case "$fmt" in
-      "{{.Config.Image}}") cat "$STATE_DIR/container_ref" 2>/dev/null ;;
+      "{{.Config.Image}}|{{.Image}}") echo "$(cat "$STATE_DIR/container_ref")|sha256:its-image" ;;
       *Config.Image*)
         ref="$(cat "$STATE_DIR/container_ref" 2>/dev/null)"
         health="$(cat "$STATE_DIR/health" 2>/dev/null || echo healthy)"
@@ -116,7 +116,8 @@ case "$1" in
       inspect)
         # `docker image inspect --format <fmt> <ref>`
         case "$4" in
-          *RepoDigests*) echo "${IMAGE_REF_DIGEST}" ;;
+          # its_digest: the digest of the image a container made from a tag runs, if known.
+          *RepoDigests*) if [ "$5" = sha256:its-image ]; then cat "$STATE_DIR/its_digest" 2>/dev/null; else echo "${IMAGE_REF_DIGEST}"; fi ;;
           *image.version*) label_of "$5" ;;
           *.Id*) id_of "$5" ;;
         esac
@@ -313,6 +314,26 @@ class UpdateScriptTests(unittest.TestCase):
         self.assertEqual(self.run_script().returncode, 1)
         self.assertTrue(self.last_update()["rolled_back"])
         self.assertEqual(self.deployed_ref(), f"{IMAGE}@{OLD_DIGEST}")
+
+    def test_a_failed_release_never_rolls_back_to_one_that_was_only_pinned(self) -> None:
+        self.write_compose(OLD_DIGEST)
+        self.set_running(True)
+        self.write_compose("sha256:" + "c" * 64)
+        self.set_health("unhealthy")
+        self.assertEqual(self.run_script().returncode, 1)
+        self.assertEqual(self.deployed_ref(), f"{IMAGE}@{OLD_DIGEST}")
+        self.assertFalse((self.app / "versions.json").exists())
+
+    def test_a_pinned_release_replaces_a_container_made_from_a_tag(self) -> None:
+        for digest in (OLD_DIGEST, ""):
+            with self.subTest(digest=digest):
+                self.pinned_but_still_on_the_old_one()
+                (self.stub_dir / "container_ref").write_text(f"{IMAGE}:latest\n", encoding="utf-8")
+                (self.stub_dir / "its_digest").write_text(f"{IMAGE}@{digest}\n" if digest else "", encoding="utf-8")
+                self.run_script()
+                self.assertEqual(self.last_update()["status"], "updated")
+                self.assertEqual(self.last_update()["previous_digest"], digest)
+                self.assertEqual((self.stub_dir / "container_ref").read_text("utf-8").strip(), f"{IMAGE}@{NEW_DIGEST}")
 
     def test_start_flag_brings_a_fresh_deploy_up(self) -> None:
         """A first deploy has nothing running by definition — --start is what makes deploy
