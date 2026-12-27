@@ -23,8 +23,9 @@ from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from api.routers import marketplace
-from olisar.db.models import Base, SigningIdentity
+from olisar.db.models import SigningIdentity
 from olisar.extensions import signing
+from tests.schema import create_tables
 
 LINK = "https://discord.com/oauth2/authorize?client_id=registry-app&state=" + "a" * 64
 
@@ -58,8 +59,7 @@ class VerifyTests(unittest.IsolatedAsyncioTestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.engine = create_async_engine(f"sqlite+aiosqlite:///{Path(self._tmp.name) / 't.db'}")
-        async with self.engine.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
+        await create_tables(self.engine)
         Session = async_sessionmaker(self.engine, expire_on_commit=False)
 
         @contextlib.asynccontextmanager

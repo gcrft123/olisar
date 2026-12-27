@@ -32,7 +32,6 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from api.auth.deps import _check_csrf, require_member_guild
 from olisar.db.models import (
-    Base,
     FailureReport,
     Guild,
     GuildChannelInfo,
@@ -49,6 +48,7 @@ from olisar.db.models import (
 from api.routers.member import _breakdowns, _hours_utc
 from olisar.memory.purge import MEMBER_DATA_TABLES, forget_user
 from olisar.memory.writer import _paused, record_message, record_search_message
+from tests.schema import create_tables
 
 GUILD = 4001
 OTHER_GUILD = 4002
@@ -112,8 +112,7 @@ class _DbCase(unittest.IsolatedAsyncioTestCase):
         self._tmp = tempfile.TemporaryDirectory()
         path = Path(self._tmp.name) / "test.db"
         self.engine = create_async_engine(f"sqlite+aiosqlite:///{path}")
-        async with self.engine.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
+        await create_tables(self.engine)
         self.Session = async_sessionmaker(self.engine, expire_on_commit=False)
 
     async def asyncTearDown(self):

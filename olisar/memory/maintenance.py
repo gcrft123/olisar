@@ -11,11 +11,14 @@ back the others.
 
 from __future__ import annotations
 
+import asyncio
 import logging
+from collections.abc import Awaitable, Callable, Iterable
 
 from sqlalchemy import and_, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from olisar.config import settings
 from olisar.context import name_map
 from olisar.db.engine import session_scope
 from olisar.db.models import (
@@ -23,24 +26,28 @@ from olisar.db.models import (
     ChannelMode,
     ChannelSummary,
     GuildConfig,
-    KBChunk,
     Message,
     SearchMessage,
     UserMemory,
     UserProfile,
 )
-from olisar.gemini.embeddings import embed_documents
-from olisar.gemini.rate_limiter import RateLimitExceeded
+from olisar.gemini.embeddings import BATCH_SIZE, embed_documents
+from olisar.gemini.rate_limiter import RateLimitExceeded, get_rate_limiter
 from olisar.memory.facts import extract_and_store_facts
 from olisar.memory.personas import maybe_build_user_persona
 from olisar.memory.purge import active_memory_guild_ids
 from olisar.memory.summarizer import maybe_summarize_channel
-from olisar.memory.vectors import upsert_embedding
+from olisar.memory.vectors import upsert_embeddings
 from olisar.memory.writer import estimate_tokens
 
 log = logging.getLogger("olisar.maintenance")
 
-EMBED_BATCH = 50
+EMBED_BATCH = BATCH_SIZE
+# Batches of one table embedded per tick while the key's per-minute limit has room to spare.
+# A billed key does (3,000 texts a minute); a free one (100) gets the one batch.
+EMBED_BATCHES_PER_TICK = 10
+# Channels or members summarized at the same time. Nearly all of each one is the wait for Gemini.
+AT_ONCE = 4
 GLOSSARY_MINE_MIN_MESSAGES = 6
 GLOSSARY_MINE_BATCH = 200
 # Bounds for the operator-triggered (manual) glossary mines, so one console click stays
@@ -54,7 +61,9 @@ def _text_of(row) -> str:
     return (getattr(row, "summary", None) or getattr(row, "content", "") or "")
 
 
-async def _embed_table(session: AsyncSession, model_cls, table: str) -> int:
+async def _embed_table(session: AsyncSession, model_cls, table: str) -> tuple[int, bool]:
+    """Embed one batch of a table's waiting rows. Returns how many were embedded, and whether
+    there may be more waiting."""
     rows = (
         await session.scalars(
             select(model_cls)
@@ -63,37 +72,65 @@ async def _embed_table(session: AsyncSession, model_cls, table: str) -> int:
         )
     ).all()
     if not rows:
-        return 0
+        return 0, False
+    sent = {r.id: _text_of(r) for r in rows}
+    todo = [row_id for row_id, body in sent.items() if body.strip()]
+    vectors = await embed_documents([sent[row_id] for row_id in todo]) if todo else []
 
-    todo = []
-    for r in rows:
-        if _text_of(r).strip():
-            todo.append(r)
-        else:
-            r.embedded = True  # nothing to embed; don't re-scan it
-    if not todo:
-        return 0
+    # Rows with nothing to embed are marked too, so they aren't scanned again. Marking comes
+    # first because a write is what locks the database, and what's in it has to be read again:
+    # while Gemini was answering, a row may have been edited, or deleted and its id given to a
+    # new one. A vector is only stored for the text it was made from; the rest wait for the
+    # next batch.
+    def mark(ids, embedded: bool):
+        return (
+            update(model_cls)
+            .where(model_cls.id.in_(ids))
+            .values(embedded=embedded)
+            .execution_options(synchronize_session=False)
+        )
 
-    vectors = await embed_documents([_text_of(r) for r in todo])
-    for r, vec in zip(todo, vectors):
-        await upsert_embedding(session, table, r.id, vec)
-        r.embedded = True
-    return len(todo)
+    await session.execute(mark(list(sent), True))
+    body = model_cls.summary if model_cls is ChannelSummary else model_cls.content
+    now = {
+        row_id: text or ""
+        for row_id, text in await session.execute(
+            select(model_cls.id, body).where(model_cls.id.in_(list(sent)))
+        )
+    }
+    changed = [row_id for row_id, text in now.items() if text != sent[row_id]]
+    if changed:
+        await session.execute(mark(changed, False))
+    kept = [(row_id, vec) for row_id, vec in zip(todo, vectors) if now.get(row_id) == sent[row_id]]
+    await upsert_embeddings(session, table, kept)
+    return len(kept), len(rows) == EMBED_BATCH
+
+
+async def _embed_backlog(model_cls, table: str) -> int:
+    """Embed a table's waiting rows, a batch per transaction, until they're done or going on
+    would eat into the requests replies need this minute."""
+    total = 0
+    for _ in range(EMBED_BATCHES_PER_TICK):
+        async with session_scope() as session:
+            embedded, more = await _embed_table(session, model_cls, table)
+        total += embedded
+        if not more or get_rate_limiter().spare(settings.gemini_embed_model) < EMBED_BATCH:
+            break
+    return total
 
 
 async def embed_pending() -> int:
-    """Embed any unembedded messages, summaries, and user-memory rows."""
+    """Embed any unembedded messages, summaries, and user-memory rows. Knowledge-base
+    passages have a pass of their own (olisar.knowledge.index)."""
     total = 0
     targets = [
         (Message, "message_embedding"),
         (ChannelSummary, "channel_summary_embedding"),
         (UserMemory, "user_memory_embedding"),
-        (KBChunk, "kb_chunk_embedding"),
     ]
     for model_cls, table in targets:
         try:
-            async with session_scope() as session:
-                total += await _embed_table(session, model_cls, table)
+            total += await _embed_backlog(model_cls, table)
         except RateLimitExceeded:
             log.info("embedding deferred: embed rate limit reached")
             break
@@ -110,7 +147,37 @@ async def _memory_guilds() -> list[int]:
         return await active_memory_guild_ids(session)
 
 
+async def _each(targets: Iterable[tuple], work: Callable[..., Awaitable[None]], what: str) -> None:
+    """Run ``work(*target)`` for every target, ``AT_ONCE`` at a time. One that fails is
+    logged and leaves the others alone."""
+    slots = asyncio.Semaphore(AT_ONCE)
+
+    async def one(target: tuple) -> None:
+        async with slots:
+            try:
+                await work(*target)
+            except Exception:
+                log.exception("%s failed for %s", what, target)
+
+    await asyncio.gather(*(one(target) for target in targets))
+
+
+async def _summarize(guild_id: int, channel_id: int, threshold: int) -> None:
+    async with session_scope() as session:
+        await maybe_summarize_channel(
+            session, guild_id=guild_id, channel_id=channel_id, threshold=threshold
+        )
+
+
+async def _build_persona(guild_id: int, user_id: int, threshold: int) -> None:
+    async with session_scope() as session:
+        await maybe_build_user_persona(
+            session, guild_id=guild_id, user_id=user_id, threshold=threshold
+        )
+
+
 async def run_summaries() -> None:
+    targets: list[tuple[int, int, int]] = []  # (guild_id, channel_id, threshold)
     for guild_id in await _memory_guilds():
         try:
             async with session_scope() as session:
@@ -127,12 +194,8 @@ async def run_summaries() -> None:
         except Exception:
             log.exception("failed to scan channels for summarization (guild %s)", guild_id)
             continue
-
-        for channel_id in channel_ids:
-            async with session_scope() as session:
-                await maybe_summarize_channel(
-                    session, guild_id=guild_id, channel_id=channel_id, threshold=threshold
-                )
+        targets.extend((guild_id, channel_id, threshold) for channel_id in channel_ids)
+    await _each(targets, _summarize, "summary")
 
 
 async def run_glossary() -> None:
@@ -376,8 +439,4 @@ async def run_personas() -> None:
         except Exception:
             log.exception("failed to scan users for persona synthesis (guild %s)", guild_id)
 
-    for guild_id, user_id, threshold in targets:
-        async with session_scope() as session:
-            await maybe_build_user_persona(
-                session, guild_id=guild_id, user_id=user_id, threshold=threshold
-            )
+    await _each(targets, _build_persona, "impression")

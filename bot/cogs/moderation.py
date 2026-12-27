@@ -23,6 +23,7 @@ class Moderation(commands.Cog):
 
     async def cog_unload(self) -> None:
         self.sync_bans.cancel()
+        await moderation.close()
 
     @tasks.loop(seconds=90)
     async def sync_bans(self) -> None:

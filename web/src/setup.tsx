@@ -1,14 +1,14 @@
-import { Fragment, useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
 import { api } from './api'
 import { BotMenu, deviceNameFor, intentList, serverLabel, sharedServers, useBots } from './bots'
-import { CopyGlyph, DiscordLogo, Icon } from './icons'
+import { DiscordLogo, Icon } from './icons'
 import { FeedbackButton } from './settings'
 import { logTail, reportBody } from './feedback'
 import { SHAPE } from './form'
 import { Glide, handOff, Pane, shake, useForm, usePulseOn, useShell } from './onboarding'
 import { onEnter, platformOf, serverAt, ServerAccess, ServerProblem, turnedAway, useServerAccess, type Platform } from './serveraccess'
-import { Badge, Field, Segmented, Select, Text, copyText, usePoll } from './ui'
-import { toast } from './overlays'
+import { Cb, CopyText, Linkified, RedirectRow } from './setup-parts'
+import { Badge, Field, Segmented, Select, Text, usePoll } from './ui'
 
 export type SetupPrefill = {
   discord_token?: string
@@ -35,67 +35,6 @@ export type SetupStatus = {
 // differ only in how the Deploy step reaches it.
 type Mode = 'local' | 'tunnel' | 'server' | 'own'
 const onServer = (m: Mode) => m === 'server' || m === 'own'
-
-// A code-preview box (DESIGN.md CodeBlock) with a copy button that flips to a check. `off`:
-// what's in it stands in for something not ready yet, so it's dimmed and can't be copied.
-export function Cb({ file, code, off }: { file: string; code: string; off?: boolean }) {
-  const [done, setDone] = useState(false)
-  return (
-    <div className={'codeblock' + (off ? ' off' : '')}>
-      <div className="head">
-        <span className="file">{file}</span>
-        <button
-          type="button"
-          className="cb-copy"
-          disabled={off}
-          aria-label="Copy"
-          data-tip={done ? 'Copied' : 'Copy'}
-          onClick={async () => {
-            if (!(await copyText(code))) { toast('Couldn’t copy. Select the text to copy it yourself.', 'danger'); return }
-            setDone(true); setTimeout(() => setDone(false), 1400)
-          }}
-        >
-          <CopyGlyph copied={done} />
-        </button>
-      </div>
-      <pre><code>{code}</code></pre>
-    </div>
-  )
-}
-
-// The app's SSH public key, fetched lazily when `enabled` (generated on first backend call).
-// Surfaces loading/error/retry so the key box never sticks on "generating…" if the fetch
-// hangs or fails (the fetch itself carries a timeout via api.serverPubkey). Each bot has its
-// own key: `botId` names one that isn't the bot on screen.
-export function usePubkey(enabled: boolean, botId?: string) {
-  const [pubkey, setPubkey] = useState('')
-  const [loading, setLoading] = useState(false)
-  const [err, setErr] = useState('')
-  const retry = useCallback(() => {
-    setLoading(true); setErr('')
-    ;(botId ? api.botPubkey(botId) : api.serverPubkey())
-      .then((r: any) => setPubkey(r.public_key || ''))
-      .catch((e: any) => setErr(e?.message || 'Couldn’t generate the SSH key.'))
-      .finally(() => setLoading(false))
-  }, [botId])
-  useEffect(() => { if (enabled && !pubkey && !loading && !err) retry() }, [enabled, pubkey, loading, err, retry])
-  return { pubkey, loading, err, retry }
-}
-
-// Renders the SSH public key with the three states: loading → "generating…", error → message +
-// Retry, ready → a copyable code box. Shared by the setup deploy step and the reconnect screens.
-export function PubkeyBox({ state }: { state: ReturnType<typeof usePubkey> }) {
-  if (state.err) {
-    return (
-      <div className="pubkey-err">
-        <span className="err">{state.err}</span>
-        <button className="ghost" onClick={state.retry}>Retry</button>
-      </div>
-    )
-  }
-  const ready = !!state.pubkey && !state.loading
-  return <Cb file="app SSH public key" code={ready ? state.pubkey : 'generating…'} off={!ready} />
-}
 
 // The hosting choice — the one decision in the wizard that can't be changed later without a
 // move. It was three click-only <div>s, so a keyboard or screen-reader operator was stuck on
@@ -231,52 +170,6 @@ function CheckLine({ check, ok, bad }: { check: LiveCheck<unknown>; ok: ReactNod
 // A check line's contents, replayed whenever `id` changes (see CheckLine).
 function ArrivingLine({ id, children }: { id: string; children: ReactNode }) {
   return <span key={id} className="check-line-in wiz-appear">{children}</span>
-}
-
-export function CopyText({ text, label = 'Copy' }: { text: string; label?: string }) {
-  const [done, setDone] = useState(false)
-  return (
-    <button className="ghost" onClick={async () => {
-      if (!(await copyText(text))) { toast(`Couldn’t copy it: ${text}`, 'danger'); return }
-      setDone(true); setTimeout(() => setDone(false), 1200)
-    }}>
-      {done ? <><Icon.check size={13} weight="Bold" /> Copied</> : label}
-    </button>
-  )
-}
-
-// A redirect URL to register, ticked off once Discord lists it.
-export function RedirectRow({ url, added }: { url: string; added: boolean }) {
-  return (
-    <div className="redirect-box">
-      <span>{url}</span>
-      {added
-        ? <span className="wiz-pop"><Badge tone="success" icon="check-circle">Added</Badge></span>
-        : <CopyText text={url} />}
-    </div>
-  )
-}
-
-// The chevron a `<details className="disclosure">` turns (the same one as ui.tsx Disclosure).
-export function DisclosureChev() {
-  return (
-    <span className="disclosure-chev" aria-hidden="true">
-      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 6l6 6-6 6" /></svg>
-    </span>
-  )
-}
-
-// Tailscale's errors end in a help link, which as plain text had to be retyped.
-export function Linkified({ text }: { text: string }) {
-  return (
-    <>
-      {text.split(/(https?:\/\/\S+)/g).map((part, i) => {
-        if (!/^https?:\/\//.test(part)) return part
-        const url = part.replace(/[.,;:]+$/, '')
-        return <Fragment key={i}><a href={url} target="_blank" rel="noreferrer">{url}</a>{part.slice(url.length)}</Fragment>
-      })}
-    </>
-  )
 }
 
 /** First-run wizard, shown in the first-run frame (onboarding.tsx) when the backend reports

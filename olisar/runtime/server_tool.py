@@ -551,8 +551,7 @@ def serve(path: str, setup_logging) -> None:
             while not install.told_to_stop(tag, restart):
                 time.sleep(1)
             loop.call_soon_threadsafe(stop.set)
-            # ``stop`` is only looked at once the backend serves, and the way there includes
-            # waiting for Tailscale.
+            # ``stop`` is only looked at once the database is ready, and closing down can hang.
             threading.Timer(server.SHUTDOWN_DEADLINE, server._exit_now).start()
 
         threading.Thread(target=watch, name="olisar-server-watch", daemon=True).start()

@@ -23,8 +23,9 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from api.routers import marketplace
-from olisar.db.models import AuditLog, Base, ExtensionPackage, utcnow
+from olisar.db.models import AuditLog, ExtensionPackage, utcnow
 from olisar.extensions import sdk_builtins
+from tests.schema import create_tables
 
 
 def _pkg(key: str, **kw) -> ExtensionPackage:
@@ -40,8 +41,7 @@ class _DB(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.engine = create_async_engine(f"sqlite+aiosqlite:///{Path(self._tmp.name) / 't.db'}")
-        async with self.engine.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
+        await create_tables(self.engine)
         Session = async_sessionmaker(self.engine, expire_on_commit=False)
 
         @contextlib.asynccontextmanager

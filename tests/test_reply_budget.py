@@ -31,7 +31,6 @@ import bot.cogs.proactive as proactive
 from bot.cogs import slash as slash_mod
 from olisar import budgets, pipeline
 from olisar.db.models import (
-    Base,
     ChannelAllowlist,
     ChannelMode,
     Guild,
@@ -43,6 +42,7 @@ from olisar.db.models import (
 from olisar.guild_setup import ensure_guild_defaults
 from olisar.messages import DEFAULT_COMMAND_MESSAGES
 from olisar.tools import IMAGES_PER_REPLY, ToolContext
+from tests.schema import create_tables
 
 GUILD = 1001
 OTHER = 2002
@@ -115,8 +115,7 @@ class _Db(unittest.IsolatedAsyncioTestCase):
         self._tmp = tempfile.TemporaryDirectory()
         path = Path(self._tmp.name) / "test.db"
         self.engine = create_async_engine(f"sqlite+aiosqlite:///{path}")
-        async with self.engine.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
+        await create_tables(self.engine)
         self.Session = async_sessionmaker(self.engine, expire_on_commit=False)
         async with self.scope() as s:
             await ensure_guild_defaults(s, GUILD, name="Home")
@@ -135,7 +134,7 @@ class _Db(unittest.IsolatedAsyncioTestCase):
 
 @contextlib.asynccontextmanager
 async def _quiet(*_a, **_k):
-    yield
+    yield NS(typed=0.0)
 
 
 class InChat(_Db):
@@ -151,7 +150,7 @@ class InChat(_Db):
             conv, "generate_reply", gen
         ), patch.object(conv, "send_paced", send), patch.object(
             conv, "record_bot_messages", AsyncMock()
-        ), patch.object(conv, "composing", _quiet):
+        ), patch.object(conv, "composing", _quiet), patch.object(conv, "prefetch_query"):
             for i in range(30):
                 await cog._handle(NS(
                     id=20_000_000_000_000_000 + i,
@@ -250,8 +249,7 @@ class ProactiveMemberCooldown(unittest.IsolatedAsyncioTestCase):
         self._tmp = tempfile.TemporaryDirectory()
         path = Path(self._tmp.name) / "test.db"
         self.engine = create_async_engine(f"sqlite+aiosqlite:///{path}")
-        async with self.engine.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
+        await create_tables(self.engine)
         self.Session = async_sessionmaker(self.engine, expire_on_commit=False)
 
         @contextlib.asynccontextmanager

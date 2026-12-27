@@ -101,6 +101,11 @@ _CONFIRM_SYSTEM = (
 )
 
 
+# How long each model gets to say so. The reply hasn't been started yet, and it goes ahead
+# without an answer.
+CONFIRM_TIMEOUT = 5.0
+
+
 async def confirm_addressed(text: str, name: str) -> bool:
     """One tiny Flash-Lite call for the ambiguous middle. True = reply.
 
@@ -116,6 +121,7 @@ async def confirm_addressed(text: str, name: str) -> bool:
             temperature=0.0,
             max_output_tokens=8,
             source="proactivity",
+            timeout=CONFIRM_TIMEOUT,
         )
     except Exception:
         log.info("addressing check unavailable; treating the mention as addressed")

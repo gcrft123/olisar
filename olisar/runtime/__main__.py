@@ -19,13 +19,12 @@ This module is the PyInstaller entry point inside the Electron app.
 
 from __future__ import annotations
 
-import argparse
-import asyncio
-import logging
 import os
 import sys
-from logging.handlers import RotatingFileHandler
-from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 _LOG_FORMAT = "%(asctime)s %(levelname)-7s %(name)s: %(message)s"
 _LOG_DATEFMT = "%H:%M:%S"
@@ -50,7 +49,13 @@ def _force_utf8_io() -> None:
 
 def _setup_logging(file: Path | None = None) -> None:
     """Log to the console, or to ``file``, which is kept from growing without end."""
-    handlers = [RotatingFileHandler(file, maxBytes=5_000_000, backupCount=2, encoding="utf-8")] if file else None
+    import logging
+
+    handlers = None
+    if file:
+        from logging.handlers import RotatingFileHandler
+
+        handlers = [RotatingFileHandler(file, maxBytes=5_000_000, backupCount=2, encoding="utf-8")]
     logging.basicConfig(level=logging.INFO, format=_LOG_FORMAT, datefmt=_LOG_DATEFMT, handlers=handlers)
     logging.getLogger("discord").setLevel(logging.WARNING)  # quiet the gateway chatter
     # Keep the last few thousand lines in memory so the dashboard's Settings → Logs
@@ -63,7 +68,8 @@ def _setup_logging(file: Path | None = None) -> None:
 def main() -> None:
     if sys.argv[1:2] == ["--sandbox-host"]:
         # A child that runs untrusted extension code: it needs no data dir, config or
-        # logging, and the less it imports the faster it starts.
+        # logging, and the less it imports the faster it starts, so what only the backend
+        # needs is imported below.
         from olisar.runtime.sandbox_host import main as sandbox_host
 
         sandbox_host()
@@ -72,6 +78,14 @@ def main() -> None:
         from olisar.runtime.server_tool import main as server_tool
 
         sys.exit(server_tool(sys.argv[2:]))
+    import argparse
+    import asyncio
+    import gc
+    import logging
+
+    # Starting up only ever adds objects that last as long as the process, and the collector
+    # keeps walking all of them to find that out. Whatever runs turns it back on once it serves.
+    gc.disable()
     _force_utf8_io()  # before any print/log — a stray ⚠ otherwise crashes on Windows cp1252
     if sys.argv[1:2] == ["--server-run"]:
         from olisar.runtime.server_tool import serve
@@ -98,9 +112,12 @@ def main() -> None:
 
         main_coro = run_worker(args.worker)
     elif args.gateway:
+        from olisar.runtime.bot_process import head_start
+
+        first = head_start(args.port)
         from olisar.runtime.gateway import run as run_gateway
 
-        main_coro = run_gateway(args.host, args.port)
+        main_coro = run_gateway(args.host, args.port, first)
     else:
         from olisar.runtime.server import run
 
@@ -109,6 +126,16 @@ def main() -> None:
         asyncio.run(main_coro)
     except KeyboardInterrupt:
         pass
+    if args.gateway or args.worker:
+        # Everything is closed and written by now. Taking the interpreter apart after that is
+        # most of what quitting the desktop app used to wait for, in each process in turn.
+        logging.shutdown()
+        for stream in (sys.stdout, sys.stderr):
+            try:
+                stream.flush()
+            except Exception:  # detached, or whoever was reading has gone
+                pass
+        os._exit(0)
 
 
 if __name__ == "__main__":

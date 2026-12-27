@@ -14,8 +14,8 @@ So ``index.html``, and everything else whose name doesn't change with its conten
 nothing changed. Vite content-hashes everything under ``assets/``, so a new build is a new URL
 there and those files can be kept for good.
 
-Text files go out compressed to a browser that accepts it: the console's main script is 1.1 MB
-as built and about 300 KB compressed, and the extension editor adds 9.8 MB more. The build
+Text files go out compressed to a browser that accepts it: the console's main script is 600 KB
+as built and about 160 KB compressed, and the extension editor adds 9.8 MB more. The build
 writes a Brotli and a gzip copy beside each one (``web/scripts/compress.mjs``), which are sent
 as they are. A file without them (a build that skipped that step) is gzipped here once and kept
 in memory. Only these static files: the API's JSON stays uncompressed, since compressing

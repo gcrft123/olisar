@@ -260,10 +260,13 @@ async def overview(ctx: MemberGuildContext = Depends(require_member_guild)) -> d
     async with session_scope() as session:
         profile = await _profile(session, gid, uid)
         dm_profile = await _profile(session, _DM_GUILD_ID, uid)
+        breakdowns = await _breakdowns(session, gid, uid)
         counts = {
+            # Counted, not summed from its breakdown: that one leaves out channels the
+            # server no longer lists.
             "messages": await _count_for(session, Message, "author_id", gid, uid),
-            "indexed": await _count_for(session, SearchMessage, "author_id", gid, uid),
-            "facts": await _count_for(session, UserMemory, "user_id", gid, uid),
+            "indexed": sum(part["value"] for part in breakdowns["indexed"]),
+            "facts": sum(part["value"] for part in breakdowns["facts"]),
             "reminders": await _count_for(session, Reminder, "user_id", gid, uid),
         }
         persona = ""
@@ -288,7 +291,7 @@ async def overview(ctx: MemberGuildContext = Depends(require_member_guild)) -> d
             "persona_visible": ctx.show_persona,
             "persona": persona,
             "persona_updated_at": persona_updated,
-            "breakdowns": await _breakdowns(session, gid, uid),
+            "breakdowns": breakdowns,
             # Raw, for the client to rotate into its own timezone — see _hours_utc.
             "hours_utc": await _hours_utc(session, gid, uid),
         }

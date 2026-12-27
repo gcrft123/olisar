@@ -7,7 +7,7 @@ import asyncio
 import logging
 import time
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import and_, case, delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from olisar.db.engine import after_session_scope
@@ -44,6 +44,11 @@ PURGE_BATCH = 500
 # aside for longer than that, and whoever is waiting gets in.
 _WORK_BEFORE_YIELD = 0.5
 _YIELD = 0.15
+# How many ids purge_search_rows covers per transaction. Wider than a PURGE_BATCH because the
+# search index's terms are rewritten once per commit, which is most of the cost of deleting
+# from it: 340k rows took 17 s in batches of 500 and 10 s in these, and no write waited more
+# than 0.7 s for the lock.
+ID_SPAN = 5000
 
 # Every table holding data that belongs to one member, as (model, user_column). Defined
 # once because two features read it from opposite ends: ``forget_user`` deletes it, and the
@@ -97,6 +102,35 @@ async def _purge(session: AsyncSession, model, *where, vectors: str | None = Non
         if time.monotonic() - busy_since >= _WORK_BEFORE_YIELD:
             await asyncio.sleep(_YIELD)
             busy_since = time.monotonic()
+
+
+async def purge_search_rows(session: AsyncSession, *where) -> int:
+    """Delete the search rows that match ``where`` now, in committed batches like _purge.
+    Messages posted meanwhile are kept. Their rows are usually numbered above ``last``, but
+    SQLite hands out an id again once the newest row is gone (its message deleted on Discord,
+    say), so the newest message's Discord id, which never comes back, bounds the purge too."""
+    row, message = SearchMessage.id, SearchMessage.message_id
+    newest = await session.scalar(select(func.max(message)))
+    first, last = (
+        await session.execute(select(func.min(row), func.max(row)).where(*where))
+    ).one()
+    if first is None:
+        return 0
+    # Inside a CASE so SQLite walks the ids. Given the plain conditions it reads every matching
+    # entry of an index on them, once per batch.
+    matches = case((and_(message <= newest, *where), 1), else_=0) == 1
+    total = 0
+    busy_since = time.monotonic()
+    for start in range(first, last + 1, ID_SPAN):
+        gone = await session.execute(
+            delete(SearchMessage).where(row.between(start, min(start + ID_SPAN - 1, last)), matches)
+        )
+        await session.commit()
+        total += gone.rowcount
+        if time.monotonic() - busy_since >= _WORK_BEFORE_YIELD:
+            await asyncio.sleep(_YIELD)
+            busy_since = time.monotonic()
+    return total
 
 
 def _truncate_wal_afterwards(session: AsyncSession) -> None:

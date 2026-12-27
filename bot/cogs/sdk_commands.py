@@ -655,7 +655,6 @@ class SdkCommands(commands.Cog):
         self.bot = bot
         self._registered: set[str] = set()
         self._resync_task: asyncio.Task | None = None
-        self._dynamic_registered = False
 
     async def _load_command_specs(self) -> list[tuple[str, dict]]:
         """Every installed extension's commands, in the order they claim names in."""
@@ -668,8 +667,14 @@ class SdkCommands(commands.Cog):
                         out.append((pkg.key, cmd))
         return out
 
-    async def rebuild(self) -> None:
-        """Re-derive all SDK commands and sync them to every guild. Idempotent.
+    async def cog_load(self) -> None:
+        """Add the extensions' commands to the tree before the bot connects, so the guilds cog
+        puts them up with the built-in ones once it's ready."""
+        self.bot.add_dynamic_items(_SdkButton, _SdkSelect)  # route persistent button/select clicks
+        await self._register()
+
+    async def _register(self) -> bool:
+        """Re-derive all SDK commands in the tree. False, with none in it, when they can't be read.
 
         A command never replaces one already in the tree: Olisar's own commands keep their
         names, and between extensions the first to claim a name keeps it."""
@@ -683,7 +688,7 @@ class SdkCommands(commands.Cog):
             specs = await self._load_command_specs()
         except Exception:
             log.exception("loading SDK command specs failed")
-            return
+            return False
         taken = set(command_names.BUILTIN_COMMANDS) | {c.name for c in self.bot.tree.get_commands()}
         claimed: dict[str, str] = {}
         for ext_key, cmd in specs:
@@ -702,15 +707,15 @@ class SdkCommands(commands.Cog):
                 self._registered.add(command.name)
             except Exception:
                 log.exception("building SDK command %s/%s failed", ext_key, cmd.get("name"))
-        for guild in self.bot.guilds:
-            if guild_approval.is_pending(guild.id):
-                continue
-            try:
-                self.bot.tree.copy_global_to(guild=guild)
-                await self.bot.tree.sync(guild=guild)
-            except Exception:
-                log.exception("SDK command sync failed for guild %s", guild.id)
-        log.info("SDK commands rebuilt: %d command(s)", len(self._registered))
+        log.info("SDK commands built: %d command(s)", len(self._registered))
+        return True
+
+    async def rebuild(self) -> None:
+        """Re-derive all SDK commands and sync them to every guild. Idempotent."""
+        if await self._register():
+            await self.bot.command_sync.sync(
+                [guild for guild in self.bot.guilds if not guild_approval.is_pending(guild.id)]
+            )
 
     def request_resync(self) -> None:
         """Debounced rebuild, safe to call from the API after an authoring save."""
@@ -723,16 +728,6 @@ class SdkCommands(commands.Cog):
         if self._resync_task and not self._resync_task.done():
             self._resync_task.cancel()
         self._resync_task = self.bot.loop.create_task(_debounced())
-
-    @commands.Cog.listener()
-    async def on_ready(self) -> None:
-        if not self._dynamic_registered:  # route persistent button/select clicks
-            try:
-                self.bot.add_dynamic_items(_SdkButton, _SdkSelect)
-                self._dynamic_registered = True
-            except Exception:
-                log.exception("registering SDK persistent-component templates failed")
-        await self.rebuild()
 
 
 async def setup(bot: commands.Bot) -> None:

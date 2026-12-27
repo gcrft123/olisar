@@ -1,15 +1,17 @@
 """Fires due reminders.
 
 Reminders are created by the ``add_reminder`` tool ('remind me in 2h…') or
-automatically from a time-bound ``event`` fact. A 30s loop delivers the ones whose
-time has come — by DM, or in the channel where it was set if asked. State lives in
-the ``reminder`` table, so nothing is lost across restarts.
+automatically from a time-bound ``event`` fact. A loop delivers each one when its time
+comes — by DM, or in the channel where it was set if asked. It looks TICK_SECONDS ahead
+and sleeps until the next one is due. State lives in the ``reminder`` table, so nothing
+is lost across restarts.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from discord.ext import commands, tasks
 from sqlalchemy import select
@@ -22,7 +24,14 @@ from olisar.persona import strip_breaks
 
 log = logging.getLogger("olisar.reminders")
 
-TICK_SECONDS = 30
+TICK_SECONDS = 5  # a reminder set for sooner than this can be up to this late
+RETRY_SECONDS = 30  # after a failure, which may be about to send the same ones again
+BATCH = 20
+
+
+def _utc(dt: datetime) -> datetime:
+    """SQLite hands back naive datetimes; every one stored is UTC."""
+    return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
 
 
 class Reminders(commands.Cog):
@@ -33,28 +42,35 @@ class Reminders(commands.Cog):
     def cog_unload(self) -> None:
         self.tick.cancel()
 
-    @tasks.loop(seconds=TICK_SECONDS)
+    @tasks.loop()
     async def tick(self) -> None:
         try:
-            await self._dispatch_due()
+            delay = await self._dispatch_due()
         except Exception:
             log.exception("reminder dispatch failed")
+            delay = RETRY_SECONDS
+        await asyncio.sleep(delay)
 
     @tick.before_loop
     async def _before(self) -> None:
         await self.bot.wait_until_ready()
 
-    async def _dispatch_due(self) -> None:
+    async def _dispatch_due(self) -> float:
+        """Deliver what's due. Returns the seconds until there may be more."""
         now = datetime.now(timezone.utc)
         async with session_scope() as session:
-            due = (
+            upcoming = (
                 await session.scalars(
                     select(Reminder)
-                    .where(Reminder.fired == False, Reminder.scheduled_at <= now)  # noqa: E712
+                    .where(
+                        Reminder.fired == False,  # noqa: E712
+                        Reminder.scheduled_at <= now + timedelta(seconds=TICK_SECONDS),
+                    )
                     .order_by(Reminder.scheduled_at.asc())
-                    .limit(20)
+                    .limit(BATCH)
                 )
             ).all()
+            due = [r for r in upcoming if _utc(r.scheduled_at) <= now]
             for r in due:
                 try:
                     await self._deliver(r)
@@ -62,6 +78,14 @@ class Reminders(commands.Cog):
                     log.exception("reminder %s delivery failed", r.id)
                 # Mark fired either way so a permanently-undeliverable one can't loop.
                 r.fired = True
+        if len(due) == BATCH:
+            return 0.0
+        # Delivering took a while, so measure from now rather than from the query.
+        next_at = (
+            _utc(upcoming[len(due)].scheduled_at) if len(upcoming) > len(due)
+            else now + timedelta(seconds=TICK_SECONDS)
+        )
+        return max(0.0, (next_at - datetime.now(timezone.utc)).total_seconds())
 
     async def _deliver(self, r: Reminder) -> None:
         # Folded here, not only on the DM branch. The reminder body is written by the model

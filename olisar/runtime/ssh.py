@@ -10,10 +10,15 @@ import asyncio
 import base64
 import re
 from types import SimpleNamespace
+from typing import TYPE_CHECKING
 
-import asyncssh
-
+from olisar.lazy import lazy
 from olisar.runtime import machine
+
+if TYPE_CHECKING:
+    import asyncssh
+else:
+    asyncssh = lazy("asyncssh")
 
 _OUT = "__OLISAR_OUT__"
 

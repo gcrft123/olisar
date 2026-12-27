@@ -32,7 +32,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from api.routers import extensions as ext_router
 from api.schemas import ExtensionAuthoringIn
 from olisar import tools as core_tools
-from olisar.db.models import Base, ExtensionPackage
+from olisar.db.models import ExtensionPackage
 from olisar.extensions import bundle, sdk_loader, tool_names, user_registry
 from olisar.tools import (
     CORE_TOOL_NAMES,
@@ -42,6 +42,7 @@ from olisar.tools import (
     sandbox_tools,
     tools_with_extensions,
 )
+from tests.schema import create_tables
 
 
 def _source(ext_id: str, *tool_names_: str) -> str:
@@ -155,8 +156,7 @@ class InstallTests(unittest.IsolatedAsyncioTestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.engine = create_async_engine(f"sqlite+aiosqlite:///{Path(self._tmp.name) / 't.db'}")
-        async with self.engine.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
+        await create_tables(self.engine)
         Session = async_sessionmaker(self.engine, expire_on_commit=False)
 
         @contextlib.asynccontextmanager

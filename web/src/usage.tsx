@@ -12,6 +12,7 @@
 // key that has run out is told what the day would have cost with billing on.
 import React, { useEffect, useRef, useState } from 'react'
 import { api } from './api'
+import { AI_STUDIO_KEYS, usd, type Billing } from './billing'
 import { botName } from './botname'
 import { Icon } from './icons'
 import { modelName } from './models'
@@ -35,16 +36,6 @@ type ChainModel = {
   cost: number
 }
 
-/** What today and the month cost, or would have on a free key. `budget` is null unless
- *  the key has billing on and the operator set one. */
-export type Billing = {
-  today: number
-  month: number
-  projected: number
-  budget: number | null
-  action: 'stop' | 'cheapest'
-  state: 'none' | 'ok' | 'warn' | 'over'
-}
 
 type Live = {
   ts: string
@@ -91,15 +82,8 @@ const PACIFIC = 'America/Los_Angeles'
 const n = (v: number) => Math.round(v).toLocaleString()
 /** Dollars to the cent, whole dollars from $100 (or for a round sum like a budget), and
  *  "<$0.01" for a fraction of a cent. */
-export function usd(v: number) {
-  if (v <= 0) return '$0'
-  if (v < 0.005) return '<$0.01'
-  return '$' + (v >= 100 || Number.isInteger(v) ? Math.round(v).toLocaleString() : v.toFixed(2))
-}
 /** A projection: cents would be false precision past a few dollars. */
 const usdAbout = (v: number) => (v >= 10 ? usd(Math.round(v)) : usd(v))
-// Where a key's project turns billing on: "Set up billing" beside it.
-export const AI_STUDIO_KEYS = 'https://aistudio.google.com/apikey'
 // Where replies go once a budget is spent, cheapest first (olisar.gemini.spend.BUDGET_CHAIN).
 const BUDGET_CHAIN = ['gemini-2.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3.5-flash-lite']
 const compact = (v: number) => (v >= 1e6 ? (v / 1e6).toFixed(2) + 'M' : v >= 1e4 ? Math.round(v / 1e3) + 'k' : n(v))

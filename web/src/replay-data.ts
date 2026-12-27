@@ -4,6 +4,9 @@
 // (olisar/replay/); times in it are UTC, and `tz` is the server's own hour offset, so a
 // night there reads as a night here whatever the viewer's clock says.
 
+/** A run that isn't going any more. */
+export const HALTED = new Set(['paused', 'failed', 'stopped'])
+
 /** A picture a quoted message holds (olisar/replay/media.py). A GIF or sticker carries its
  *  own address; an upload's expires, so it's fetched through the API by its place `i`. */
 export type Media = {

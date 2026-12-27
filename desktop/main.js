@@ -1,9 +1,10 @@
 // Olisar desktop shell (Electron).
 //
 // Spawns the PyInstaller-packaged backend (`olisar-backend --gateway --port <p>`) as a
-// sidecar, waits for it to become healthy, then shows the dashboard in a window
-// and a system-tray menu. Closing the window hides to the tray; quitting kills
-// the backend so nothing is left running.
+// sidecar and shows the dashboard in a window and a system-tray menu, as soon as each can be:
+// the backend is started before Electron itself is ready, the window opens while it loads, and
+// the dashboard fills it once the gateway answers. Closing the window hides to the tray;
+// quitting kills the backend so nothing is left running.
 //
 // The backend is a gateway: it runs every bot on this install in its own process and
 // serves one console, forwarding it to whichever bot is selected. Its bots watch it and
@@ -29,7 +30,9 @@ const PREFERRED_PORT = 8723
 
 let backend = null
 let backendExited = Promise.resolve()  // settles when the current backend process exits
+let backendProblem = ''  // why it couldn't be started
 let backendPort = 0
+let gatewaySettled = false  // it answered, or it's been given up on: a window can load now
 let win = null
 let tray = null
 let lastHealth = { ok: false, vec: null }
@@ -147,8 +150,10 @@ function startBackend(port) {
     console.log(`[backend] exited code=${code} sig=${sig}`)
     backend = null
   })
-  backend.on('error', (err) => {
-    dialog.showErrorBox('Olisar', `Could not start the backend:\n${err.message}\n\nExpected at: ${bin}`)
+  backend.on('error', (err) => {  // it couldn't be started at all, so there's no exit to come
+    if (proc.pid) return
+    backendProblem = `${err.message}\n\nExpected at: ${bin}`
+    backend = null
   })
 }
 
@@ -169,26 +174,24 @@ function stopBackend(timeoutMs = 30000) {
   })
 }
 
-function pollHealth(port, { timeoutMs = 60000 } = {}) {
+// Wait for the gateway to answer at all. That takes a fraction of a second, and it serves the
+// console from then on: the bot on screen is still starting, and the gateway holds what the
+// console asks of it until it's up (or has failed, which the console shows).
+function waitForGateway(port, { timeoutMs = 60000 } = {}) {
   const deadline = Date.now() + timeoutMs
   return new Promise((resolve, reject) => {
     const tryOnce = () => {
       const req = http.get({ host: '127.0.0.1', port, path: '/api/health', timeout: 1500 }, (res) => {
-        let body = ''
-        res.on('data', (c) => (body += c))
-        res.on('end', () => {
-          if (res.statusCode === 200) {
-            try { lastHealth = JSON.parse(body) } catch { /* keep previous */ }
-            resolve()
-          } else retry()
-        })
+        res.resume()
+        resolve()
       })
       req.on('error', retry)
-      req.on('timeout', () => { req.destroy(); retry() })
+      req.on('timeout', () => req.destroy())
     }
     const retry = () => {
-      if (Date.now() > deadline) reject(new Error('backend did not become healthy in time'))
-      else setTimeout(tryOnce, 400)
+      if (!backend) reject(new Error(backendProblem || 'It stopped while it was starting.'))
+      else if (Date.now() > deadline) reject(new Error('It did not answer in time.'))
+      else setTimeout(tryOnce, 25)
     }
     tryOnce()
   })
@@ -223,9 +226,20 @@ function reqJson(method, p, body, timeoutMs) {
 async function refreshStatus() {
   if (!backendPort) return
   try { const { json } = await reqJson('GET', '/api/health'); if (json) lastHealth = json } catch { /* ignore */ }
-  try { const { json } = await reqJson('GET', '/api/tunnel/status'); if (json) lastTunnel = json } catch { /* ignore */ }
-  try { const { json } = await reqJson('GET', '/api/settings/desktop'); if (json) lastDesktop = json } catch { /* ignore */ }
+  if (lastHealth.ok) {  // until then the bot has nothing to say, and the gateway would hold these
+    const [tunnel, desktop] = await Promise.allSettled([
+      reqJson('GET', '/api/tunnel/status'), reqJson('GET', '/api/settings/desktop'),
+    ])
+    if (tunnel.value && tunnel.value.status === 200) lastTunnel = tunnel.value.json
+    if (desktop.value && desktop.value.status === 200) lastDesktop = desktop.value.json
+  }
   applyTrayVisibility()
+}
+
+// Keep the tray's status fresh: often until the bot is up, then every ten seconds.
+async function keepStatusFresh() {
+  await refreshStatus()
+  setTimeout(keepStatusFresh, lastHealth.ok ? 10000 : 250)
 }
 
 // Show or hide the tray icon to match the dashboard's "Show in the menu bar" setting.
@@ -265,14 +279,16 @@ function isDiscord(url) {
 // Add the local token to the console's own requests, and nothing else's: not a request to
 // another address, and not one a Discord page in the window (a sign-in) sends back here.
 function sendLocalTokenToConsole() {
-  const consoleOrigin = `http://127.0.0.1:${backendPort}`
   session.defaultSession.webRequest.onBeforeSendHeaders((details, callback) => {
     const headers = details.requestHeaders
-    const fromConsole = !details.referrer || originOf(details.referrer) === consoleOrigin
-    if (originOf(details.url) === consoleOrigin && fromConsole) headers[LOCAL_HEADER] = LOCAL_TOKEN
+    const fromConsole = !details.referrer || originOf(details.referrer) === consoleOrigin()
+    if (originOf(details.url) === consoleOrigin() && fromConsole) headers[LOCAL_HEADER] = LOCAL_TOKEN
     callback({ requestHeaders: headers })
   })
 }
+
+function consoleOrigin() { return `http://127.0.0.1:${backendPort}` }
+function loadConsole() { if (win) win.loadURL(`${consoleOrigin()}/`) }
 
 function createWindow() {
   if (win) { win.show(); win.focus(); return }
@@ -292,8 +308,7 @@ function createWindow() {
       nodeIntegration: false,
     },
   })
-  const consoleOrigin = `http://127.0.0.1:${backendPort}`
-  win.loadURL(`${consoleOrigin}/`)
+  if (gatewaySettled) loadConsole()  // else boot() does, once there's something to load
   // Links never open a window inside the app: http(s) goes to the OS browser, anything else
   // (file:, a custom scheme) nowhere. The console renders model replies as Markdown, so it can
   // be handed any link, and one that isn't http(s) used to open a new app window, which could
@@ -310,7 +325,7 @@ function createWindow() {
   // check open in the OS browser through the handler above, and the console polls for the
   // result, so neither navigates this window at all.
   win.webContents.on('will-navigate', (e) => {
-    if (originOf(e.url) === consoleOrigin) return
+    if (originOf(e.url) === consoleOrigin()) return
     if (isDiscord(e.url) && isDiscord(win.webContents.getURL())) return
     e.preventDefault()
     if (isWebUrl(e.url)) shell.openExternal(e.url)
@@ -332,8 +347,12 @@ function trayImage() {
   return nativeImage.createFromPath(path.join(__dirname, 'assets', 'tray.png'))
 }
 
+let trayShows = ''  // what the menu was last built from: it's replaced only when that changes
 function rebuildTray() {
   if (!tray) return
+  const shows = JSON.stringify([lastHealth.ok, lastHealth.vec, lastTunnel, updater.getAvailableUpdate(), updater.canSelfUpdate()])
+  if (shows === trayShows) return
+  trayShows = shows
   const botLine = lastHealth.ok
     ? `Backend: online${lastHealth.vec === false ? ' (vector engine FAILED)' : ''}`
     : 'Backend: starting…'
@@ -370,6 +389,7 @@ function rebuildTray() {
 
 function createTray() {
   tray = new Tray(trayImage())
+  trayShows = ''
   tray.setToolTip('Olisar')
   rebuildTray()
   tray.on('click', createWindow)  // Windows/Linux convenience
@@ -465,8 +485,8 @@ function recordWhatsNew() {
 // 2.0.beta-3 was the first release to write the marker, so an install that last ran 1.5 (or
 // 2.0.beta-1 or -2) has none, and looked like a new install: it updated to 2.0 with no What's
 // new card and no "Updated to" toast. Its data folder gives it away. Every backend keeps its
-// database there (and 2.0's its bots, in profiles.json and profiles/), and this launch's backend
-// hasn't started yet to make one. Such an install counts as coming from 2.0.beta-2, the newest
+// database there (and 2.0's its bots, in profiles.json and profiles/), so this is read before
+// this launch's backend starts and makes one. Such an install counts as coming from 2.0.beta-2, the newest
 // release that could have left no marker. Nothing shows that version; it only has to sort below
 // this one.
 const BEFORE_MARKER = '2.0.0-beta.2'
@@ -475,35 +495,49 @@ function ranBefore() {
   return ['olisar.db', 'profiles.json', 'profiles'].some((n) => fs.existsSync(path.join(dir, n)))
 }
 
-async function clearCacheOnNewVersion() {
-  const marker = path.join(app.getPath('userData'), 'last-launched-version')
+function versionMarker() { return path.join(app.getPath('userData'), 'last-launched-version') }
+function lastLaunchedVersion() {
   let last = ''
-  try { last = fs.readFileSync(marker, 'utf8').trim() } catch { /* first launch, or before the marker */ }
-  if (!last && ranBefore()) last = BEFORE_MARKER
+  try { last = fs.readFileSync(versionMarker(), 'utf8').trim() } catch { /* first launch, or before the marker */ }
+  return last || (ranBefore() ? BEFORE_MARKER : '')
+}
+
+async function clearCacheOnNewVersion(last) {
   if (last === app.getVersion()) return
   if (last) updatedFrom = last
   try { await session.defaultSession.clearCache() } catch { /* a stale page is the worst case */ }
-  try { fs.writeFileSync(marker, app.getVersion()) } catch { /* retried next launch */ }
+  try { fs.writeFileSync(versionMarker(), app.getVersion()) } catch { /* retried next launch */ }
 }
 
-async function boot() {
+// Everything the backend needs is known before Electron is ready, and it's the slowest part of
+// a launch, so it goes first. Settles once the gateway answers.
+async function bootBackend() {
+  backendPort = await choosePort()
+  if (app.isQuitting) return
+  startBackend(backendPort)
+  try { await waitForGateway(backendPort) } finally { gatewaySettled = true }
+}
+
+async function boot(backendUp, lastVersion) {
   registerUpdateIpc()
   updater.cleanUpLeftovers()  // an update cut off last time: its temp files, mount, staged copy
-  await clearCacheOnNewVersion()
+  await clearCacheOnNewVersion(lastVersion)
   recordWhatsNew()
-  backendPort = await choosePort()
-  startBackend(backendPort)
   createTray()
+  sendLocalTokenToConsole()
+  if (!gatewaySettled) createWindow()
   try {
-    await pollHealth(backendPort)
+    await backendUp
   } catch (err) {
+    if (app.isQuitting) return  // it stopped because it was told to
+    if (win) win.destroy()  // nothing to show in it
     dialog.showErrorBox('Olisar', `The backend didn't start.\n\n${err.message}`)
     return
   }
-  await refreshStatus()
-  sendLocalTokenToConsole()
-  createWindow()
-  setInterval(refreshStatus, 10000)  // keep the tray status fresh
+  if (app.isQuitting) return
+  if (win) loadConsole()
+  else createWindow()
+  keepStatusFresh()
   // Check for a newer GitHub release shortly after launch, then periodically.
   // getMainWindow lets it show download progress on the dock and feed the update screen;
   // showWindow brings that screen forward; stopBackend lets it wait for every bot to exit
@@ -518,7 +552,10 @@ if (!app.requestSingleInstanceLock()) {
   app.quit()
 } else {
   app.on('second-instance', createWindow)
-  app.whenReady().then(boot)
+  const lastVersion = lastLaunchedVersion()  // before the backend writes anything
+  const backendUp = bootBackend()
+  backendUp.catch(() => {})  // boot() reports it; it can fail before boot() is there to
+  app.whenReady().then(() => boot(backendUp, lastVersion))
   app.on('window-all-closed', (e) => { /* stay in tray; don't quit on macOS or others */ })
   app.on('activate', createWindow)
   // Quitting waits for the backend to stop its bots, so none is left signed in to Discord, and

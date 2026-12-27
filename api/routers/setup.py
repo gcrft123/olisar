@@ -11,9 +11,8 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable
-from typing import TypeVar
+from typing import TYPE_CHECKING, TypeVar
 
-import aiohttp
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from api.schemas import ApiKeysIn, SetupKeyIn, SetupSaveIn, SetupSecretIn, SetupTokenIn
@@ -23,6 +22,12 @@ from olisar.config import settings
 from olisar.db.engine import session_scope
 from olisar.db.models import AppSecret
 from olisar.gemini import tier as gemini_tier
+from olisar.lazy import lazy
+
+if TYPE_CHECKING:
+    import aiohttp
+else:
+    aiohttp = lazy("aiohttp")
 
 log = logging.getLogger("olisar.api.setup")
 router = APIRouter(prefix="/api/setup", tags=["setup"])

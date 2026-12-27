@@ -242,7 +242,7 @@ class FreshCheckTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_removing_the_saved_key_asks_about_the_one_left(self):
         from api.routers import admin
-        from scripts.init_db import create_schema
+        from tests.schema import create_schema
 
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -340,7 +340,7 @@ class SearchCapTests(unittest.IsolatedAsyncioTestCase):
     month's on a billed one. It used to count the whole install's."""
 
     async def asyncSetUp(self) -> None:
-        from scripts.init_db import create_schema
+        from tests.schema import create_schema
         from olisar.guild_setup import ensure_guild_defaults
 
         tmp = tempfile.TemporaryDirectory()

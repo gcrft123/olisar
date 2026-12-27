@@ -113,7 +113,7 @@ async def _run(process, *, test: "OwnedServerTests") -> None:
 
 class OwnedServerTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
-        from scripts.init_db import create_schema
+        from tests.schema import create_schema
 
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -412,7 +412,7 @@ class OwnedServerTests(unittest.IsolatedAsyncioTestCase):
 
         from olisar.config import settings
         from olisar.db.models import KBSource
-        from scripts.init_db import create_schema
+        from tests.schema import create_schema
 
         self.authorize()
         self.group.touch()
@@ -534,7 +534,7 @@ class OwnedServerTests(unittest.IsolatedAsyncioTestCase):
         from sqlalchemy import text
 
         from olisar.db.engine import session_scope
-        from scripts.init_db import create_schema
+        from tests.schema import create_schema
 
         await runtime_config.save(server_host="box", server_ssh_user="sam")
         async with session_scope() as session:

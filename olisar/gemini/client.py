@@ -13,10 +13,7 @@ import logging
 import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-
-from google import genai
-from google.genai import errors as genai_errors
-from google.genai import types
+from typing import TYPE_CHECKING
 
 from olisar import runtime_keys
 from olisar.config import settings
@@ -35,6 +32,7 @@ from olisar.gemini.models import (
 from olisar.gemini.pricing import request_cost
 from olisar.gemini.quota import next_reset, quota_day, read_refusal
 from olisar.gemini.rate_limiter import (
+    COOLDOWN_SECONDS,
     BudgetSpent,
     RateLimitExceeded,
     get_rate_limiter,
@@ -42,6 +40,18 @@ from olisar.gemini.rate_limiter import (
     mark_spent,
     record_usage,
 )
+from olisar.lazy import lazy
+
+if TYPE_CHECKING:
+    import aiohttp
+    from google import genai
+    from google.genai import errors as genai_errors
+    from google.genai import types
+else:
+    aiohttp = lazy("aiohttp")
+    genai = lazy("google.genai")
+    genai_errors = lazy("google.genai.errors")
+    types = lazy("google.genai.types")
 
 log = logging.getLogger("olisar.gemini")
 
@@ -50,15 +60,30 @@ log = logging.getLogger("olisar.gemini")
 # briefly skip the failing one — rather than hammering an overloaded model.
 _TRANSIENT_5XX = {500, 502, 503, 504}
 _SERVER_ERROR_COOLDOWN = 15.0  # short skip of a model that just returned a 5xx
+# A model that kept a request waiting this long is skipped for COOLDOWN_SECONDS. One that ran
+# out a shorter timeout, like the 5 seconds a quick check allows, may only be a bit slow, and
+# replies use the same models.
+_LONG_WAIT = 15.0
 
 
-def _rest_overloaded(limiter, model: str, reason: str) -> None:
+# How long an idle connection to Google is kept for the next request. The SDK's default is 15
+# seconds, so on most servers every reply opened a new one. Measured on 2026-12-26: a request
+# takes 217 ms at the median on a new connection and 69 ms on a kept one, and Google closes
+# one that's been idle for about 240 seconds.
+_KEEPALIVE_SECONDS = 180.0
+# How long a replaced key's connections stay open, for requests still using them.
+_OLD_SESSION_GRACE = 120.0
+
+
+def _rest_overloaded(
+    limiter, model: str, reason: str, seconds: float = _SERVER_ERROR_COOLDOWN
+) -> None:
     """Briefly skip a model that's overloaded, and every name for it: a -latest alias and
     the model it points to are one model, so falling back from one to the other only meets
     the same overload again (a replay's judge did, and took three minutes)."""
     target = quota_model(model)
     for name in dict.fromkeys((model, target, *aliases_of(target))):
-        limiter.penalize(name, seconds=_SERVER_ERROR_COOLDOWN, reason=reason)
+        limiter.penalize(name, seconds=seconds, reason=reason)
 
 
 # A retired model: `404 ... is no longer available`. Unambiguously about that model and
@@ -271,10 +296,12 @@ class GeminiClient:
     def __init__(self) -> None:
         self._client: genai.Client | None = None
         self._key: str | None = None
+        self._session: aiohttp.ClientSession | None = None  # what the SDK client sends through
         # When grounded search is refused, stop attempting it until this passes. Without
         # it every reply pays a full round trip (and up to a minute queued behind the
         # rate limiter) to rediscover the same refusal.
         self._grounding_blocked_until: datetime | None = None
+        self._closing: set[asyncio.Task] = set()
 
     @property
     def grounding_blocked_until(self) -> datetime | None:
@@ -295,17 +322,44 @@ class GeminiClient:
         if self._client is None or key != self._key:
             if self._key is not None:
                 self._grounding_blocked_until = None
-            self._client = genai.Client(api_key=key)
+            self._retire_session()
+            self._session = aiohttp.ClientSession(
+                connector=aiohttp.TCPConnector(limit=0, keepalive_timeout=_KEEPALIVE_SECONDS),
+                trust_env=True,
+            )
+            self._client = genai.Client(
+                api_key=key, http_options=types.HttpOptions(aiohttp_client=self._session)
+            )
             self._key = key
         get_rate_limiter().use_key(key_id(key))
         tier.refresh_soon()
         return self._client
 
+    def _retire_session(self) -> None:
+        """Close the replaced key's connections, once requests still using them are done."""
+        old, self._session = self._session, None
+        if old is None or old.closed:
+            return
+
+        async def close() -> None:
+            await asyncio.sleep(_OLD_SESSION_GRACE)
+            await old.close()
+
+        task = asyncio.create_task(close(), name="olisar-old-gemini-session")
+        self._closing.add(task)  # the loop alone wouldn't keep it from being collected
+        task.add_done_callback(self._closing.discard)
+
+    async def aclose(self) -> None:
+        """Close the connections to Google. The next request opens new ones."""
+        session, self._session, self._client = self._session, None, None
+        if session is not None and not session.closed:
+            await session.close()
+
     async def _raw_generate(
         self, *, contents, config, model: str, chain: list[str] | None = None,
         thinking_budget: int | None = None, thinking_level: str | None = None,
         source: str = "other", grounding: int = 0, fall_back_on: tuple[int, ...] = (),
-        timeout: float | None = None,
+        timeout: float | None = None, hedge_after: float | None = None,
     ):
         """Generate, walking the model fallback chain. The first immediately
         available model is used; if it errors transiently — a 429 (rate limit) or a
@@ -330,7 +384,14 @@ class GeminiClient:
 
         ``timeout`` gives each model that many seconds to answer before it's treated like a
         5xx: briefly skipped, and the next model asked. Background work that would rather
-        have a lesser model's answer than wait out an overload passes it; None waits.
+        have a lesser model's answer than wait out an overload passes it; None waits. After a
+        timeout of _LONG_WAIT or more the skip is as long as after a 429: at 15 seconds, a slow
+        model was asked again, and waited out again, by nearly every reply.
+
+        ``hedge_after`` is for a reply someone is waiting on: when a model hasn't answered in
+        that many seconds, the next one is asked as well, and whichever answers first is used.
+        At most two are asked at once. The one overtaken is skipped like one that timed out.
+        If one says the request itself is wrong, the other can still answer it.
 
         On a billed key past its monthly budget (olisar.gemini.spend), this raises
         ``BudgetSpent`` if the operator chose to stop there, and otherwise answers on the
@@ -364,19 +425,38 @@ class GeminiClient:
             except TimeoutError:
                 raise TimeoutError(f"{candidate} didn't answer within {timeout:.0f}s") from None
 
-        for candidate in chain:
-            state = limiter.state(candidate)
-            probing = state == "spent" and limiter.claim_probe(candidate)
-            if probing:
-                # Out for the day, but it's been an hour: billing may have been turned on.
-                log.info("asking Google again whether %s is still out for today", candidate)
-                state = "ok"
-            if state != "ok":
-                skipped.append(f"{candidate} ({state})")
-                # "cooldown" doesn't count: it can follow a 5xx or a retirement as well.
-                out_of_quota = out_of_quota or state in ("spent", "rpm_full")
-                continue  # busy or cooling down — fall back to the next model
-            limiter.reserve(candidate)
+        untried = iter(chain)
+        # Models being asked now, oldest first: one, or two once the first is overdue.
+        asked: dict[asyncio.Task, tuple[str, bool]] = {}
+
+        def next_up() -> tuple[str, bool] | None:
+            """The next model that can take a request now, and whether asking it is the hourly
+            probe of a model that's out for the day. None at the end of the chain."""
+            nonlocal out_of_quota
+            for candidate in untried:
+                if quota_model(candidate) in {quota_model(name) for name, _ in asked.values()}:
+                    # Another name for a model that's already being slow (a -latest alias).
+                    skipped.append(f"{candidate} (being asked)")
+                    continue
+                state = limiter.state(candidate)
+                probing = state == "spent" and limiter.claim_probe(candidate)
+                if probing:
+                    # Out for the day, but it's been an hour: billing may have been turned on.
+                    log.info("asking Google again whether %s is still out for today", candidate)
+                    state = "ok"
+                if state != "ok":
+                    skipped.append(f"{candidate} ({state})")
+                    # "cooldown" doesn't count: it can follow a 5xx or a retirement as well.
+                    out_of_quota = out_of_quota or state in ("spent", "rpm_full")
+                    continue  # busy or cooling down — fall back to the next model
+                limiter.reserve(candidate)
+                return candidate, probing
+            return None
+
+        async def attempt(candidate: str):
+            """Ask one model. None when it can't answer and the next should be asked; raises
+            when the request itself is wrong."""
+            nonlocal last_error, out_of_quota
             try:
                 # Per-candidate config: only the thinking-capable models in the chain
                 # get thinking_config; the 2.0/1.x fallbacks would 400 on the field.
@@ -408,8 +488,12 @@ class GeminiClient:
                 # Google gave up on the request.
                 last_error = exc
                 log.warning("gemini %s; falling back to next model", exc)
-                _rest_overloaded(limiter, candidate, "a timeout")
-                continue
+                long = (timeout or 0) >= _LONG_WAIT
+                _rest_overloaded(
+                    limiter, candidate, "a timeout",
+                    COOLDOWN_SECONDS if long else _SERVER_ERROR_COOLDOWN,
+                )
+                return None
             except genai_errors.APIError as exc:
                 code = getattr(exc, "code", None)
                 last_error = exc
@@ -482,8 +566,12 @@ class GeminiClient:
                             candidate, _api_error_detail(exc),
                         )
                     raise  # non-transient error — surface it, don't mask
-                continue  # fall back to the next model in the chain
+                return None  # fall back to the next model in the chain
+            return resp
 
+        async def settle(candidate: str, probing: bool, resp, *, used: bool = True) -> None:
+            """Count an answer. ``used`` is False for one that arrived together with the
+            answer being used."""
             if is_alias(candidate):
                 note_alias(candidate, getattr(resp, "model_version", None))
             tokens, input_tokens, output_tokens = token_split(resp)
@@ -492,7 +580,7 @@ class GeminiClient:
                 input_tokens=input_tokens, output_tokens=output_tokens,
             )
             reply_trace = trace.current.get()
-            if reply_trace is not None:
+            if reply_trace is not None and used:
                 # Tokens counted before the split are input, as the spend total counts them.
                 unsplit = max(0, tokens - input_tokens - output_tokens)
                 thoughts = getattr(getattr(resp, "usage_metadata", None), "thoughts_token_count", 0)
@@ -509,6 +597,8 @@ class GeminiClient:
                 # A model Google had refused for the day took a request: billing was turned
                 # on, most likely, so ask again rather than wait out the last answer.
                 tier.recheck(kid)
+            if not used:
+                return
             # Always say which model answered, not only when it wasn't the preferred one.
             # Diagnosing the blank-fallback incident meant inferring the serving model from
             # the daily gemini_usage rollup, because a reply served by the head of the chain
@@ -521,7 +611,55 @@ class GeminiClient:
                     candidate, source, chain[0],
                     f", skipped {', '.join(skipped)}" if skipped else "",
                 )
-            return resp
+
+        # Requests that have gone hedge_after seconds without an answer.
+        overdue: set[asyncio.Task] = set()
+        rejected: BaseException | None = None  # one model's word that the request is wrong
+        up = next_up()
+        try:
+            while up is not None or asked:
+                if up is not None:
+                    asked[asyncio.create_task(attempt(up[0]))] = up
+                    up = None
+                done, waiting = await asyncio.wait(
+                    asked, return_when=asyncio.FIRST_COMPLETED,
+                    timeout=hedge_after if asked.keys() - overdue else None,
+                )
+                if not done:
+                    overdue |= waiting
+                    if len(asked) == 1 and rejected is None:
+                        slow = next(iter(asked.values()))[0]
+                        up = next_up()
+                        if up is not None:
+                            log.warning(
+                                "gemini %s hasn't answered in %.0fs; asking %s as well",
+                                slow, hedge_after, up[0],
+                            )
+                    continue
+                answers = []
+                for task in [t for t in asked if t in done]:
+                    name, probing = asked.pop(task)
+                    if (exc := task.exception()) is not None:
+                        rejected = rejected or exc
+                    elif (resp := task.result()) is not None:
+                        answers.append((name, probing, resp))
+                if answers:
+                    for task, (name, _) in asked.items():
+                        if task in overdue:
+                            _rest_overloaded(limiter, name, "being overtaken", COOLDOWN_SECONDS)
+                    for i, answer in enumerate(answers):
+                        await settle(*answer, used=i == 0)
+                    return answers[0][2]
+                if rejected is not None:
+                    if not asked:
+                        raise rejected
+                elif not asked.keys() - overdue:
+                    up = next_up()  # nothing left but, at most, a model that's already slow
+        finally:
+            for task in asked:
+                task.cancel()
+            if asked:
+                await asyncio.gather(*asked, return_exceptions=True)
 
         # Every model in the chain was unavailable or erroring.
         log.warning(
@@ -557,8 +695,10 @@ class GeminiClient:
         thinking_level: str | None = None,
         source: str = "other",
         timeout: float | None = None,
+        hedge_after: float | None = None,
     ) -> GenResult:
-        """``timeout`` bounds each model's attempt, as in ``_raw_generate``."""
+        """``timeout`` bounds each model's attempt, and ``hedge_after`` asks a second one when
+        the first is slow, as in ``_raw_generate``."""
         model = model or settings.gemini_chat_model
         config = types.GenerateContentConfig(
             system_instruction=system_instruction,
@@ -568,7 +708,7 @@ class GeminiClient:
         resp = await self._raw_generate(
             contents=contents, config=config, model=model, chain=chain,
             thinking_budget=thinking_budget, thinking_level=thinking_level, source=source,
-            timeout=timeout,
+            timeout=timeout, hedge_after=hedge_after,
         )
         tokens = (
             resp.usage_metadata.total_token_count if resp.usage_metadata is not None else 0
@@ -629,6 +769,7 @@ class GeminiClient:
         thinking_level: str | None = None,
         source: str = "other",
         timeout: float | None = None,
+        hedge_after: float | None = None,
     ):
         """One tool-enabled turn. Returns the raw response so the caller can read
         `.function_calls`. Automatic function calling is disabled — we run the
@@ -648,7 +789,8 @@ class GeminiClient:
         a single-model chain: it has to report on the model it named, and silently falling
         back would let a broken model pass because a healthy one answered for it.
 
-        ``timeout`` bounds each model's attempt, as in ``_raw_generate``."""
+        ``timeout`` bounds each model's attempt, and ``hedge_after`` asks a second one when the
+        first is slow, as in ``_raw_generate``."""
         model = model or settings.gemini_chat_model
         tool_config = None
         if force_text:
@@ -666,7 +808,7 @@ class GeminiClient:
         return await self._raw_generate(
             contents=contents, config=config, model=model, chain=chain,
             thinking_budget=thinking_budget, thinking_level=thinking_level, source=source,
-            timeout=timeout,
+            timeout=timeout, hedge_after=hedge_after,
         )
 
     async def caption_images(

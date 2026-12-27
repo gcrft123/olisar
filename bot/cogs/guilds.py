@@ -30,7 +30,6 @@ def _icon_url(guild: discord.Guild) -> str:
 class Guilds(commands.Cog):
     def __init__(self, bot: commands.Bot) -> None:
         self.bot = bot
-        self._initialized = False  # provision + command-sync once per process
 
     async def _provision(self, guild: discord.Guild) -> bool:
         """Record the server and seed its defaults. Returns whether it's approved: a server
@@ -57,33 +56,31 @@ class Guilds(commands.Cog):
             log.warning("added to server %s (%s), which waits for the operator's approval", guild.id, guild.name)
         return approved
 
-    async def _sync_commands(self, guild: discord.Guild) -> None:
-        # Per-guild sync propagates instantly (global sync can take ~1h).
-        try:
-            self.bot.tree.copy_global_to(guild=guild)
-            await self.bot.tree.sync(guild=guild)
-        except Exception:
-            log.exception("command sync failed for guild %s", guild.id)
-
     @commands.Cog.listener()
     async def on_ready(self) -> None:
-        if self._initialized:
-            return  # on_ready can fire again on reconnect; do the heavy work once
-        self._initialized = True
+        """Also fires on a reconnect that starts a new session, and a server the bot was added
+        to in between arrives here rather than in on_guild_join."""
         present = {g.id for g in self.bot.guilds}
+        approved = []
         for guild in self.bot.guilds:
-            if await self._provision(guild):
-                await self._sync_commands(guild)
+            try:
+                if await self._provision(guild):
+                    approved.append(guild)
+            except Exception:
+                log.exception("couldn't provision guild %s", guild.id)
         # Mark guilds the bot is no longer in as inactive, so they drop off the switcher.
         async with session_scope() as session:
             for row in (await session.scalars(select(Guild))).all():
                 row.active = row.id in present
         log.info("provisioned %d guild(s)", len(present))
+        self.bot.dispatch("provisioned")  # the members cog writes to the rows just made
+        # Per-guild sync propagates instantly (global sync can take ~1h).
+        await self.bot.command_sync.sync(approved)
 
     @commands.Cog.listener()
     async def on_guild_join(self, guild: discord.Guild) -> None:
         if await self._provision(guild):
-            await self._sync_commands(guild)
+            await self.bot.command_sync.sync([guild])
         log.info("added to guild %s (%s)", guild.id, guild.name)
 
     @commands.Cog.listener()
@@ -99,7 +96,7 @@ class Guilds(commands.Cog):
         """The operator approved a server: its slash commands go up now."""
         guild = self.bot.get_guild(guild_id)
         if guild is not None:
-            await self._sync_commands(guild)
+            await self.bot.command_sync.sync([guild])
 
 
 async def setup(bot: commands.Bot) -> None:

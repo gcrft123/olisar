@@ -23,6 +23,7 @@ from olisar.memory.vectors import (
     create_fts_tables,
     create_vector_tables,
     partition_vector_tables,
+    sync_message_codes,
 )
 
 
@@ -56,17 +57,28 @@ def _default_literal(column) -> str:
     return "0" if coltype.startswith(("INT", "FLOAT", "NUM", "BOOL")) else "''"
 
 
+def _existing_columns(sync_conn) -> dict[str, set[str]]:
+    """Every table's column names, read in one query. SQLAlchemy's inspector asks table by
+    table and parses the DDL of each, which was most of the cost of a start with nothing to
+    migrate."""
+    tables: dict[str, set[str]] = {}
+    for table, column in sync_conn.exec_driver_sql(
+        "SELECT m.name, c.name FROM sqlite_master m JOIN pragma_table_info(m.name) c "
+        "WHERE m.type = 'table' AND m.sql NOT LIKE 'CREATE VIRTUAL%'"
+    ):
+        tables.setdefault(table, set()).add(column)
+    return tables
+
+
 def _add_missing_columns(sync_conn) -> None:
     """Lightweight migration: ALTER TABLE ADD COLUMN for any model column not yet
     present (SQLite supports ADD COLUMN). Evolves the schema across phases without
     dropping data — Alembic gets adopted once the schema settles (Phase 8)."""
-    from sqlalchemy import inspect as sa_inspect
-
-    inspector = sa_inspect(sync_conn)
+    tables = _existing_columns(sync_conn)
     for table in Base.metadata.sorted_tables:
-        if not inspector.has_table(table.name):
+        existing = tables.get(table.name)
+        if existing is None:
             continue
-        existing = {col["name"] for col in inspector.get_columns(table.name)}
         for column in table.columns:
             if column.name in existing:
                 continue
@@ -82,6 +94,15 @@ def _add_missing_columns(sync_conn) -> None:
 # removes an index from a database that already has it.
 _SUPERSEDED_INDEXES = (
     "ix_message_channel_id",  # channel_id leads ix_message_channel_created
+    "ix_message_author_id",  # author_id leads ix_message_author_guild
+    "ix_message_embedded",  # ix_message_unembedded, and so on: only the rows still to do
+    "ix_message_summarized",
+    "ix_message_fact_mined",
+    "ix_search_message_channel_id",  # ix_search_message_channel_history
+    "ix_search_message_guild_id",  # guild_id leads ix_search_message_guild_channel
+    "ix_search_message_author_id",  # author_id leads ix_search_message_author_guild
+    "ix_search_message_created_at",
+    "ix_user_profile_guild_id",  # ix_user_profile_impression_due
 )
 
 
@@ -89,14 +110,19 @@ def _add_missing_indexes(sync_conn) -> None:
     """create_all builds a table's indexes only when it creates the table, so an index
     added to an existing table's model is created here (CREATE INDEX IF NOT EXISTS),
     and the ones it replaced are dropped."""
-    from sqlalchemy import inspect as sa_inspect
     from sqlalchemy.schema import CreateIndex
 
-    inspector = sa_inspect(sync_conn)
+    names: dict[str, set[str]] = {}  # each table's index names
+    for kind, name, table in sync_conn.exec_driver_sql(
+        "SELECT type, name, tbl_name FROM sqlite_master WHERE type IN ('table', 'index')"
+    ):
+        names.setdefault(table, set())
+        if kind == "index":
+            names[table].add(name)
     for table in Base.metadata.sorted_tables:
-        if not inspector.has_table(table.name):
+        existing = names.get(table.name)
+        if existing is None:
             continue
-        existing = {ix["name"] for ix in inspector.get_indexes(table.name)}
         for index in table.indexes:
             if index.name in existing:
                 continue
@@ -142,6 +168,7 @@ async def create_schema() -> None:
     # Vector tables from before they were partitioned by guild are rebuilt in committed
     # batches, which can't happen inside the transaction above.
     await asyncio.to_thread(partition_vector_tables, current_db_path())
+    await asyncio.to_thread(sync_message_codes, current_db_path())
 
 
 async def migrate_model_default() -> int:

@@ -858,7 +858,7 @@ input.mono::placeholder { font-family: var(--font-sans); font-size: 13.5px; }
   .section:not(.stacked) .section-actions > .ghost.icon-btn:first-child { margin-left: -10px; }
 }
 /* The error boundary's body: under the page head's hairline, like a section. */
-.boundary-body { border-top: 1px solid var(--border); padding-top: 28px; }
+.boundary-body { border-top: 1px solid var(--border); padding-top: 28px; text-align: left; }
 .boundary-body .savebar { margin-top: 16px; }
 
 /* A compose form's side-by-side fields keep their gap when .row stacks them on a phone —
@@ -2214,7 +2214,7 @@ input[aria-invalid="true"]:focus { border-color: var(--danger); box-shadow: 0 0 
 /* Docs — OpenClaw-style three-pane layout (left nav · content · on-this-page) */
 /* Docs keeps the page's centered 1180 width (matching every other page) but drops the
    padding so its two-pane shell can run edge-to-edge inside that box. */
-.main.docs-mode { padding: 0; }
+.main.docs-mode:not(:has(> .boundary-body)) { padding: 0; }
 .docs-shell {
   display: grid;
   grid-template-columns: 230px minmax(0, 1fr);

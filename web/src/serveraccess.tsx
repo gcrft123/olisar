@@ -4,7 +4,7 @@ import { reportBody } from './feedback'
 import { Icon } from './icons'
 import { shake, useForm } from './onboarding'
 import { FeedbackButton } from './settings'
-import { Cb, CopyText, DisclosureChev, PubkeyBox, usePubkey } from './setup'
+import { Cb, CopyText, DisclosureChev, PubkeyBox, usePubkey } from './setup-parts'
 import { Field, Segmented, Text } from './ui'
 
 // Reaching a server over SSH: where it is, how Olisar signs in, and what checking it found.

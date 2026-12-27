@@ -21,8 +21,14 @@ import base64
 import logging
 import time
 import urllib.parse
+from typing import TYPE_CHECKING
 
-import aiohttp
+from olisar.lazy import lazy
+
+if TYPE_CHECKING:
+    import aiohttp
+else:
+    aiohttp = lazy("aiohttp")
 
 log = logging.getLogger("olisar.discord_app")
 

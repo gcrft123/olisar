@@ -21,10 +21,24 @@ from discord.ext import commands
 
 from olisar.db.engine import session_scope
 from olisar.db.models import Guild, utcnow
-from olisar.memory.writer import extract_roles, upsert_profile
+from olisar.memory.writer import extract_roles, upsert_profile, upsert_roster
 from olisar.peers import is_member_author
 
 log = logging.getLogger("olisar.members")
+
+# Members stored per transaction. SQLite takes one writer at a time, so a big server's roster
+# goes in pieces that let a message being recorded in between.
+BATCH = 500
+
+
+def _profile(member: discord.Member) -> dict:
+    return {
+        "user_id": member.id,
+        "display_name": member.display_name,
+        "avatar": str(member.display_avatar.url),
+        "roles": extract_roles(member),
+        "joined_at": member.joined_at,
+    }
 
 
 class Members(commands.Cog):
@@ -36,21 +50,22 @@ class Members(commands.Cog):
         if not is_member_author(member):
             return False
         async with session_scope() as session:
-            await upsert_profile(
-                session,
-                guild_id=member.guild.id,
-                user_id=member.id,
-                display_name=member.display_name,
-                avatar=str(member.display_avatar.url),
-                roles=extract_roles(member),
-                joined_at=member.joined_at,
-            )
+            await upsert_profile(session, guild_id=member.guild.id, **_profile(member))
         return True
 
+    async def _sync_guild(self, guild: discord.Guild) -> int:
+        """Store every member's profile. Returns how many there are, bots left out."""
+        # discord.py loads the full list before on_ready. It's fetched again only when that
+        # came up short (a server that's down, or too slow to send it).
+        members = guild.members if guild.chunked else [m async for m in guild.fetch_members(limit=None)]
+        people = [m for m in members if is_member_author(m)]
+        for start in range(0, len(people), BATCH):
+            async with session_scope() as session:
+                await upsert_roster(session, guild.id, [_profile(m) for m in people[start:start + BATCH]])
+        return len(people)
+
     async def _record_sync(self, guild_id: int, count: int) -> None:
-        """Note a finished roster sync on the guild's row. The guilds cog creates that row
-        on the same ``on_ready``; if it hasn't yet, this sync goes unrecorded and the next
-        one (every reconnect) is."""
+        """Note a finished roster sync on the guild's row."""
         async with session_scope() as session:
             row = await session.get(Guild, guild_id)
             if row is not None:
@@ -58,16 +73,12 @@ class Members(commands.Cog):
                 row.roster_count = count
 
     @commands.Cog.listener()
-    async def on_ready(self) -> None:
-        """Backfill the roster for every guild the bot is in, once connected."""
+    async def on_provisioned(self) -> None:
+        """Backfill the roster for every guild the bot is in, once connected and the guilds
+        cog has recorded them (on every ``on_ready``)."""
         for guild in self.bot.guilds:
-            count = 0
-            # `members` may be empty until the gateway finishes chunking; fetch_members
-            # streams the full list (requires the members intent).
             try:
-                async for member in guild.fetch_members(limit=None):
-                    if await self._sync_member(member):
-                        count += 1
+                count = await self._sync_guild(guild)
             except Exception:
                 log.exception("member backfill failed for guild %s", guild.id)
                 continue

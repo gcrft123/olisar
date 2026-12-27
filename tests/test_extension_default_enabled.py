@@ -25,9 +25,10 @@ from unittest.mock import patch
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from api.routers import extensions as ext_router
-from olisar.db.models import Base, ExtensionPackage, ExtensionState
+from olisar.db.models import ExtensionPackage, ExtensionState
 from olisar.extensions import bundle, sdk_loader, user_registry
 from olisar.extensions.base import enabled_keys
+from tests.schema import create_tables
 
 GUILD = 424242
 
@@ -52,8 +53,7 @@ class EnabledTests(unittest.IsolatedAsyncioTestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.engine = create_async_engine(f"sqlite+aiosqlite:///{Path(self._tmp.name) / 't.db'}")
-        async with self.engine.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
+        await create_tables(self.engine)
         Session = async_sessionmaker(self.engine, expire_on_commit=False)
 
         @contextlib.asynccontextmanager

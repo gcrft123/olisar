@@ -70,23 +70,23 @@ async def replace_context_items(
 
 
 async def _items_for(
-    session: AsyncSession, guild_id: int, channel_id: int
-) -> list[ChannelContextItem]:
-    """A channel's stored snapshot. Scoped by guild as well as channel, so an allowlist row
-    naming another server's channel can't bring that server's snapshot into this one's
-    context."""
-    return list(
-        (
-            await session.scalars(
-                select(ChannelContextItem)
-                .where(
-                    ChannelContextItem.guild_id == guild_id,
-                    ChannelContextItem.channel_id == channel_id,
-                )
-                .order_by(ChannelContextItem.id.asc())
+    session: AsyncSession, guild_id: int, channel_ids: list[int]
+) -> dict[int, list[ChannelContextItem]]:
+    """Each channel's stored snapshot, by channel id; one with nothing stored is left out.
+    Scoped by guild as well as channel, so an allowlist row naming another server's channel
+    can't bring that server's snapshot into this one's context."""
+    items: dict[int, list[ChannelContextItem]] = {}
+    if channel_ids:
+        for it in await session.scalars(
+            select(ChannelContextItem)
+            .where(
+                ChannelContextItem.guild_id == guild_id,
+                ChannelContextItem.channel_id.in_(channel_ids),
             )
-        ).all()
-    )
+            .order_by(ChannelContextItem.id.asc())
+        ):
+            items.setdefault(it.channel_id, []).append(it)
+    return items
 
 
 async def _context_channels(
@@ -115,10 +115,12 @@ async def channel_context_blocks(
     if readable is not None and context_channels:
         ok = await readable({ch.channel_id for ch in context_channels})
         context_channels = [ch for ch in context_channels if ch.channel_id in ok]
-    topics = await _channel_topics(session, guild_id, [ch.channel_id for ch in context_channels])
+    channel_ids = [ch.channel_id for ch in context_channels]
+    topics = await _channel_topics(session, guild_id, channel_ids)
+    stored = await _items_for(session, guild_id, channel_ids)
     blocks: list[str] = []
     for ch in context_channels:
-        items = await _items_for(session, guild_id, ch.channel_id)
+        items = stored.get(ch.channel_id)
         if not items:
             continue
         name = items[-1].channel_name or str(ch.channel_id)
@@ -160,8 +162,10 @@ async def resource_reference(session: AsyncSession, guild_id: int) -> str:
     definitions and the like can be tied to the members who hold them)."""
     parts: list[str] = []
     total = 0
-    for ch in await _context_channels(session, guild_id, (ChannelMode.resource,)):
-        items = await _items_for(session, guild_id, ch.channel_id)
+    channels = await _context_channels(session, guild_id, (ChannelMode.resource,))
+    stored = await _items_for(session, guild_id, [ch.channel_id for ch in channels])
+    for ch in channels:
+        items = stored.get(ch.channel_id)
         if not items:
             continue
         name = items[-1].channel_name or str(ch.channel_id)

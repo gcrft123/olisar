@@ -20,8 +20,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from olisar.db.models import AuditLog, Base, GuildConfig
+from olisar.db.models import AuditLog, GuildConfig
 from olisar.guild_setup import ensure_guild_defaults
+from tests.schema import create_tables
 
 GUILD = 5001
 ADMIN = 42
@@ -32,8 +33,7 @@ class PutConfigTests(unittest.IsolatedAsyncioTestCase):
         self._tmp = tempfile.TemporaryDirectory()
         path = Path(self._tmp.name) / "test.db"
         self.engine = create_async_engine(f"sqlite+aiosqlite:///{path}")
-        async with self.engine.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
+        await create_tables(self.engine)
         self.Session = async_sessionmaker(self.engine, expire_on_commit=False)
         async with self.scope() as session:
             await ensure_guild_defaults(session, GUILD)

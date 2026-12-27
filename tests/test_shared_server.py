@@ -83,17 +83,17 @@ case "$1" in
     exit 0 ;;
   inspect)
     case "$3" in
+      *Config.Image*) echo "|$(pinned)|running|healthy|0|2026-09-26T08:15:02.123456789Z|" ;;  # the health gate
       *State.StartedAt*) echo 'running|healthy|2026-09-26T08:15:02.123456789Z|"2026-09-26T09:14:32.4Z""2026-09-26T09:15:02.5Z"' ;;
-      *Config.Image*) echo "|$(pinned)" ;;
       *State.Status*) echo running ;;
-      *State.Health*) echo healthy ;;
+      *.Image*) echo "sha256:$(pinned | sed 's/.*@sha256://')" ;;
     esac
     exit 0 ;;
   image)
     [ "$2" = "inspect" ] || exit 0
-    # docker image inspect --format <fmt> <ref>, the ref by tag or by digest
+    # docker image inspect --format <fmt> <ref>, the ref by tag, by digest or by image ID
     case "$5" in
-      *@sha256:*) digest="${5##*@sha256:}" ;;
+      *sha256:*) digest="${5##*sha256:}" ;;
       *) digest="$(digest_of "${5##*:}")" ;;
     esac
     tag="$(cat "$IMAGES/$digest" 2>/dev/null)"
@@ -239,7 +239,7 @@ class SharedServerTests(unittest.IsolatedAsyncioTestCase):
 
     async def as_bot(self, name: str) -> None:
         """Make ``name`` the bot this process is, as a gateway worker would be."""
-        from scripts.init_db import create_schema
+        from tests.schema import create_schema
 
         path = self.dbs / f"{name}.db"
         engine.pin_database(str(path))

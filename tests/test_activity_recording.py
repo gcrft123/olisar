@@ -25,9 +25,10 @@ from bot import replies
 from bot.cogs import members as members_cog
 from bot.cogs import presence as presence_cog
 from olisar import tools
-from olisar.db.models import Base, BotActivity, Guild, Message, UserMemory, UserProfile
+from olisar.db.models import BotActivity, Guild, Message, UserMemory, UserProfile
 from olisar.memory import writer
 from olisar.tools import STATUS_OK, ToolContext
+from tests.schema import create_tables
 
 GUILD = 6001
 CHANNEL = 21
@@ -41,8 +42,7 @@ class _Db(unittest.IsolatedAsyncioTestCase):
         self._tmp = tempfile.TemporaryDirectory()
         path = Path(self._tmp.name) / "test.db"
         self.engine = create_async_engine(f"sqlite+aiosqlite:///{path}")
-        async with self.engine.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
+        await create_tables(self.engine)
         self.Session = async_sessionmaker(self.engine, expire_on_commit=False)
 
     async def asyncTearDown(self) -> None:
@@ -111,14 +111,10 @@ class RosterTests(_Db):
             _member(303, "MEE6", bot=True, joined=joined, guild=guild),
         ]
 
-        async def fetch_members(limit=None):
-            for p in people:
-                yield p
-
-        guild.fetch_members = fetch_members
+        guild.chunked, guild.members = True, people
         cog = members_cog.Members(SimpleNamespace(guilds=[guild]))
         with patch.object(members_cog, "session_scope", self.scope):
-            await cog.on_ready()
+            await cog.on_provisioned()
 
         profiles = {p.user_id: p for p in await self.rows(UserProfile)}
         self.assertEqual(set(profiles), {ADA, 302})  # no profile, and no count, for a bot

@@ -25,7 +25,6 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from olisar.db.models import (
-    Base,
     ChannelContextItem,
     Guild,
     MemoryOptOut,
@@ -43,6 +42,7 @@ from olisar.memory.writer import (
     upsert_profile,
 )
 from olisar.tools import ToolContext, execute_tool
+from tests.schema import create_tables
 
 HOME = 1001
 LATER = 2002  # a server the bot joins after the opt-out
@@ -58,8 +58,7 @@ class _Db(unittest.IsolatedAsyncioTestCase):
         self._tmp = tempfile.TemporaryDirectory()
         path = Path(self._tmp.name) / "test.db"
         self.engine = create_async_engine(f"sqlite+aiosqlite:///{path}")
-        async with self.engine.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
+        await create_tables(self.engine)
         self.Session = async_sessionmaker(self.engine, expire_on_commit=False)
         async with self.scope() as s:
             s.add(Guild(id=HOME, name="Home"))

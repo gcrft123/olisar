@@ -20,8 +20,14 @@ import socket
 import sys
 import unicodedata
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
-import asyncssh
+from olisar.lazy import lazy
+
+if TYPE_CHECKING:
+    import asyncssh
+else:
+    asyncssh = lazy("asyncssh")
 
 DEFAULT_USER = "ubuntu"  # what a cloud VM's account is called when nobody says
 DEFAULT_PORT = 22

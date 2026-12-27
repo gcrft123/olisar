@@ -39,14 +39,16 @@ import shlex
 import sys
 from dataclasses import replace
 from datetime import datetime, timezone
+from functools import lru_cache
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-import asyncssh
 from sqlalchemy import select
 
 from olisar import runtime_config, updates
 from olisar.db.engine import session_scope
 from olisar.db.models import AppConfig
+from olisar.lazy import lazy
 from olisar.runtime import machine, native
 from olisar.runtime.machine import DEFAULT_PORT, DEFAULT_USER, ConnectFailed, Target, parse_target
 from olisar.runtime.server_tool import parse_env
@@ -55,6 +57,11 @@ from olisar.runtime.ssh import bash as _bash
 from olisar.runtime.tunnel import tunnel_problem
 from olisar.updates import UNKNOWN_VERSION, current_version
 from olisar.versioning import display, is_newer, parse, same_version
+
+if TYPE_CHECKING:
+    import asyncssh
+else:
+    asyncssh = lazy("asyncssh")
 
 log = logging.getLogger("olisar.remote")
 
@@ -325,52 +332,59 @@ def known_hosts(text: str) -> dict[str, str]:
     return out
 
 
-class _SignIn(asyncssh.SSHClient):
-    """One attempt to sign in. Asked about a host key asyncssh doesn't already trust: accepted
-    only when the app has never connected to this server before (trust on first use), and kept
-    to be pinned. Asked for a password: given once, however the server asks for it (many only
-    offer keyboard-interactive), and the asking itself says the server takes them."""
+@lru_cache(maxsize=1)
+def _sign_in() -> type:
+    """The class below, defined on the first connection: its base is asyncssh's, and naming
+    that at import would load asyncssh into every bot (see ``olisar.lazy``)."""
 
-    def __init__(self, first_use: bool, password: str = "") -> None:
-        self.first_use = first_use
-        self.new_key: asyncssh.SSHKey | None = None
-        self.takes_password = False
-        self.gave_password = False
-        self._password = password
-        self._conn = None
+    class SignIn(asyncssh.SSHClient):
+        """One attempt to sign in. Asked about a host key asyncssh doesn't already trust: accepted
+        only when the app has never connected to this server before (trust on first use), and kept
+        to be pinned. Asked for a password: given once, however the server asks for it (many only
+        offer keyboard-interactive), and the asking itself says the server takes them."""
 
-    def connection_made(self, conn) -> None:
-        self._conn = conn
+        def __init__(self, first_use: bool, password: str = "") -> None:
+            self.first_use = first_use
+            self.new_key: asyncssh.SSHKey | None = None
+            self.takes_password = False
+            self.gave_password = False
+            self._password = password
+            self._conn = None
 
-    @property
-    def windows(self) -> bool:
-        """Known before signing in: a server says what it runs when it's first reached."""
-        return self._conn is not None and native.is_windows(self._conn)
+        def connection_made(self, conn) -> None:
+            self._conn = conn
 
-    def validate_host_public_key(self, host, addr, port, key) -> bool:
-        if not self.first_use:
-            return False
-        self.new_key = key
-        return True
+        @property
+        def windows(self) -> bool:
+            """Known before signing in: a server says what it runs when it's first reached."""
+            return self._conn is not None and native.is_windows(self._conn)
 
-    def password_auth_requested(self) -> str | None:
-        self.takes_password = True
-        if not self._password or self.gave_password:
-            return None
-        self.gave_password = True
-        return self._password
+        def validate_host_public_key(self, host, addr, port, key) -> bool:
+            if not self.first_use:
+                return False
+            self.new_key = key
+            return True
 
-    def kbdint_auth_requested(self) -> str | None:
-        self.takes_password = True
-        return "" if self._password and not self.gave_password else None
+        def password_auth_requested(self) -> str | None:
+            self.takes_password = True
+            if not self._password or self.gave_password:
+                return None
+            self.gave_password = True
+            return self._password
 
-    def kbdint_challenge_received(self, name, instructions, lang, prompts) -> list[str] | None:
-        if not prompts:  # just a message
-            return []
-        if len(prompts) > 1 or prompts[0][1]:  # an echoed answer isn't a password
-            return None
-        password = self.password_auth_requested()
-        return None if password is None else [password]
+        def kbdint_auth_requested(self) -> str | None:
+            self.takes_password = True
+            return "" if self._password and not self.gave_password else None
+
+        def kbdint_challenge_received(self, name, instructions, lang, prompts) -> list[str] | None:
+            if not prompts:  # just a message
+                return []
+            if len(prompts) > 1 or prompts[0][1]:  # an echoed answer isn't a password
+                return None
+            password = self.password_auth_requested()
+            return None if password is None else [password]
+
+    return SignIn
 
 
 async def _pinned_host_keys() -> dict[str, str]:
@@ -412,7 +426,7 @@ async def _connect(server: Target, *, password: str = "", connect_timeout: float
 
     async def attempt(password: str = "", **auth):
         """The connection, or None when the server turned this sign-in away."""
-        client = _SignIn(first_use=not trusted, password=password)
+        client = _sign_in()(first_use=not trusted, password=password)
         try:
             return client, await asyncssh.connect(
                 server.host, username=server.user, known_hosts=(list(trusted), [], []),
@@ -634,36 +648,37 @@ async def check(host: str, user: str, *, port: object = None, password: str = ""
             conn.close()
 
 
+def _install_script(app_dir: str) -> str:
+    """Write the update script into ``~/<app_dir>``, and retire the systemd timer an older client
+    installed, all in one command: each one costs a round trip or two to the server.
+
+    The timer part can't fail the install. A host without systemd never had one, and a server
+    that keeps it doesn't break, it just updates on a schedule nobody asked for any more. It's
+    skipped unless a unit file is there, since `daemon-reload` is slow on a small server."""
+    script = f"~/{app_dir}/{UPDATE_SCRIPT}"
+    units = [f"/etc/systemd/system/{unit}" for unit in _RETIRED_UNITS]
+    present = " || ".join(f"[ -e {unit} ]" for unit in units)
+    body = base64.b64encode(_asset(UPDATE_SCRIPT).encode()).decode()
+    return (
+        f"mkdir -p ~/{app_dir} || exit 1\n"
+        f"(umask 077; echo {body} | base64 -d > {script}.new.$$) && chmod +x {script}.new.$$ && "
+        f"mv -f {script}.new.$$ {script} || exit 1\n"
+        f"if {present}; then\n"
+        "  as_root systemctl disable --now olisar-update.timer >/dev/null 2>&1\n"
+        f"  as_root rm -f {' '.join(units)}\n"
+        "  as_root systemctl daemon-reload\n"
+        "fi\n"
+        f"rm -f {' '.join(f'~/{app_dir}/{unit}' for unit in _RETIRED_UNITS)}\n"
+        "exit 0"
+    )
+
+
 async def _install_managed(conn, app_dir: str) -> None:
     """Install/refresh the update script in ``~/<app_dir>``, and retire the old daily timer.
 
     Idempotent, and run on connect as well as deploy — this is what brings a VM that an
     older client set up onto the current layout."""
-    await _run(conn, f"mkdir -p ~/{app_dir}", timeout=30)
-    await _write_file(conn, f"~/{app_dir}/{UPDATE_SCRIPT}", _asset(UPDATE_SCRIPT))
-    await _run(conn, f"chmod +x ~/{app_dir}/{UPDATE_SCRIPT}", timeout=30)
-    await _retire_timer(conn, app_dir)
-
-
-async def _retire_timer(conn, app_dir: str) -> None:
-    """Disable and delete the systemd update timer an older client installed.
-
-    Best-effort: a host without systemd never had one, and a VM that keeps it doesn't
-    break — it just updates on a schedule nobody asked for any more."""
-    units = [f"/etc/systemd/system/{unit}" for unit in _RETIRED_UNITS]
-    try:
-        await _run(
-            conn,
-            f"if [ -e {units[0]} ] || [ -e {units[1]} ]; then "
-            "  as_root systemctl disable --now olisar-update.timer >/dev/null 2>&1 || true; "
-            f"  as_root rm -f {' '.join(units)}; "
-            "  as_root systemctl daemon-reload || true; "
-            "fi; "
-            f"rm -f ~/{app_dir}/olisar-update.timer ~/{app_dir}/olisar-update.service",
-            timeout=90,
-        )
-    except Exception as exc:  # noqa: BLE001 — a leftover timer must not fail a deploy
-        log.warning("could not retire the server's update timer: %s", exc)
+    await _run(conn, _install_script(app_dir), timeout=120)
 
 
 async def deploy(host: str, user: str, env_text: str, *, port: object = None, password: str = "") -> dict:
@@ -1160,7 +1175,8 @@ _FMT_IMAGE = (
 _PROBE_TEMPLATE = """set +e
 cd ~/@APP_DIR@ || exit 0
 CID=$(dk compose ps -q 2>/dev/null | head -1)
-IMG=$(dk compose images -q 2>/dev/null | head -1)
+if [ -n "$CID" ]; then IMG=$(dk inspect --format '{{.Image}}' "$CID" 2>/dev/null)
+else IMG=$(dk compose images -q 2>/dev/null | head -1); fi
 STATE=""
 [ -n "$CID" ] && STATE=$(dk exec "$CID" cat @DATA@/state.json 2>/dev/null)
 echo '__OLISAR_CONTAINER__'
@@ -1170,7 +1186,7 @@ echo '__OLISAR_IMAGE__'
 echo '__OLISAR_STATE__'
 printf '%s\\n' "$STATE"
 echo '__OLISAR_PS__'
-dk compose ps 2>/dev/null
+[ -n "$CID" ] || dk compose ps 2>/dev/null
 echo '__OLISAR_LOGS__'
 dk compose logs --tail 40 --no-color 2>/dev/null
 echo '__OLISAR_URL__'
@@ -1550,13 +1566,16 @@ async def _reconcile() -> dict:
     # An install deployed before installs were marked has no mark, and nothing but a deploy
     # or an adoption used to write one; without it, a reset and a setup onto a new Discord
     # application can't tell the install is this bot's. This bot runs from it, so claim it,
-    # on every launch until that's done, never over another bot's mark.
+    # on every launch until that's done, never over another bot's mark. Side by side with the
+    # probe, over the one connection.
+    async def claim() -> None:
+        try:
+            await _on(conn).mark_owner(conn, app_dir, owner_of(cfg), if_unmarked=True)
+        except Exception as exc:  # noqa: BLE001 — the update doesn't depend on it
+            log.warning("couldn't mark ~/%s as this bot's: %s", app_dir, exc)
+
     try:
-        await _on(conn).mark_owner(conn, app_dir, owner_of(cfg), if_unmarked=True)
-    except Exception as exc:  # noqa: BLE001 — the update doesn't depend on it
-        log.warning("couldn't mark ~/%s as this bot's: %s", app_dir, exc)
-    try:
-        state = await _on(conn).probe(conn, app_dir)
+        _, state = await asyncio.gather(claim(), _on(conn).probe(conn, app_dir))
         reason = decide(
             client=client,
             server=state.get("version") or "",

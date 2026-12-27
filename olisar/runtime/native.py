@@ -26,15 +26,20 @@ import shlex
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import TYPE_CHECKING
 from xml.sax.saxutils import escape
 
-import asyncssh
-
 from olisar import updates
+from olisar.lazy import lazy
 from olisar.runtime import machine, ssh
 from olisar.runtime.server_tool import MARK, parse_env
 from olisar.runtime.tunnel import tunnel_problem
 from olisar.versioning import display, is_newer
+
+if TYPE_CHECKING:
+    import asyncssh
+else:
+    asyncssh = lazy("asyncssh")
 
 log = logging.getLogger("olisar.remote")
 
@@ -87,8 +92,8 @@ class _Native:
     SETTING_UP = "Setting the server up to start Olisar by itself…"
     # So nobody else with an account there can read a bot's token. Windows keeps a home folder
     # to its owner, and has no such modes.
-    FOLDER = asyncssh.SFTPAttrs()
-    PRIVATE = asyncssh.SFTPAttrs()
+    FOLDER: int | None = None
+    PRIVATE: int | None = None
 
     # ── what each system does its own way ────────────────────────────────────────
 
@@ -131,7 +136,7 @@ class _Native:
     async def _put(self, sftp, path: str, text: str) -> None:
         """Replace a file in one step, readable by this account only."""
         tmp = f"{path}.{secrets.token_hex(4)}.tmp"
-        async with sftp.open(tmp, "wb", self.PRIVATE) as f:
+        async with sftp.open(tmp, "wb", asyncssh.SFTPAttrs(permissions=self.PRIVATE)) as f:
             await f.write(text.encode())
         try:
             await sftp.posix_rename(tmp, path)
@@ -154,7 +159,7 @@ class _Native:
     async def mark_owner(self, conn, app_dir: str, owner: str, *, make: bool = False, if_unmarked: bool = False) -> None:
         async with conn.start_sftp_client() as sftp:
             if make and not await sftp.isdir(app_dir):
-                await sftp.mkdir(app_dir, self.FOLDER)
+                await sftp.mkdir(app_dir, asyncssh.SFTPAttrs(permissions=self.FOLDER))
             mark = f"{app_dir}/.olisar-owner"
             if not owner or (if_unmarked and (not await sftp.isdir(app_dir) or await self._get(sftp, mark))):
                 return
@@ -218,7 +223,7 @@ class _Native:
             if await self._get(sftp, path) == body:
                 return
             if not await sftp.isdir(SUPERVISOR_DIR):
-                await sftp.mkdir(SUPERVISOR_DIR, self.FOLDER)
+                await sftp.mkdir(SUPERVISOR_DIR, asyncssh.SFTPAttrs(permissions=self.FOLDER))
             await self._put(sftp, path, body)
 
     def _refuse(self, facts: Facts | None, stage: str, error: str, **more) -> dict:
@@ -331,7 +336,7 @@ class _Native:
         async with conn.start_sftp_client() as sftp:
             if await sftp.exists(f"{app_dir}/import"):
                 await sftp.rmtree(f"{app_dir}/import")
-            await sftp.mkdir(f"{app_dir}/import", self.FOLDER)
+            await sftp.mkdir(f"{app_dir}/import", asyncssh.SFTPAttrs(permissions=self.FOLDER))
 
     async def load_import(self, conn, app_dir: str) -> None:
         await self._done(conn, app_dir, "import", timeout=600)
@@ -478,8 +483,8 @@ class _Mac(_Native):
     SYSTEM = "macOS"
     SUPERVISOR = "supervise.sh"
     DAEMONS = "/Library/LaunchDaemons"
-    FOLDER = asyncssh.SFTPAttrs(permissions=0o700)
-    PRIVATE = asyncssh.SFTPAttrs(permissions=0o600)
+    FOLDER = 0o700
+    PRIVATE = 0o600
 
     async def run(self, conn, script: str, *, timeout: float) -> str:
         r = await ssh.bash(conn, script, timeout=timeout)

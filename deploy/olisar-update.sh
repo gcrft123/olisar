@@ -114,14 +114,26 @@ EOF
 
 container_id() { $DC ps -q 2>/dev/null | head -1; }
 
-is_running() {
+# The container's ID if it's running, else nothing.
+running_id() {
   local cid; cid="$(container_id)"
   [ -n "$cid" ] || return 1
-  [ "$($SUDO docker inspect --format '{{.State.Status}}' "$cid" 2>/dev/null)" = "running" ]
+  [ "$($SUDO docker inspect --format '{{.State.Status}}' "$cid" 2>/dev/null)" = "running" ] && echo "$cid"
 }
 
 image_id() {  # image_id <image-ref> — that image's ID on this host, "" if it isn't here
   $SUDO docker image inspect --format '{{.Id}}' "$1" 2>/dev/null
+}
+
+# Whether the backend in container address <ip> answers the image's own healthcheck URL. Docker
+# runs that check only every few seconds while a container starts, so asking directly notices a
+# healthy one sooner. A container this host can't reach that way is left to Docker's verdict.
+# One answer isn't enough to pass, since a release can come up and die: it has to answer again
+# SETTLE seconds later without having restarted, whatever Docker says meanwhile. Loading the TypeScript compiler, the heaviest
+# thing the backend does after it's up, falls inside that.
+SETTLE=5
+answers() {  # answers <ip>
+  [ -n "$1" ] && curl -fsS --noproxy '*' --max-time 3 -o /dev/null "http://$1:8000/api/health" 2>/dev/null
 }
 
 # Wait for the container to be running <image-ref> AND passing its healthcheck. The image
@@ -129,27 +141,40 @@ image_id() {  # image_id <image-ref> — that image's ID on this host, "" if it 
 # health says nothing about the image just pinned. It counts as that image by its image ID
 # or by the reference compose created it from (the pinned digest). Docker's own "unhealthy"
 # isn't the end of it: that only says the backend took longer than the image allows for, and it
-# turns healthy once it's up. A container that exits, or that Docker has had to restart three
+# turns healthy once it's up; until it does, an answer doesn't count. A container that exits, or that Docker has had to restart three
 # times since we started looking, won't. An image with no HEALTHCHECK (anything built before we
 # added one) can only be judged on "running".
 wait_healthy() {  # wait_healthy <image-ref>
-  local ref="$1" want deadline=$((SECONDS + HEALTH_TIMEOUT)) cid img st hl n first=""
+  local ref="$1" want deadline=$((SECONDS + HEALTH_TIMEOUT)) cid="" id created st hl n first="" ip started
+  local up="" since=0  # the start (container and time) that first answered, and when it did
   want="$(image_id "$ref")"
   while [ $SECONDS -lt $deadline ]; do
-    cid="$(container_id)"
+    [ -n "$cid" ] || cid="$(container_id)"
     if [ -n "$cid" ]; then
-      img="$($SUDO docker inspect --format '{{.Image}}|{{.Config.Image}}' "$cid" 2>/dev/null)"
-      if { [ -n "$want" ] && [ "${img%%|*}" = "$want" ]; } || [ "${img#*|}" = "$ref" ]; then
-        st="$($SUDO docker inspect --format '{{.State.Status}}' "$cid" 2>/dev/null)"
-        hl="$($SUDO docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{end}}' "$cid" 2>/dev/null)"
-        if [ "$st" = "running" ] && { [ "$hl" = "healthy" ] || [ -z "$hl" ]; }; then return 0; fi
+      IFS='|' read -r id created st hl n started ip <<EOF
+$($SUDO docker inspect --format '{{.Image}}|{{.Config.Image}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{end}}|{{.RestartCount}}|{{.State.StartedAt}}|{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' "$cid" 2>/dev/null)
+EOF
+      if { [ -n "$want" ] && [ "$id" = "$want" ]; } || [ "$created" = "$ref" ]; then
+        if [ "$hl" = "unhealthy" ]; then
+          up=""
+        elif [ "$st" = "running" ]; then
+          if [ "$up" != "$cid $started" ]; then
+            if [ "$hl" = "healthy" ] || [ -z "$hl" ]; then return 0; fi
+            up=""
+            if answers "${ip%% *}"; then up="$cid $started"; since=$SECONDS; fi
+          elif [ $((SECONDS - since)) -ge $SETTLE ]; then
+            if answers "${ip%% *}"; then return 0; fi
+            up=""
+          fi
+        fi
         if [ "$st" = "exited" ] || [ "$st" = "dead" ]; then return 1; fi
-        n="$($SUDO docker inspect --format '{{.RestartCount}}' "$cid" 2>/dev/null)"
         case "$n" in ''|*[!0-9]*) n=0 ;; esac
         [ $((n - ${first:=$n})) -ge 3 ] && return 1
+      else
+        cid=""  # the old container, or one that has gone: look again
       fi
     fi
-    sleep 3
+    sleep 0.5
   done
   return 1
 }
@@ -244,7 +269,7 @@ if [ -n "$CURRENT_REF" ]; then
     DEPLOYED="$(json_field tag "$DIR/versions.json")"
   fi
 fi
-WAS_RUNNING=0; is_running && WAS_RUNNING=1
+WAS_RUNNING=0; RUNNING_ID="$(running_id)" && WAS_RUNNING=1
 
 # ── which release do we want ─────────────────────────────────────────────────
 TAG="$WANT_TAG"
@@ -287,12 +312,12 @@ fi
 UPDATING_FILE="/var/lib/olisar/updating.json"
 mark_updating() {
   case "$TAG" in *[!A-Za-z0-9._-]*) return 0 ;; esac
-  is_running || return 0
-  $DC exec -T olisar sh -c "printf '{\"tag\": \"%s\", \"at\": \"%s\"}\n' '$TAG' '$(date -u +%Y-%m-%dT%H:%M:%SZ)' > $UPDATING_FILE" >/dev/null 2>&1 || true
+  [ -n "$RUNNING_ID" ] || return 0
+  $SUDO docker exec "$RUNNING_ID" sh -c "printf '{\"tag\": \"%s\", \"at\": \"%s\"}\n' '$TAG' '$(date -u +%Y-%m-%dT%H:%M:%SZ)' > $UPDATING_FILE" >/dev/null 2>&1 || true
 }
 clear_updating() {
-  is_running || return 0
-  $DC exec -T olisar rm -f "$UPDATING_FILE" >/dev/null 2>&1 || true
+  local cid; cid="$(running_id)" || return 0
+  $SUDO docker exec "$cid" rm -f "$UPDATING_FILE" >/dev/null 2>&1 || true
 }
 mark_updating
 trap clear_updating EXIT

@@ -26,8 +26,8 @@ import logging
 import secrets
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from typing import TYPE_CHECKING
 
-import discord
 from fastapi import Cookie, Depends, Header, HTTPException, Request
 
 from api.auth.oauth import MOCK_USER_ID
@@ -45,6 +45,12 @@ from olisar import discord_app
 from olisar.config import settings
 from olisar.db.engine import session_scope
 from olisar.db.models import AdminGrant, AdminUser, Guild, GuildConfig, MemberUser, utcnow
+from olisar.lazy import lazy
+
+if TYPE_CHECKING:
+    import discord
+else:
+    discord = lazy("discord")
 
 log = logging.getLogger("olisar.api.auth")
 

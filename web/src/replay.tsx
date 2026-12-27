@@ -8,7 +8,7 @@
 //   replay    the chapters (replay-scene.ts)
 //
 // This file is the React half: the overlay, the three sheets under the form, and the API.
-// The scene does everything that moves. Like the update screen, the overlay takes the
+// The scene does everything that moves. replay-entry.tsx is what opens it, and loads it then. Like the update screen, the overlay takes the
 // whole window and makes everything else inert while it's open.
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
@@ -20,27 +20,12 @@ import { CloseX, Icon } from './icons'
 import { restoreFocus, toast } from './overlays'
 import {
   type Latest, type Preflight, type Progress, type Report, type ReplayState, type Run,
-  about, fmt, local, monthYear, plural, share, usd,
+  HALTED, about, fmt, local, monthYear, plural, share, usd,
 } from './replay-data'
 import { createScene, type IconKey, type Scene, type Stage } from './replay-scene'
-import { Badge, Section, usePoll } from './ui'
-
-// ── Opening it ──
-// Any page can open the replay (the Knowledge page does); it's mounted once, beside the
-// console's other overlays (main.tsx).
-type Opening = { fresh: boolean }
-let opener: ((o: Opening) => void) | null = null
-/** Open the replay. `fresh` goes to the start sheet even when a finished one exists. */
-export function openReplay(o: { fresh?: boolean } = {}) { opener?.({ fresh: !!o.fresh }) }
-
-export function ReplayHost() {
-  const [open, setOpen] = useState<Opening | null>(null)
-  useEffect(() => { opener = setOpen; return () => { opener = null } }, [])
-  return open ? <ReplayOverlay fresh={open.fresh} onClose={() => setOpen(null)} /> : null
-}
+import { usePoll } from './ui'
 
 const STEPS = ['Gathering', 'Counting', 'Reading', 'Writing']
-const HALTED = new Set(['paused', 'failed', 'stopped'])
 
 /** A number that climbs toward its target rather than jumping, for the remembering line. */
 function useClimb(target: number): number {
@@ -62,7 +47,7 @@ function useClimb(target: number): number {
   return shown
 }
 
-function ReplayOverlay({ fresh, onClose }: { fresh: boolean; onClose: () => void }) {
+export function ReplayOverlay({ fresh, onClose }: { fresh: boolean; onClose: () => void }) {
   const root = useRef<HTMLDivElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
   const palette = useRef<HTMLDivElement>(null)
@@ -421,43 +406,5 @@ function PlaySheet({ on, report, summary, play }: {
         <button type="button" className="primary" disabled={!report} onClick={play}><Icon.play size={15} /> Play</button>
       </div>
     </section>
-  )
-}
-
-// ── On the Knowledge page ──
-// Where the replay opens from: it reads the search index, which is the section above it.
-// A run going on (anyone's) shows here too, since it goes on with the console closed.
-export function ReplaySection() {
-  const [data, setData] = useState<{ run: Run | null; latest: Latest | null } | null>(null)
-  const working = !!data?.run && !HALTED.has(data.run.status)
-  const poll = usePoll(() => api.replayStatus().then(setData), working ? 5000 : 60000)
-  const run = data?.run, latest = data?.latest
-  let status: React.ReactNode
-  if (!data) status = poll.stale ? <span className="rx-dim">Can’t reach the bot.</span> : <span className="rx-dim">Checking…</span>
-  else if (run) {
-    status = run.status === 'paused' ? <Badge tone="warning" icon="danger-circle">Paused</Badge>
-      : run.status === 'failed' || run.status === 'stopped' ? <Badge tone="warning" icon="danger-circle">Stopped</Badge>
-      : <Badge tone="info" busy>Remembering…</Badge>
-  } else if (latest) {
-    status = <>Made <b>{new Date(latest.finished_at).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}</b>
-      <span className="rx-dim"> · {plural(latest.chapters, 'chapter')}</span></>
-  } else status = <span className="rx-dim">Not made yet</span>
-  return (
-    <Section title="Replay" hint={`A walk through this server’s history, told by ${botName()}.`}>
-      <div className="reindex-top">
-        <div className="reindex-stat">{status}</div>
-        <div className="reindex-actions">
-          {run ? <>
-                <button type="button" onClick={() => openReplay()}>{run.mine || HALTED.has(run.status) ? 'Open' : 'Watch'}</button>
-                {run.status === 'failed' ? <button type="button" className="ghost" onClick={() => openReplay({ fresh: true })}>New replay</button> : null}
-              </>
-            : latest ? <>
-                <button type="button" onClick={() => openReplay()}><Icon.play size={14} /> Play</button>
-                <button type="button" className="ghost" onClick={() => openReplay({ fresh: true })}>New replay</button>
-              </>
-            : <button type="button" onClick={() => openReplay()}><Icon.replay size={15} /> Make a replay</button>}
-        </div>
-      </div>
-    </Section>
   )
 }

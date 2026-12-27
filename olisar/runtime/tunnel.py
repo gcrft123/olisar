@@ -40,6 +40,7 @@ log = logging.getLogger("olisar.tunnel")
 
 _START_TIMEOUT = 100  # seconds to wait for the funnel to come up
 PIDFILE = "olisar-funnel.pid"  # in the helper's state directory
+STOPPED = "remote access was turned off while it was starting"
 
 # Helpers this process started and hasn't stopped yet, for ``kill_helpers``.
 _live: set[int] = set()
@@ -173,16 +174,29 @@ def kill_helpers() -> None:
 
 
 class FunnelManager:
-    """Owns at most one ``olisar-funnel`` sidecar process and the public URL it reports."""
+    """Owns at most one ``olisar-funnel`` sidecar process and the public URL it reports.
+
+    Bringing one up takes seconds, or minutes when Tailscale can't be reached, and the console
+    is already being served meanwhile, so a second ``start`` or a ``stop`` can arrive before the
+    first has finished. Starts take turns: the later one gets the address the first came up at.
+    ``stop`` never waits for them. It ends the one under way and any still queued, and each
+    returns ``(False, STOPPED)``."""
 
     def __init__(self) -> None:
         self._proc: asyncio.subprocess.Process | None = None
         self._url: str = ""
         self._pidfile: Path | None = None
+        self._turn = asyncio.Lock()
+        self._stops = 0  # how many times stop() was called, so a start can tell it was overtaken
 
     @property
     def running(self) -> bool:
-        return self._proc is not None and self._proc.returncode is None
+        """Whether the console can be reached at ``url`` now, not just whether a helper exists."""
+        return bool(self._url) and self._proc is not None and self._proc.returncode is None
+
+    @property
+    def starting(self) -> bool:
+        return self._turn.locked() and not self.running
 
     @property
     def url(self) -> str:
@@ -194,19 +208,31 @@ class FunnelManager:
         """Bring the funnel up. Returns ``(True, public_url)`` or ``(False, reason)``.
         ``auth_key`` may be empty on a re-launch once the node identity is persisted in
         ``state_dir``."""
-        if self.running:
-            return True, self._url or "running"
+        stops = self._stops
+        async with self._turn:
+            if self._stops != stops:
+                return False, STOPPED
+            if self.running:
+                return True, self._url
+            return await self._start(auth_key, hostname, target, state_dir, stops)
+
+    async def _start(
+        self, auth_key: str, hostname: str, target: str, state_dir: str, stops: int
+    ) -> tuple[bool, str]:
         exe = funnel_helper_path()
         if not exe:
             return False, "the Tailscale helper isn't bundled with this build"
+        await self._end()  # a helper that has exited since it came up
         Path(state_dir).mkdir(parents=True, exist_ok=True)
         # Two helpers can't run one node: one that outlived an earlier backend goes first.
         await asyncio.to_thread(reap_stale_helper, state_dir)
         env = {**os.environ}
         if auth_key:
             env["TS_AUTHKEY"] = auth_key
+        if self._stops != stops:
+            return False, STOPPED
         try:
-            self._proc = await asyncio.create_subprocess_exec(
+            proc = await asyncio.create_subprocess_exec(
                 exe, "--hostname", hostname or "olisar", "--target", target,
                 "--state", state_dir,
                 # Its own pipe, not ours: it closes when this process ends, however it ends.
@@ -218,40 +244,51 @@ class FunnelManager:
         except Exception as exc:  # noqa: BLE001 — surface to the caller
             log.exception("failed to launch the funnel helper")
             return False, f"failed to launch the helper: {exc}"
-        _live.add(self._proc.pid)
+        self._proc = proc
+        _live.add(proc.pid)
         self._pidfile = Path(state_dir) / PIDFILE
         try:
-            self._pidfile.write_text(f"{self._proc.pid}\n", "utf-8")
+            self._pidfile.write_text(f"{proc.pid}\n", "utf-8")
         except OSError as exc:
             log.warning("couldn't record the Tailscale helper's pid: %s", exc)
 
+        up = False
+        try:
+            if self._stops != stops:  # stop() came while it was being launched
+                return False, STOPPED
+            ok, result = await self._outcome(proc)
+            if self._stops != stops:
+                return False, STOPPED
+            up = ok
+        finally:
+            if not up:  # cancelled included: nobody else would know to end it
+                await self._end()
+        if up:
+            self._url = result
+            asyncio.create_task(self._drain(proc))  # keep its stdout flowing
+            log.info("Tailscale Funnel up at %s", result)
+        return ok, result
+
+    @staticmethod
+    async def _outcome(proc: asyncio.subprocess.Process) -> tuple[bool, str]:
+        """What the helper reports: ``(True, public_url)`` or ``(False, reason)``."""
+        assert proc.stdout is not None
         try:
             async with asyncio.timeout(_START_TIMEOUT):
-                assert self._proc.stdout is not None
-                while True:
-                    raw = await self._proc.stdout.readline()
-                    if not raw:
-                        break  # the sidecar exited without a marker
+                while raw := await proc.stdout.readline():
                     line = raw.decode(errors="replace").strip()
                     if line.startswith("OLISAR_FUNNEL_URL="):
-                        self._url = line.split("=", 1)[1]
-                        asyncio.create_task(self._drain())  # keep its stdout flowing
-                        log.info("Tailscale Funnel up at %s", self._url)
-                        return True, self._url
+                        return True, line.split("=", 1)[1]
                     if line.startswith("OLISAR_FUNNEL_ERROR="):
-                        reason = line.split("=", 1)[1]
-                        await self.stop()
-                        return False, reason
+                        return False, line.split("=", 1)[1]
         except asyncio.TimeoutError:
-            await self.stop()
             return False, "timed out bringing up the tunnel"
-        await self.stop()
         return False, "the tunnel helper exited unexpectedly"
 
-    async def _drain(self) -> None:
+    @staticmethod
+    async def _drain(proc: asyncio.subprocess.Process) -> None:
         """Consume the sidecar's remaining stdout so its pipe never blocks."""
-        proc = self._proc
-        if proc is None or proc.stdout is None:
+        if proc.stdout is None:
             return
         with contextlib.suppress(Exception):
             while True:
@@ -259,10 +296,16 @@ class FunnelManager:
                     break
 
     async def stop(self) -> None:
+        self._stops += 1
+        if await self._end():
+            log.info("Tailscale Funnel stopped")
+
+    async def _end(self) -> bool:
+        """End the helper, if there is one still running."""
         proc, self._proc, self._url = self._proc, None, ""
         pidfile, self._pidfile = self._pidfile, None
         if proc is None:
-            return
+            return False
         _live.discard(proc.pid)
         if pidfile is not None:
             # Only if it's still ours: a later backend may already have recorded its own.
@@ -270,7 +313,7 @@ class FunnelManager:
                 if int(pidfile.read_text("utf-8").split()[0]) == proc.pid:
                     pidfile.unlink()
         if proc.returncode is not None:
-            return
+            return False
         with contextlib.suppress(ProcessLookupError):
             proc.terminate()
             try:
@@ -278,4 +321,4 @@ class FunnelManager:
             except asyncio.TimeoutError:
                 with contextlib.suppress(ProcessLookupError):
                     proc.kill()
-        log.info("Tailscale Funnel stopped")
+        return True

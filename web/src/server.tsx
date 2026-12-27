@@ -10,7 +10,7 @@ import { Glide, Pane, useArrived, useForm, useInert, useShell } from './onboardi
 import { RoleChip } from './pages'
 import { toast, type Tone } from './overlays'
 import { onEnter, serverAt, ServerAccess, useServerAccess } from './serveraccess'
-import { CopyText, Linkified, RedirectRow } from './setup'
+import { CopyText, Linkified, RedirectRow } from './setup-parts'
 import { FeedbackButton } from './settings'
 import { reportBody } from './feedback'
 import { Badge, Field, Select, Text, usePoll, type BadgeGlyph, type BadgeTone } from './ui'
