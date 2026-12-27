@@ -1,22 +1,22 @@
-# Hosting the Olisar backend on a server
+# Hosting the Olisar backend on a Linux server
 
-Run the same unified backend the desktop app runs (API + Discord bot + dashboard) on a
-small always-on Linux VM, so the bot stays online 24/7 without your computer. Tested
-target: an **Oracle Cloud Free Tier** ARM instance (`VM.Standard.A1.Flex`, Ubuntu,
-aarch64) — but any Linux VM with Docker works. Public access is via **Tailscale Funnel**
-(a free `https://…ts.net` URL, no domain, no open ports).
+Run the same unified backend the desktop app runs (API, Discord bot and console) on an always-on 64-bit Linux machine, so the bot stays online 24/7 with your computer off. This works on a cloud VM, such as an **Oracle Cloud Free Tier** Arm instance (`VM.Standard.A1.Flex`, Ubuntu, `arm64`), or on a 64-bit Linux machine you own, such as a home server. (To host on a Mac or Windows PC you own, use the desktop app's **Your own server** option instead; it runs Olisar directly without Docker or this kit.) Public console access uses **Tailscale Funnel** (a free `https://…ts.net` address, with no domain, public IP or open router ports).
 
 ## Quick start
 
-On a fresh VM:
+On a 64-bit Linux machine:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/gcrft123/olisar/main/deploy/bootstrap.sh | bash
 ```
 
-It installs Docker, asks for your Discord credentials + a Gemini key + a Tailscale auth
-key, starts the container, and prints your `https://…ts.net` URL and the OAuth redirect
-to register. Then open the URL and sign in with Discord.
+The script installs Docker and Docker Compose if they're missing, asks for your Discord credentials, a Gemini key and a Tailscale auth key, starts the container, and prints your `https://…ts.net` address and the OAuth redirect to register. Open the address and sign in with Discord.
+
+To install into a folder other than `~/olisar` (for example, if `~/olisar` already holds something else), set `OLISAR_DIR`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/gcrft123/olisar/main/deploy/bootstrap.sh | OLISAR_DIR="$HOME/olisar-bot" bash
+```
 
 ## Manual
 
@@ -26,38 +26,26 @@ docker compose up -d                      # pulls the prebuilt image (ghcr.io/gc
 docker compose logs -f                    # copy the printed OLISAR_FUNNEL_URL=https://…ts.net
 ```
 
-Build locally instead of pulling (e.g. from a clone): `docker compose up -d --build`.
+Build locally instead of pulling (for example, from a clone): `docker compose up -d --build`.
 
 ## What you need
 
-- **Discord app** — bot token + OAuth2 client id/secret (Developer Portal). Register the
-  printed `…/auth/callback` under OAuth2 → Redirects.
-- **Your Discord user ID** in `ADMIN_ALLOWLIST` so you can sign in to the console.
-- **Gemini API key** (free) — required for the bot to reply.
-- **Tailscale account + a reusable auth key** for the public URL. The first time, Tailscale
-  may ask you to enable Funnel for the device — the logs print the link.
+| Requirement | Details |
+| --- | --- |
+| 64-bit Linux (`x86-64` or `arm64`) | Docker (not Podman's `podman-docker` wrapper) and at least 2 GB of free disk space where Docker stores its data |
+| Discord app | Bot token and OAuth2 client ID and secret from the Developer Portal. Register the printed `…/auth/callback` under **OAuth2 > Redirects**. |
+| Your Discord user ID | Set in `ADMIN_ALLOWLIST` so you can sign in to the console |
+| Gemini API key | Required for the bot to reply (the free tier is enough) |
+| Tailscale account and reusable auth key | Gives the console its `https://…ts.net` address. The first time, Tailscale may ask you to enable Funnel for your tailnet; the logs print the link. |
 
 All settings are in [`.env.example`](.env.example).
 
 ## Notes
 
-- **Persistence:** the SQLite DB, knowledge uploads, and the Tailscale node identity (so
-  the URL stays stable) all live in the `olisar-data` Docker volume.
-- **Updating:** `./olisar-update.sh` — pulls the newest stable release, pins it by digest,
-  health-checks it, and rolls back if it doesn't come up. It never moves the server to an
-  older release than the one it runs (a beta the desktop app put there, say):
-  `--tag v2.0.beta-1` picks a release, and `--force` goes back. The desktop app runs this same
-  script over SSH whenever it starts up on a newer version than the VM, so a server paired
-  with the app keeps itself in step; a VM managed only from the browser updates when you
-  run it. (Earlier builds ran it on a daily systemd timer, which is removed on the next
-  connect or re-bootstrap.)
-- **`SESSION_SECRET`** is auto-generated and persisted on first run — don't set it.
-- The image needs a Python with loadable SQLite extensions (sqlite-vec); the official
-  `python` base image has this.
-- The desktop app is **optional** once you host on a server — manage everything from the
-  browser at your `…ts.net` URL. (Don't run both pointed at the same Discord bot token.)
-- **Several bots on one VM:** each is its own install in its own directory — `~/olisar`
-  for the first, `~/olisar-<id>` for each one the desktop app adds after it — with its own
-  `.env`, container, data volume (`<dir>_olisar-data`) and Tailscale device name. Compose
-  names each project after its directory, so run `docker compose` and `./olisar-update.sh`
-  from the bot's own directory. Updates of different bots on one VM take turns (`flock`).
+- Persistence: the SQLite database, knowledge uploads and Tailscale node identity (so the address stays stable) are stored in the `olisar-data` Docker volume.
+- Updating: run `./olisar-update.sh` in the bot's folder. It pulls the newest stable release, pins it by digest, checks that it comes up healthy, and rolls back if it doesn't. It never moves the server to an older release than the one it runs; pass `--tag v2.0.beta-1` to pick a release, and `--force` to allow an older one. The desktop app runs this same script over SSH whenever it starts on a newer version than the server, so a server paired with the app stays in step.
+- Don't set `SESSION_SECRET`. Olisar generates and stores it on first run.
+- The image needs Python with loadable SQLite extensions (`sqlite-vec`); the official `python` base image has this.
+- The desktop app is optional once you host on a server. Manage everything from the browser at your `…ts.net` address, and don't run both the desktop app and a server on the same Discord bot token.
+- Several bots on one server: each is its own install in its own folder (`~/olisar` for the first, `~/olisar-<id>` for each one the desktop app adds after it), with its own `.env`, container, data volume (`<dir>_olisar-data`) and Tailscale device name. Compose names each project after its folder, so run `docker compose` and `./olisar-update.sh` from the bot's own folder. Updates for different bots on one server take turns (`flock`).
+- Removing a bot: run `docker compose down --volumes` in its folder (omit `--volumes` to keep the database volume as a backup), then delete the folder. Prefix `docker` with `sudo` if your account isn't in the `docker` group.

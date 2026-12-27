@@ -62,7 +62,7 @@ class ResetTests(unittest.IsolatedAsyncioTestCase):
         await runtime_config.save(
             discord_token="tok", discord_client_id="111", discord_client_secret="sec",
             target_guild_id=42, hosting_mode="server", server_host="203.0.113.9",
-            server_ssh_user="opc", server_ssh_pubkey="ssh-ed25519 AAAA", server_ssh_privkey="PRIV",
+            server_ssh_user="opc", server_ssh_port=2222, server_ssh_pubkey="ssh-ed25519 AAAA", server_ssh_privkey="PRIV",
             server_app_dir="olisar-beta", server_synced_version="2.0.0",
             tunnel_enabled=True, tunnel_hostname="olisar.tail.ts.net", tunnel_token="tskey",
             configured=True,
@@ -84,7 +84,7 @@ class ResetTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(await runtime_config.is_configured())
         cfg = await self._config()
         self.assertEqual(cfg.server_host, "")
-        self.assertEqual(cfg.server_ssh_user, "ubuntu")
+        self.assertEqual((cfg.server_ssh_user, cfg.server_ssh_port), ("ubuntu", 22))
         self.assertEqual(cfg.server_synced_version, "")
         self.assertEqual(cfg.discord_token, "")
         self.assertFalse(cfg.tunnel_enabled)

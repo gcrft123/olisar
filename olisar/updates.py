@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import sys
 import tomllib
 from datetime import datetime, timedelta, timezone
@@ -202,6 +203,31 @@ async def newest_release(chan: str | None = None) -> dict | None:
         "url": rel.get("html_url") or RELEASES_PAGE,
         "published_at": rel.get("published_at"),
     }
+
+
+async def release_asset(tag: str, name: str) -> dict | None:
+    """The file called ``name`` on release ``tag`` as ``{url, sha256}``, or ``None`` when that
+    release hasn't got one. The hash is GitHub's own, taken when the file was uploaded. Raises
+    like ``newest_release``."""
+    url = f"https://api.github.com/repos/{REPO}/releases/tags/{tag}"
+    headers = {"Accept": "application/vnd.github+json", "User-Agent": "olisar"}
+    try:
+        async with aiohttp.ClientSession() as session:
+            async with session.get(url, headers=headers, timeout=aiohttp.ClientTimeout(total=12)) as resp:
+                if resp.status == 404:
+                    return None
+                if resp.status >= 400:
+                    raise RuntimeError(f"GitHub returned HTTP {resp.status}")
+                rel = await resp.json()
+    except (aiohttp.ClientError, TimeoutError) as exc:
+        raise RuntimeError("Couldn't reach GitHub. Check this computer's internet connection and try again.") from exc
+    asset = next((a for a in rel.get("assets") or [] if a.get("name") == name and a.get("state") == "uploaded"), None)
+    if asset is None:
+        return None
+    kind, _, sha256 = str(asset.get("digest") or "").partition(":")
+    if kind != "sha256" or not re.fullmatch(r"[0-9a-f]{64}", sha256):
+        raise RuntimeError(f"GitHub has no checksum for {name}, so Olisar didn't download it.")
+    return {"url": asset["browser_download_url"], "sha256": sha256}
 
 
 async def check_latest() -> dict:

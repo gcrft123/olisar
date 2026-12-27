@@ -56,6 +56,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel
 
+from api.server_input import ServerIn, ServerRoute
 from api.trust import (
     LOCAL_HEADER,
     LOOPBACK,
@@ -525,10 +526,8 @@ class RenameIn(BaseModel):
     name: str
 
 
-class MoveIn(BaseModel):
-    target: str            # 'local' | 'server'
-    host: str | None = ""
-    user: str | None = "ubuntu"
+class MoveIn(ServerIn):
+    target: str  # 'local' | 'server'
 
 
 class ShareIn(BaseModel):
@@ -539,7 +538,7 @@ class ShareIn(BaseModel):
 def _bots_router(pool: Pool) -> APIRouter:
     router = APIRouter(
         prefix="/api/bots", tags=["bots"],
-        dependencies=[Depends(require_local_request)],
+        dependencies=[Depends(require_local_request)], route_class=ServerRoute,
     )
 
     def need(profile_id: str) -> Worker:
@@ -638,10 +637,18 @@ def _bots_router(pool: Pool) -> APIRouter:
 
     @router.post("/{profile_id}/move")
     async def move_bot(profile_id: str, body: MoveIn) -> dict:
-        """Move a bot between hosts (local ↔ cloud VM). Long-running — no timeout. Any bot
+        """Move a bot between hosts (local ↔ server). Long-running — no timeout. Any bot
         can move, not just the one on screen: each moves inside its own process."""
         return await internal(
-            need(profile_id), "POST", "/api/instance/move", json=body.model_dump(), timeout=None,
+            need(profile_id), "POST", "/api/instance/move", json=body.forwarded(), timeout=None,
+        )
+
+    @router.post("/{profile_id}/check-server")
+    async def check_server(profile_id: str, body: ServerIn) -> dict:
+        """Whether a bot could move to a server (see ``/api/server/check``). That bot asks: each
+        has its own SSH key."""
+        return await internal(
+            need(profile_id), "POST", "/api/server/check", json=body.forwarded(), timeout=70.0,
         )
 
     @router.get("/{profile_id}/pubkey")
@@ -666,7 +673,7 @@ def _bots_router(pool: Pool) -> APIRouter:
             json={"pubkey": key.get("public_key", "")}, timeout=90.0,
         )
         if not granted.get("ok"):
-            return {"ok": False, "error": granted.get("error") or "Couldn't add this bot's key to that server."}
+            return {"ok": False, "platform": "", "error": granted.get("error") or "Couldn't add this bot's key to that server."}
         return await internal(source, "GET", "/api/instance/server", timeout=90.0)
 
     @router.delete("/{profile_id}")

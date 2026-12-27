@@ -129,6 +129,9 @@ datas += [(os.path.join(ROOT, "pyproject.toml"), ".")]
 # bytes deploy/bootstrap.sh uses — olisar.runtime.remote._asset() reads them from here.
 datas += _datafiles("deploy", ["olisar-update.*"], "deploy")
 
+# What keeps a bot running on a Mac or Windows PC that's its server (olisar.runtime.native).
+datas += _datafiles("olisar/runtime", ["supervise.*"], "olisar/runtime")
+
 a = Analysis(
     [os.path.join(ROOT, "olisar", "runtime", "__main__.py")],
     pathex=[ROOT],

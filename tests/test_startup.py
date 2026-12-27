@@ -299,7 +299,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         bots: list[SlowBot] = []
         quiet = mock.AsyncMock(return_value="")
         with tempfile.TemporaryDirectory() as tmp, mock.patch.multiple(
-            server, BotSupervisor=SlowBot, _init_database=quiet, _apply_runtime_config=quiet,
+            server, BotSupervisor=SlowBot, init_database=quiet, _apply_runtime_config=quiet,
             _self_check=quiet, _auto_start_tunnel=quiet,
         ), mock.patch.multiple(
             runtime_config, hosting_mode=quiet, public_base_url=quiet,

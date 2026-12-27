@@ -175,18 +175,30 @@ export function Text(props: {
   invalid?: boolean
   /** A handle for code that needs this input by name (the setup wizard's shake). */
   field?: string
+  type?: 'text' | 'password'
+  inputMode?: 'numeric'
+  /** The id of text about this input. Inside a `plain` Field it also means this isn't the
+   *  control the Field's label names, so `ariaLabel` names it. */
+  describedBy?: string
+  onBlur?: () => void
+  onPaste?: (e: React.ClipboardEvent<HTMLInputElement>) => void
 }) {
   const f = useFieldIds()
   return (
     <input
-      type="text"
-      {...labelled(f, props.ariaLabel)}
+      type={props.type ?? 'text'}
+      autoComplete={props.type === 'password' ? 'off' : undefined}
+      inputMode={props.inputMode}
+      {...labelled(props.describedBy ? null : f, props.ariaLabel)}
+      {...(props.describedBy ? { 'aria-describedby': props.describedBy } : {})}
       className={props.mono ? 'mono' : ''}
       value={props.value ?? ''}
       placeholder={props.placeholder}
       aria-invalid={props.invalid || undefined}
       data-field={props.field}
       onChange={(e) => props.onChange(e.target.value)}
+      onBlur={props.onBlur}
+      onPaste={props.onPaste}
     />
   )
 }

@@ -376,12 +376,12 @@ img.brand-logo, img.server-icon, .member-av img, .dcp-av img, .mp-who img.avatar
 
 Self-contained CSS + markup for the core set. Class names are illustrative — adapt to your conventions. All buttons/inputs share a **34px height**, the same radius, and the same border so they line up.
 
-**The system has 34 components. Every one is covered below:**
+**The system has 35 components. Every one is covered below:**
 
 | Group | Components |
 |---|---|
 | Buttons | **Button**, **IconButton** |
-| Forms | **TextField**, **TextArea**, **Select**, **Toggle**, **Field** |
+| Forms | **TextField**, **TextArea**, **Select**, **Toggle**, **Field**, **ServerAccess** |
 | Data display | **Section**, **Badge**, **Tag**, **RoleChip**, **StatTile**, **DocTable**, **DataTable**, **ActivityLedger**, **ScrollFade** |
 | Product surfaces | **DiscordPreview**, **DangerZone** |
 | Feedback | **Callout**, **Spinner** |
@@ -549,6 +549,49 @@ on the container with an `aria-label`, `role="radio"` + `aria-checked` on each c
 pattern covers a `role="tablist"`, whose panel takes `role="tabpanel"` + `aria-labelledby`. Styling is
 unchanged — `.mode-card.sel` and `.dev-tab.active` still carry the visual state.
 
+The four hosting choices sit two by two at one height, this machine on top and a server below. They
+go to one column once the wizard's column is 400px or less (a 1024px window, a phone).
+
+### ServerAccess (reaching a server over SSH)
+
+Address, user and port, how Olisar signs in, Check connection, and what the check found
+(`serveraccess.tsx`). Every form that names a server uses it: the wizard's deploy step, Connect to
+an existing server, the server panel's Reconnect, and Move bot. `useServerAccess()` holds the values
+and the answer, `<ServerAccess>` draws them, and the form keeps its primary button.
+
+```
+Address
+[ 192.168.1.20                      ]
+> On a Mac or Windows PC, turn on SSH first
+User                        Port
+[ sam                     ] [ 22    ]
+How Olisar signs in
+[ Password | SSH key ]
+[ Password for sam                  ]
+Used once to add Olisar’s SSH key ...
+[ Check connection ]  (v) Connected
+Debian GNU/Linux 13 · x86-64 · 303 GB free
+Deploying installs Docker and lets sam use it, which gives sam root-level control of the server.
+```
+
+| State | Shows |
+|---|---|
+| Checking | a spinner and "Checking…" beside the button. The button is `aria-disabled`, not `disabled`, so it keeps focus, and the form's primary waits |
+| Ready | "Connected" beside the button, the machine on one line under it, then what will change there in `--text-2`, then anything to know about it first (`notes`), a line each. A Mac or Windows PC never mentions Docker |
+| Needs the password | the choice switches to Password and the field takes focus. Asked for the first time it's plain text, since nothing is wrong yet; a password that was refused is an error, and shakes |
+| Refused | the reason in `--danger`, then the command that fixes it in a CodeBlock titled "Run on the server" ("Or run on the server" beside a password). On Windows the title ends "as administrator" |
+| Edited | the result goes the moment a field changes, and a check still running is ignored |
+
+- **A refused deploy, connect or move shows the same way,** through `fail()`. Report a problem joins it only when there's no command or password that would fix it.
+- **Pasting `sam@host:2222` or `ssh://sam@host:2222` into Address fills all three fields.** Typing it does the same on blur.
+- **The result is a `role="status"` region, and nothing above it moves.** What's below it closes or opens the gap on a transform (`<Glide>` in onboarding.tsx).
+- **The password stays in React state.** It never goes in a toast, a report's prefill, a log box, storage or a URL. `done()` clears it once the thing it was typed for has worked.
+- **`kind="cloud"` is the short form:** the key to paste when creating the VM, its IP address, and "User and port" in a disclosure. It opens the password field only when the server asks for one.
+- **The server can be a Mac, a Windows PC or Linux.** Nothing on the form names one of them as the default. `sshHelp` (Deploy and Move) adds the disclosure under Address on turning SSH on, which is off by default on the first two. It's `.srv-ssh`, 12px and unruled like a field's description, since it belongs to the field above it.
+- **`folded`** puts the sign-in choice in a disclosure, for a server that most likely has the key (Reconnect).
+- The SSH key choice asks for the server's system, Mac or Linux or Windows, because the command differs. A check that finds out sets it.
+- The SSH key command names the server, so until the address and user are in, its CodeBlock says so in the command's place (`.off`: `--text-3`, no copy button) at the same height.
+
 ### First-run screens (setup, the server panel, sign-in)
 
 Everything before the console shares one frame (`onboarding.tsx`): a 64px rail on the far left,
@@ -613,22 +656,24 @@ the console's own pages stays flat (see **Base layer**).
 | | |
 |---|---|
 | Step | arrives from the side it was travelled to: 10px and a fade over `--dur-slow` |
-| Screen | the wizard ↔ "Connect to an existing server", and the server panel ↔ Reconnect, move the same way; focus lands on the new screen's IP field, or back on the button that opened it |
+| Screen | the wizard ↔ "Connect to an existing server", and the server panel ↔ Reconnect, move the same way; focus lands on the new screen's address field, or back on the button that opened it |
 | Progress bar | one grid track per step of the longest hosting choice; the tracks past this choice's last step are `0fr`, so picking a choice grows or shrinks the bar at its end. A segment fills from the left going forward and empties back toward it going back |
 | Arrivals | `.wiz-appear`, 3px and a fade. A check line keeps its `role="status"` element and replaces only the words inside it. A refused Continue replays its reason |
 | Confirmations | what Discord or Tailscale just confirmed is a success Badge ("Added", "Live" beside the address), popped in with `.wiz-pop` |
 | Handoff | setup finishing hands the half to the next screen (the server panel, or sign-in), which slides in as the next screen: the wizard calls `handOff()`, the arriving screen reads `useArrived()` |
-| Gap | when something above the server panel's buttons goes (the redirect once it's listed, a hint), the buttons close the gap on a transform |
+| Gap | when something above the server panel's buttons goes (the redirect once it's listed, a hint), the buttons close the gap on a transform (`<Glide>`). The same goes for what's under a check's result on the deploy, connect and reconnect screens |
 
 Under `prefers-reduced-motion` nothing travels: entrances only fade, and the bar fills by color
 rather than by sweep.
 
 #### The server panel
 
-The panel a VM deploy lands on (server.tsx) is the stats screen: the title with its status Badge
+The panel a server deploy lands on (server.tsx) is the stats screen: the title with its status Badge
 beside it, then status rows ruled like a settings section (Console, Server, Version, Uptime), then
 whatever needs a look (a hint in the tone of its badge, the intents callout, the Tailscale key
 swap), then the redirect URL to register, and the buttons: Open console, Stop or Start, Reconnect.
+Unreachable is `danger`, except for a server whose address only works on its own network (the
+status's `private`): this computer may just be on another one and the bot fine, so it's `warning`.
 The redirect is only there until Discord lists it: it turns to Added, holds 1.35 seconds so that's
 seen, and goes. What the final screen keeps (the title, the badge, the two buttons) is marked
 `data-morph`; what it lets go of, `data-fade`. The bot chip above the title fades with those.
@@ -650,7 +695,7 @@ spaced on an ellipse with the same straight-line gap between neighbors' edges, a
 stretch that would overlap the corner. Clicking one brings it to the middle with its context; a
 back button at the sphere's upper left, or Escape, sends it home and returns focus to it. A long
 memory never runs over that button: its heading sits beside it, only what's under the heading
-scrolls, and at its tallest the text starts level with the button's top. The activity comes from the VM (`/api/server/activity`, activity.ts), never includes a DM, and falls
+scrolls, and at its tallest the text starts level with the button's top. The activity comes from the server (`/api/server/activity`, activity.ts), never includes a DM, and falls
 back to Discord's default avatar for anyone without one. An animated avatar shows its first frame
 and plays only while its memory is hovered or focused, or, opened, while the pointer is over it
 (`animatedAvatar` in activity.ts). Without WebGL2 the memories get hairline rings.
@@ -1160,6 +1205,7 @@ release can't be tagged without them. A beta gets the "Updated to v…" toast in
 ### Overlays (Dialog / Modal / SaveDock / ActionMenu / HoverCard)
 
 - **Dialog** (centered info+action): blurred backdrop `rgba(0,0,0,.55)` + `backdrop-filter: blur(3px)` fading in; the card (`--panel`, `--border-strong`, `--shadow-modal`) scales-and-lifts from `translateY(12px) scale(.96)` → `0/1` over `.22s var(--ease-out)`. Optional tinted icon tile (46px, `--radius` 15px) + footer actions. Close on backdrop click / Escape.
+- **Move bot** (`.move-dialog`, a Dialog 500px wide with a form in it): hangs 8% from the top of the window instead of centering, so a check's result grows it downward and the field being typed in stays put. Past the window's height the fields scroll between the title and the buttons, and whatever arrives is scrolled into view.
 - **Modal** (full-UI sheet): same backdrop; a `min(900px,94vw) × min(620px,90vh)` sheet with a header (title + close ×), a scrollable body (put a two-pane nav+content inside), and an optional footer.
 - **SaveDock** (unsaved-changes bar): `position: fixed; bottom: 22px; left: 50%`; slides up from `translate(-50%,170%)` → `translate(-50%,0)` over `.3s var(--ease-out)`. Inner padding is `4px 4px 4px 18px` — 4 around the buttons so their `--radius-sm` corners sit concentric inside the dock's `--radius`, 18 of lead-in for the message. It owns the bottom corner when something else is already there, but **only where the two actually overlap**: the dock is centred over the content column and the test-chat FAB is pinned right, so the gap between them grows with the viewport (25px at 1100, 115px at 1280, 435px at 1920). Gate the dodge behind the breakpoint where they meet — a control that jumps 64px to avoid something nowhere near it is worse than the collision it was written for. A `--panel` pill, message + Reset/Save. It carries `role="status"`: "You have unsaved changes." → "Saved" → the failure text is the state machine the whole product is organised around, and it should be announced, not just drawn.
 - **ActionMenu** (click-to-open dropdown anchored to a trigger): a `--panel` menu (`--border-strong`, `--shadow-pop`, `--radius-sm`) that pops in with a `.14s` fade + scale from the top (`translateY(-6px) scale(.97)` → `0/1`). Items are `7px 9px` rows with a leading icon, optional right-aligned mono shortcut, hover → `--bg-inset`; a `danger` item is `--danger` (hover `--danger-soft`); thin `--border` dividers and uppercase section labels. Closes on outside-click / Escape / select.
@@ -1450,7 +1496,7 @@ A mask, not a gradient overlay, so it works on any surface without knowing the c
 
 ### Content — InlineCode, CodeBlock, CopyField, Link
 
-**InlineCode** — a monospaced chip for tokens/paths in running text; tone it to a semantic state when used inside a matching callout. **CodeBlock** — a titled preview with a filename header, a copy button, and light JS/TS syntax highlighting. **CopyField** — a value in a `--bg-inset` box with a trailing copy button (divider `border-left`) that flips to a green `check-circle` on click (`boxed` for domains/keys, `bare`+`lg` for an editable-title look). **Link** — `default` (accent), `prose` (muted underline → white on hover), `subtle` (quiet foreground), `inherit` (takes the surrounding text colour — use inside callouts/toasts); `external` opens a new tab + appends a ↗ arrow.
+**InlineCode** — a monospaced chip for tokens/paths in running text; tone it to a semantic state when used inside a matching callout. **CodeBlock** — a titled preview with a filename header, a copy button, and light JS/TS syntax highlighting. `.off` is a stand-in for code that isn't ready: `--text-3`, no copy button. **CopyField** — a value in a `--bg-inset` box with a trailing copy button (divider `border-left`) that flips to a green `check-circle` on click (`boxed` for domains/keys, `bare`+`lg` for an editable-title look). **Link** — `default` (accent), `prose` (muted underline → white on hover), `subtle` (quiet foreground), `inherit` (takes the surrounding text colour — use inside callouts/toasts); `external` opens a new tab + appends a ↗ arrow.
 
 ```css
 /* InlineCode — inline code chip */

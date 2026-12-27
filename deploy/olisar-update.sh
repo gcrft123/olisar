@@ -38,9 +38,18 @@ IMAGE="ghcr.io/${REPO}"
 # Resolve our own directory so this works identically over SSH and from a login shell
 # (where $HOME may or may not be set).
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-HEALTH_TIMEOUT="${OLISAR_HEALTH_TIMEOUT:-180}"   # Dockerfile start-period is 60s
+# A small or busy machine (a Raspberry Pi, an old NAS) can take over three minutes to start it.
+HEALTH_TIMEOUT="${OLISAR_HEALTH_TIMEOUT:-420}"
 
-SUDO=""; [ "$(id -u)" -ne 0 ] && SUDO="sudo"
+# A command run over SSH gets a shorter PATH than a login shell's.
+PATH="$PATH:/usr/local/bin:/usr/bin:/bin:/snap/bin"; export PATH
+
+# Docker as this account when it can use it (root, or in the docker group), else through sudo.
+# With no terminal to ask on, sudo has to fail rather than wait for a password.
+SUDO=""
+if [ "$(id -u)" -ne 0 ] && ! docker ps >/dev/null 2>&1; then
+  SUDO="sudo"; { : >/dev/tty; } 2>/dev/null || SUDO="sudo -n"
+fi
 if $SUDO docker compose version >/dev/null 2>&1; then DC="$SUDO docker compose"; else DC="$SUDO docker-compose"; fi
 
 FORCE=0
@@ -64,6 +73,9 @@ cd "$DIR" || { echo "no such directory: $DIR" >&2; exit 1; }
 if command -v flock >/dev/null 2>&1; then
   exec 9>"${TMPDIR:-/tmp}/olisar-update.lock" && flock -w 1800 9 || true
 fi
+# Told to end, it lets a running docker command finish first, and keeps the lock until then.
+# Without this it would be gone at once, with a `sudo docker compose up` still at work.
+trap 'exit 143' TERM
 
 TAG=""; DIGEST=""; PREV_DIGEST=""; PREV_VERSIONS=""; FAIL_LOG=""; ROLLED_BACK=false; UPDATED=false
 
@@ -102,11 +114,27 @@ EOF
 
 container_id() { $DC ps -q 2>/dev/null | head -1; }
 
+container_state() {  # container_state <id> — running, restarting, exited…, or "" with no container
+  [ -n "$1" ] && $SUDO docker inspect --format '{{.State.Status}}' "$1" 2>/dev/null
+}
+
 # The container's ID if it's running, else nothing.
 running_id() {
   local cid; cid="$(container_id)"
-  [ -n "$cid" ] || return 1
-  [ "$($SUDO docker inspect --format '{{.State.Status}}' "$cid" 2>/dev/null)" = "running" ] && echo "$cid"
+  [ "$(container_state "$cid")" = "running" ] && echo "$cid"
+}
+
+repo_digest() {  # repo_digest <image> — the digest it was pulled by, "" if there's none
+  $SUDO docker image inspect --format '{{if .RepoDigests}}{{index .RepoDigests 0}}{{end}}' "$1" 2>/dev/null | sed -E 's/.*@//'
+}
+
+up_digest() {  # up_digest <container id> — of the image it runs: the one it's pinned to, else its image's
+  local up; up="$($SUDO docker inspect --format '{{.Config.Image}}|{{.Image}}' "$1" 2>/dev/null)"
+  case "${up%%|*}" in
+    "") ;;
+    *@sha256:*) up="${up%%|*}"; echo "${up##*@}" ;;
+    *) repo_digest "${up##*|}" ;;
+  esac
 }
 
 image_id() {  # image_id <image-ref> — that image's ID on this host, "" if it isn't here
@@ -127,22 +155,25 @@ answers() {  # answers <ip>
 # Wait for the container to be running <image-ref> AND passing its healthcheck. The image
 # matters: when `up` doesn't replace the container, the old one is still there, and its
 # health says nothing about the image just pinned. It counts as that image by its image ID
-# or by the reference compose created it from (the pinned digest). Bails early on an
-# explicit "unhealthy" verdict rather than burning the whole timeout. An image with no
-# HEALTHCHECK (anything built before we added one) can only be judged on "running".
+# or by the reference compose created it from (the pinned digest). Docker's own "unhealthy"
+# isn't the end of it: that only says the backend took longer than the image allows for, and it
+# turns healthy once it's up; until it does, an answer doesn't count. A container that exits, or that Docker has had to restart three
+# times since we started looking, won't. An image with no HEALTHCHECK (anything built before we
+# added one) can only be judged on "running".
 wait_healthy() {  # wait_healthy <image-ref>
-  local ref="$1" want deadline=$((SECONDS + HEALTH_TIMEOUT)) cid="" id created st hl ip started
+  local ref="$1" want deadline=$((SECONDS + HEALTH_TIMEOUT)) cid="" id created st hl n first="" ip started
   local up="" since=0  # the start (container and time) that first answered, and when it did
   want="$(image_id "$ref")"
   while [ $SECONDS -lt $deadline ]; do
     [ -n "$cid" ] || cid="$(container_id)"
     if [ -n "$cid" ]; then
-      IFS='|' read -r id created st hl started ip <<EOF
-$($SUDO docker inspect --format '{{.Image}}|{{.Config.Image}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{end}}|{{.State.StartedAt}}|{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' "$cid" 2>/dev/null)
+      IFS='|' read -r id created st hl n started ip <<EOF
+$($SUDO docker inspect --format '{{.Image}}|{{.Config.Image}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{end}}|{{.RestartCount}}|{{.State.StartedAt}}|{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' "$cid" 2>/dev/null)
 EOF
       if { [ -n "$want" ] && [ "$id" = "$want" ]; } || [ "$created" = "$ref" ]; then
-        [ "$hl" = "unhealthy" ] && return 1
-        if [ "$st" = "running" ]; then
+        if [ "$hl" = "unhealthy" ]; then
+          up=""
+        elif [ "$st" = "running" ]; then
           if [ "$up" != "$cid $started" ]; then
             if [ "$hl" = "healthy" ] || [ -z "$hl" ]; then return 0; fi
             up=""
@@ -153,6 +184,8 @@ EOF
           fi
         fi
         if [ "$st" = "exited" ] || [ "$st" = "dead" ]; then return 1; fi
+        case "$n" in ''|*[!0-9]*) n=0 ;; esac
+        [ $((n - ${first:=$n})) -ge 3 ] && return 1
       else
         cid=""  # the old container, or one that has gone: look again
       fi
@@ -252,7 +285,13 @@ if [ -n "$CURRENT_REF" ]; then
     DEPLOYED="$(json_field tag "$DIR/versions.json")"
   fi
 fi
-WAS_RUNNING=0; RUNNING_ID="$(running_id)" && WAS_RUNNING=1
+WAS_RUNNING=0; RUNNING_ID=""; NOW_ID="$(container_id)"
+case "$(container_state "$NOW_ID")" in
+  running) WAS_RUNNING=1; RUNNING_ID="$NOW_ID" ;;
+  # It crashes at each start and Docker is about to try again. Nobody stopped it, and the
+  # release being installed may be what fixes it.
+  restarting) WAS_RUNNING=1 ;;
+esac
 
 # ── which release do we want ─────────────────────────────────────────────────
 TAG="$WANT_TAG"
@@ -311,10 +350,20 @@ if ! PULL_OUT="$($SUDO docker pull "${IMAGE}:${TAG}" 2>&1)"; then
   echo "$PULL_OUT" | tail -20 >&2
   exit 1
 fi
-DIGEST="$($SUDO docker image inspect --format '{{if .RepoDigests}}{{index .RepoDigests 0}}{{end}}' "${IMAGE}:${TAG}" 2>/dev/null | sed -E 's/.*@//')"
+DIGEST="$(repo_digest "${IMAGE}:${TAG}")"
 if [ -z "$DIGEST" ]; then
   emit false no-digest "pulled ${TAG} but could not resolve its digest"
   exit 1
+fi
+
+PREV_VERSIONS="$(cat "$DIR/versions.json" 2>/dev/null)"
+if [ -n "$PREV_DIGEST" ] && [ "$WAS_RUNNING" -eq 1 ]; then
+  # What's pinned may never have been started: an earlier run was cut off in between, or took
+  # a server that kept crashing for a stopped one. The release to move on from, and to go back
+  # to, is the one the container runs. Unless that's already the one wanted: then a rollback
+  # was cut off, and this one still has to be pinned again.
+  UP_DIGEST="$(up_digest "$NOW_ID")"
+  if [ "$UP_DIGEST" != "$PREV_DIGEST" ] && [ "$UP_DIGEST" != "$DIGEST" ]; then PREV_DIGEST="$UP_DIGEST"; PREV_VERSIONS=""; fi
 fi
 
 if [ "$DIGEST" = "$PREV_DIGEST" ] && [ "$FORCE" -eq 0 ]; then
@@ -325,7 +374,6 @@ if [ "$DIGEST" = "$PREV_DIGEST" ] && [ "$FORCE" -eq 0 ]; then
 fi
 NEW_REF="${IMAGE}@${DIGEST}"
 
-PREV_VERSIONS="$(cat "$DIR/versions.json" 2>/dev/null)"
 cat > "$DIR/versions.json" <<EOF
 {
   "tag": "$TAG",
@@ -352,7 +400,8 @@ if ! FAIL_LOG="$($DC up -d 2>&1)"; then
 fi
 if wait_healthy "$NEW_REF"; then
   UPDATED=true
-  $SUDO docker image prune -f >/dev/null 2>&1 || true
+  # Only Olisar's: the machine may hold images of other projects.
+  $SUDO docker image prune -f --filter "label=org.opencontainers.image.source=https://github.com/${REPO}" >/dev/null 2>&1 || true
   emit true updated "updated to ${TAG} and healthy"
   exit 0
 fi

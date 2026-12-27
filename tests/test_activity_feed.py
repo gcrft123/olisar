@@ -437,7 +437,7 @@ class ReadOnlyTests(unittest.TestCase):
     def test_collect_is_the_whole_answer(self) -> None:
         checks = {"vec": True, "sandbox": True, "model": "ok"}
         with mock.patch.object(activity, "database_path", lambda: self.path), \
-                mock.patch.object(activity, "health", lambda: checks):
+                mock.patch.object(activity, "health", lambda port: checks):
             out = activity.collect()
         self.assertEqual((out["ok"], out["supported"], out["health"]), (True, True, checks))
         self.assertTrue(out["items"])
@@ -445,7 +445,7 @@ class ReadOnlyTests(unittest.TestCase):
 
     def test_no_database_yet(self) -> None:
         with mock.patch.object(activity, "database_path", lambda: self.path.with_name("none.db")), \
-                mock.patch.object(activity, "health", lambda: None):
+                mock.patch.object(activity, "health", lambda port: None):
             out = activity.collect()
         self.assertFalse(out["ok"])
         self.assertFalse(self.path.with_name("none.db").exists())  # and it didn't make one
@@ -453,7 +453,7 @@ class ReadOnlyTests(unittest.TestCase):
     def test_the_cli_prints_one_json_line(self) -> None:
         stdout = io.StringIO()
         with mock.patch.object(activity, "database_path", lambda: self.path), \
-                mock.patch.object(activity, "health", lambda: None), \
+                mock.patch.object(activity, "health", lambda port: None), \
                 contextlib.redirect_stdout(stdout):
             self.assertEqual(activity.main(), 0)
         lines = stdout.getvalue().splitlines()

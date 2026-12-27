@@ -43,6 +43,9 @@
       "hardenedRuntime": true,
       "entitlements": "build/entitlements.mac.plist",
       "entitlementsInherit": "build/entitlements.mac.plist",
+      "extendInfo": {
+        "NSLocalNetworkUsageDescription": "Olisar connects to a server on your network when you host your bot on one."
+      },
       "signIgnore": [
         "/Contents/Resources/backend/_internal/babel/locale-data/",
         "/Contents/Resources/backend/_internal/pytz/zoneinfo/"

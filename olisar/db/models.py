@@ -860,7 +860,7 @@ class AppConfig(Base):
     # Whether servers still on the seeded default model have been moved to Automatic, once
     # (scripts/init_db.migrate_to_auto). Not a setting.
     routing_migrated: Mapped[bool] = mapped_column(Boolean, default=False)
-    # 'local' (bot runs here) or 'server' (bot runs on the operator's cloud VM; this
+    # 'local' (bot runs here) or 'server' (bot runs on a server of the operator's; this
     # install is just the deploy + control tool — no local bot is started, no Discord
     # creds stored locally; they live in the VM's .env).
     hosting_mode: Mapped[str] = mapped_column(Text, default="local")
@@ -869,6 +869,7 @@ class AppConfig(Base):
     # key never leaves this machine. Used to install/start/stop the container remotely.
     server_host: Mapped[str] = mapped_column(Text, default="")
     server_ssh_user: Mapped[str] = mapped_column(Text, default="ubuntu")
+    server_ssh_port: Mapped[int] = mapped_column(Integer, default=22)
     server_ssh_pubkey: Mapped[str] = mapped_column(Text, default="")
     server_ssh_privkey: Mapped[str] = mapped_column(Text, default="")
     # The SSH host key each server presented the first time the app connected, one

@@ -8,6 +8,9 @@ singleton), then runs one of:
   --gateway        every bot on the install, each in its own worker process, behind one
                    console (olisar/runtime/gateway.py). What the desktop app runs.
   --worker ID      one bot of a gateway, on a private port. Started by the gateway only.
+  --server-run DIR and --server-tool OP DIR
+                   one bot on a Mac or Windows PC that's a server, and what the app asks
+                   about it over SSH (olisar/runtime/server_tool.py).
   --sandbox-host   runs extension code for the backend that started it
                    (olisar/runtime/sandbox_host.py). Started by the extension sandbox only.
 
@@ -18,7 +21,10 @@ from __future__ import annotations
 
 import os
 import sys
+from typing import TYPE_CHECKING
 
+if TYPE_CHECKING:
+    from pathlib import Path
 
 _LOG_FORMAT = "%(asctime)s %(levelname)-7s %(name)s: %(message)s"
 _LOG_DATEFMT = "%H:%M:%S"
@@ -41,10 +47,16 @@ def _force_utf8_io() -> None:
             pass
 
 
-def _setup_logging() -> None:
+def _setup_logging(file: Path | None = None) -> None:
+    """Log to the console, or to ``file``, which is kept from growing without end."""
     import logging
 
-    logging.basicConfig(level=logging.INFO, format=_LOG_FORMAT, datefmt=_LOG_DATEFMT)
+    handlers = None
+    if file:
+        from logging.handlers import RotatingFileHandler
+
+        handlers = [RotatingFileHandler(file, maxBytes=5_000_000, backupCount=2, encoding="utf-8")]
+    logging.basicConfig(level=logging.INFO, format=_LOG_FORMAT, datefmt=_LOG_DATEFMT, handlers=handlers)
     logging.getLogger("discord").setLevel(logging.WARNING)  # quiet the gateway chatter
     # Keep the last few thousand lines in memory so the dashboard's Settings → Logs
     # can show them (the packaged app has no console to scroll).
@@ -62,6 +74,10 @@ def main() -> None:
 
         sandbox_host()
         return
+    if sys.argv[1:2] == ["--server-tool"]:  # polled, so it starts as light as it can too
+        from olisar.runtime.server_tool import main as server_tool
+
+        sys.exit(server_tool(sys.argv[2:]))
     import argparse
     import asyncio
     import gc
@@ -71,6 +87,11 @@ def main() -> None:
     # keeps walking all of them to find that out. Whatever runs turns it back on once it serves.
     gc.disable()
     _force_utf8_io()  # before any print/log — a stray ⚠ otherwise crashes on Windows cp1252
+    if sys.argv[1:2] == ["--server-run"]:
+        from olisar.runtime.server_tool import serve
+
+        serve(sys.argv[2], _setup_logging)
+        return
     # Must run before anything imports olisar.config / opens the DB.
     from olisar.runtime import paths
 

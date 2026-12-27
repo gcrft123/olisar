@@ -11,7 +11,8 @@ import { configureReplayMock, replayMock } from './replay'
 export type MockEnv = {
   /** SETUP_MOCK: '' | '1' | 'second' | 'intents' — open on the setup wizard; 'server' — on the
    *  server panel of a server that has been up a few hours, which goes to the final screen.
-   *  'down' — that panel with the bot powered down from the console. */
+   *  'down' — that panel with the bot powered down from the console. 'away' — that panel for a
+   *  home server that can't be reached from this network; 'lost' — for a cloud one that can't. */
   setup?: string
   /** FRESH_MOCK: '' | '1' | 'refused' | 'refused-console' — a console just after setup. */
   fresh?: string
@@ -570,9 +571,28 @@ const MOCK_AUDIT = {
 // A value starting with "bad" takes that step's failure path: a token (Discord rejects it), a
 // client secret or Gemini key (not accepted), a Tailscale key (Funnel refuses; on the deploy
 // step, Tailscale refuses it and the bot deploys with no console address, which the control
-// panel then offers to fix with a new key), a VM address (the deploy fails with its install
-// log, or the connect can't reach it). Connecting to a VM whose address ends in .9 finds two
-// installs and asks which bot this is.
+// panel then offers to fix with a new key), or a server address.
+//
+// A server's address decides what Check connection, Deploy, Connect, Reconnect and Move find
+// there. The same goes for the Move dialog in the console's Settings (no SETUP_MOCK needed).
+//   badpass…     turns the app's key away and wants the user's password
+//   badsudo…     lets Olisar in, but needs the password or a command run there to use Docker
+//   badkey…      turns the key away and doesn't allow passwords, so the key is added there
+//   baddocker…   has something only a command run there fixes
+//   bados…       is a system Olisar doesn't run on
+//   mac…         a Mac: a service to add, and no Docker
+//   macbook…     a Mac laptop with FileVault on, so there are notes to read
+//   badmac…      a Mac that needs the password to add the service
+//   win…         a Windows PC
+//   badwin…      a Windows PC, signed in to with an account that isn't an administrator
+//   badwinpass…  a Windows PC that wants the account's password
+//   badinstall…  checks out, then the deploy fails partway with its install log
+//   bad…         can't be reached
+//   ….9          runs two installs already, so connecting asks which bot this is
+//   ….30         has everything, so deploying changes nothing
+//   ….40         has Docker, stopped and without Compose
+//   any other    needs Docker, and the user let into it (unless that's root)
+// A password starting with "bad" is wrong, wherever one is asked for.
 //
 // A token containing "intents" belongs to an app whose intents setup can't switch on, so the
 // Bot step waits for the operator to; they come on 8 seconds in. The redirect URLs register
@@ -606,7 +626,17 @@ function mockBot() {
 }
 const FRESH_STATE = { reconnected: false }
 // `consoleErr`: the server bot deployed with a key Tailscale refused, until a new one is given.
-const SETUP_STATE = { done: '' as '' | 'local' | 'server', unread: false, consoleErr: '', bootAt: 0, botOn: false }
+// `at`: where the server is, once one has been deployed or connected to.
+const SETUP_STATE = {
+  done: '' as '' | 'local' | 'server', unread: false, consoleErr: '', bootAt: 0, botOn: false,
+  at: null as null | { host: string; user: string; port: number },
+}
+const MOCK_AT = {
+  cloud: { host: '203.0.113.9', user: 'ubuntu', port: 22 },
+  home: { host: '192.168.1.20', user: 'sam', port: 2222 },
+}
+const isPrivate = (host: string) => /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|f[cd]|fe80:)/i.test(host) || host.endsWith('.local') || !/[.:]/.test(host)
+
 const MOCK_KEY_REFUSED = 'Tailscale rejected the auth key: it has expired, was revoked, or was already used. Use a new one.'
 // When each thing the wizard waits on was first polled for, so it can "happen" a few seconds
 // later as if the operator had done it: the intents coming on, the redirect URLs being added,
@@ -657,7 +687,7 @@ function mockSetupApp(token: string, polled: boolean, origin = '') {
 }
 const MOCK_PUBKEY = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHq7mZ0x3cN8vWkq2d1p5sQyR4tLb9uFjE6aGhYcTzUo olisar-app'
 const MOCK_INSTALL_LOG = [
-  '==> Checking the VM', 'Ubuntu 22.04.4 LTS (aarch64), 23 GB free',
+  '==> Checking the server', 'Ubuntu 22.04.4 LTS (aarch64), 23 GB free',
   '==> Installing Docker', 'docker 27.3.1 installed',
   '==> Writing the config to ~/olisar/.env',
   '==> Pulling ghcr.io/gcrft123/olisar:2.0.0-beta.1',
@@ -732,6 +762,67 @@ function mockActivity() {
   }
 }
 
+// What the backend finds at a server's address (see the table above SETUP).
+function mockCheck(b: any) {
+  const host = String(b.host || '').trim(), user = String(b.user || '').trim() || 'ubuntu', port = Number(b.port) || 22
+  const password = String(b.password || ''), wrong = password.toLowerCase().startsWith('bad')
+  const machine = { platform: 'linux', os: 'Debian GNU/Linux 13', arch: 'x86-64', docker: '', free_gb: 303 }
+  const no = (stage: string, error: string, more: object = {}) =>
+    ({ ok: false, stage, error, needs_password: false, fix: '', machine: null, will: [], notes: [], bots: 0, host, user, port, ...more })
+  const is = (s: string) => host.toLowerCase().startsWith(s)
+  const addKey = `mkdir -p ~/.ssh && chmod 700 ~/.ssh && { echo; echo '${MOCK_PUBKEY}'; } >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys`
+  if (is('badkey')) return no('auth', `The server didn't accept Olisar's SSH key for ${user}, and it doesn't allow signing in with a password. Add the key to it with the SSH key option.`, { fix: addKey })
+  if (is('badpass') && (!password || wrong)) {
+    return no('auth', wrong ? `The server didn't accept that password for ${user}.`
+      : `The server didn't accept Olisar's SSH key for ${user}. Enter that account's password, or add the key to the server.`, { needs_password: true, fix: addKey })
+  }
+  if (is('badsudo') && (!password || wrong)) {
+    return no('access', `Olisar has to let ${user} use Docker, and sudo on this machine ${wrong ? "didn't accept that password" : 'asks for a password'}.`,
+      { needs_password: true, fix: `sudo usermod -aG docker ${user}`, machine: { ...machine, docker: '27.3.1' } })
+  }
+  if (is('baddocker')) return no('docker', 'The docker command on this machine is Podman, and Olisar needs Docker itself. Remove the podman-docker package, then check again.', { fix: 'sudo apt-get remove podman-docker', machine })
+  if (is('bados')) return no('system', 'Olisar runs on Linux, macOS and Windows, and this server runs FreeBSD.')
+  const mac = { platform: 'macos', os: 'macOS 26.2', arch: 'arm64', docker: '', free_gb: 412 }
+  const win = { platform: 'windows', os: 'Windows 11 Pro', arch: 'x86-64', docker: '', free_gb: 186 }
+  const service = ['start_at_boot', 'keep_awake']
+  const ready = (m: object, notes: string[] = []) =>
+    ({ ...no('ready', ''), ok: true, machine: m, will: service, notes })
+  if (is('badmac') && (!password || wrong)) {
+    return no('access', `Olisar has to add a service that starts it with the server, and sudo there ${wrong ? "didn't accept that password" : 'asks for a password'}.`,
+      { needs_password: true, fix: `sudo launchctl bootstrap system /Library/LaunchDaemons/com.olisar.server.${user}.plist`, machine: mac, will: service })
+  }
+  if (is('badwinpass') && (!password || wrong)) {
+    return no('auth', wrong ? `The server didn't accept that password for ${user}. For a Microsoft account, enter its password, not the PIN.`
+      : `The server didn't accept Olisar's SSH key for ${user}. Enter that account's password, or add the key to the server.`,
+      { needs_password: true, fix: 'powershell -NoProfile -EncodedCommand JABrAD0AJwBzAHMAaAAtAGUAZAAyADUANQAxADkA', platform: 'windows' })
+  }
+  if (is('badwin') && !is('badwinpass')) return no('access', `Olisar needs an administrator account to add the service that starts it, and ${user} isn't one. Sign in with an administrator account.`, { machine: win, will: service })
+  if (is('macbook')) return ready(mac, ['FileVault is on, so after a restart the bot starts once someone unlocks this Mac.', "Closing the lid puts it to sleep, and the bot stops until it's opened."])
+  if (is('mac') || is('badmac')) return ready(mac)
+  if (is('win') || is('badwinpass')) return ready(win)
+  if (is('bad') && !is('badpass') && !is('badsudo') && !is('badinstall')) {
+    return no('address', `Couldn't reach the server: ${host} didn't answer on port ${port}. Check the address, that the machine is on, and that its firewall lets SSH in.`)
+  }
+  const full = { ...machine, docker: '27.3.1' }
+  const found = host.endsWith('.30') || host.endsWith('.9') ? { machine: full, will: [] }
+    : host.endsWith('.40') ? { machine: { ...full, arch: 'arm64' }, will: ['install_compose', 'start_docker'] }
+    : { machine, will: ['install_docker', ...(user === 'root' ? [] : ['docker_group'])] }
+  return { ok: true, stage: 'ready', error: '', needs_password: false, fix: '', notes: [], bots: host.endsWith('.9') ? 2 : 0, host, user, port, ...found }
+}
+
+// The calls that reach a server for a bot, in the wizard and from Settings ▸ Bots alike.
+function serverMock(req: any, url: string, send: (obj: unknown, status?: number) => void): boolean {
+  const answer = (ms: number, fn: (b: any) => unknown) => { readBody(req, (b) => setTimeout(() => send(fn(b)), ms)); return true }
+  if (url.startsWith('/api/server/check') || /^\/api\/bots\/[^/]+\/check-server/.test(url)) return answer(1600, mockCheck)
+  if (url.startsWith('/api/bots/share-server')) return answer(1400, () => ({ ok: true, ...MOCK_AT.cloud, admin_allowlist: 'gcrft123' }))
+  if (/^\/api\/bots\/[^/]+\/pubkey/.test(url) || url.startsWith('/api/server/pubkey')) return answer(600, () => ({ public_key: MOCK_PUBKEY }))
+  if (/^\/api\/bots\/[^/]+\/move/.test(url)) return answer(3000, (b) => {
+    const r = b.target === 'server' ? mockCheck(b) : { ok: true }
+    return r.ok ? { ok: true, note: '' } : r
+  })
+  return false
+}
+
 function setupMock(req: any, url: string, send: (obj: unknown, status?: number) => void): boolean {
   const later = (ms: number, fn: () => void) => { setTimeout(fn, ms); return true }
   const body = (fn: (b: any) => void) => {
@@ -747,7 +838,8 @@ function setupMock(req: any, url: string, send: (obj: unknown, status?: number) 
   }
   // `SETUP_MOCK=server`: an install that finished long ago, on a server up for a few hours.
   // `SETUP_MOCK=down`: the same, with the Discord bot powered down from the console.
-  if ((SETUP === 'server' || SETUP === 'down') && !SETUP_STATE.done) {
+  const panel = ['server', 'down', 'away', 'lost'].includes(SETUP)
+  if (panel && !SETUP_STATE.done) {
     SETUP_STATE.done = 'server'
     SETUP_STATE.bootAt = Date.now() - (3 * 3600 + 720) * 1000
     SETUP_WAIT.signin = Date.now() - 60000
@@ -756,7 +848,7 @@ function setupMock(req: any, url: string, send: (obj: unknown, status?: number) 
   if (url.startsWith('/api/setup/status')) {
     // The read straight after finishing sees the finished install, which is what routes the
     // wizard into the console. Any read after that is a reload, and starts setup over.
-    const done = SETUP_STATE.unread || SETUP === 'server' || SETUP === 'down' ? SETUP_STATE.done : ''
+    const done = SETUP_STATE.unread || panel ? SETUP_STATE.done : ''
     SETUP_STATE.unread = false
     if (!done) {
       SETUP_STATE.done = ''
@@ -771,20 +863,18 @@ function setupMock(req: any, url: string, send: (obj: unknown, status?: number) 
   if (SETUP_STATE.done === 'local' && (url === '/api/me' || url.startsWith('/api/member/session'))) {
     return send({ detail: 'not signed in' }, 401), true
   }
-  if (url.startsWith('/api/bots/share-server')) return body(() => later(1400, () => send({
-    ok: true, host: '203.0.113.9', user: 'ubuntu', admin_allowlist: 'gcrft123',
-  })))
-  if (/^\/api\/bots\/[^/]+\/pubkey/.test(url)) return later(500, () => send({ public_key: MOCK_PUBKEY }))
+  if (serverMock(req, url, send)) return true
+  const at = SETUP_STATE.at || (SETUP === 'away' ? MOCK_AT.home : MOCK_AT.cloud)
   if (url.startsWith('/api/bots')) {
     const first = SETUP !== 'second'
     const configured = !!SETUP_STATE.done
     const me = { id: first ? 'default' : 'e5f6a7b8', name: first ? 'Olisar' : 'Staging bot', created: true, state: 'ready',
-      configured, hosting_mode: SETUP_STATE.done === 'server' ? 'server' : 'local', server_host: SETUP_STATE.done === 'server' ? '203.0.113.9' : '',
+      configured, hosting_mode: SETUP_STATE.done === 'server' ? 'server' : 'local', server_host: SETUP_STATE.done === 'server' ? at.host : '', server_port: at.port,
       bot: { running: configured, ready: configured, id: '', name: '', avatar: '' } }
     const others = first ? [] : [
       { id: 'default', name: 'Red Nebula bot', created: true, state: 'ready', configured: true, hosting_mode: 'local', server_host: '',
         bot: { running: true, ready: true, id: '1', name: 'Red Nebula', avatar: '' } },
-      { id: 'a1b2c3d4', name: 'Support bot', created: true, state: 'ready', configured: true, hosting_mode: 'server', server_host: '203.0.113.9',
+      { id: 'a1b2c3d4', name: 'Support bot', created: true, state: 'ready', configured: true, hosting_mode: 'server', server_host: '203.0.113.9', server_port: 22,
         bot: { running: false, ready: false, id: '', name: '', avatar: '' } },
     ]
     if (url.startsWith('/api/bots/active')) return send({ ...me, active_id: me.id }), true
@@ -807,28 +897,39 @@ function setupMock(req: any, url: string, send: (obj: unknown, status?: number) 
     ? send({ detail: 'Funnel isn’t turned on for this tailnet. Turn it on at https://login.tailscale.com/f/funnel?node=olisar, then press Enable again.' }, 400)
     : (SETUP_TUNNEL.url = `https://${(b.hostname || 'olisar').trim()}.tail4f2a.ts.net`,
       send({ ok: true, public_url: SETUP_TUNNEL.url, redirect_uri: `${SETUP_TUNNEL.url}/auth/callback` }))))
-  if (url.startsWith('/api/server/pubkey')) return later(600, () => send({ public_key: MOCK_PUBKEY }))
-  if (url.startsWith('/api/server/deploy')) return body((b) => later(4500, () => {
-    if (bad(b.host)) return send({ ok: false, error: 'The install stopped: the VM couldn’t download the Olisar image.', log: MOCK_INSTALL_LOG })
-    finish('server')
-    SETUP_STATE.consoleErr = bad(/^TAILSCALE_AUTH=(.*)$/m.exec(String(b.env))?.[1]) ? MOCK_KEY_REFUSED : ''
-    send({ ok: true, console_error: SETUP_STATE.consoleErr })
-  }))
+  if (url.startsWith('/api/server/deploy')) return body((b) => {
+    const r = mockCheck(b)
+    if (!r.ok) return later(1600, () => send(r))
+    return later(4500, () => {
+      if (r.host.startsWith('badinstall')) return send({ ok: false, error: 'The install stopped: the server couldn’t download the Olisar image.', log: MOCK_INSTALL_LOG })
+      finish('server')
+      SETUP_STATE.at = { host: r.host, user: r.user, port: r.port }
+      SETUP_STATE.consoleErr = bad(/^TAILSCALE_AUTH=(.*)$/m.exec(String(b.env))?.[1]) ? MOCK_KEY_REFUSED : ''
+      send({ ok: true, console_error: SETUP_STATE.consoleErr })
+    })
+  })
   if (url.startsWith('/api/server/connect')) return body((b) => later(1800, () => {
-    if (bad(b.host)) return send({ ok: false, error: `Couldn't reach the VM: connection to ${b.host}:22 timed out` })
+    const r = mockCheck(b)
+    if (!r.ok) return send(r)
     if (String(b.host).trim().endsWith('.9') && !b.app_dir) {
       return send({ ok: false, choose: [{ dir: 'olisar', name: 'Support bot' }, { dir: 'olisar-e5f6a7b8', name: 'Staging bot' }] })
     }
-    finish('server'); send({ ok: true })
+    finish('server'); SETUP_STATE.at = { host: r.host, user: r.user, port: r.port }; send({ ok: true })
   }))
   // The control panel a server deploy lands on. The container reads as starting for its first
   // few seconds, then healthy; Docker's healthcheck runs every 30 seconds.
   if (url.startsWith('/api/server/status')) {
+    const where = { configured: true, ...at, private: isPrivate(at.host), auto_updating: false }
+    if ((SETUP === 'away' || SETUP === 'lost') && !SETUP_STATE.at) {
+      return later(1200, () => send({ ...where, reachable: false, running: false, error: `Couldn't reach the server: ${at.host} ${where.private
+        ? "only works on the machine's own network. Check that you're on that network and the machine is on. The bot may still be running."
+        : `didn't answer on port ${at.port}. Check the address, that the machine is on, and that its firewall lets SSH in.`}` }))
+    }
     const boot = SETUP_STATE.bootAt || Date.now()
     const up = Date.now() - boot
     const lastCheck = up < 3000 ? 0 : boot + 3000 + Math.floor((up - 3000) / 30000) * 30000
     return send({
-      configured: true, host: '203.0.113.9', auto_updating: false, reachable: true, running: true, state: 'running',
+      ...where, reachable: true, running: true, state: 'running',
       health: up < 3000 ? 'starting' : 'healthy', version: '2.0.0-beta.1', revision: '', digest: '', logs: '',
       started_at: new Date(boot).toISOString(), health_at: lastCheck ? new Date(lastCheck).toISOString() : '',
       url: SETUP_STATE.consoleErr ? '' : tsUrl(RENAMED.server), console_error: SETUP_STATE.consoleErr,
@@ -898,13 +999,14 @@ export function handle(req: any, url: string, send: MockSend, next: () => void):
   if (url.startsWith('/api/tunnel/discord')) {
     return send({ ok: true, app_id: MOCK_APP_ID, redirect: `${tsUrl(RENAMED.local)}/auth/callback`, added: redirectListed('local') })
   }
+  if (serverMock(req, url, send)) return
   if (url.startsWith('/api/bots')) {
     // Shaped like the desktop gateway's answer: one running bot, one on a server, one
     // not set up yet — every state the switcher and Settings ▸ Bots draw.
     const bots = [
       { id: 'default', name: 'Red Nebula bot', created: true, state: 'ready', configured: true, hosting_mode: 'local', server_host: '',
         bot: { running: true, ready: true, id: '1', name: 'Red Nebula', avatar: '' } },
-      { id: 'a1b2c3d4', name: 'Support bot', created: true, state: 'ready', configured: true, hosting_mode: 'server', server_host: '203.0.113.9',
+      { id: 'a1b2c3d4', name: 'Support bot', created: true, state: 'ready', configured: true, hosting_mode: 'server', server_host: '203.0.113.9', server_port: 22,
         bot: { running: false, ready: false, id: '', name: '', avatar: '' } },
       { id: 'e5f6a7b8', name: 'Staging bot', created: true, state: 'ready', configured: false, hosting_mode: 'local', server_host: '',
         bot: { running: false, ready: false, id: '', name: '', avatar: '' } },

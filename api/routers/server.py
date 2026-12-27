@@ -1,4 +1,4 @@
-"""Server-hosting control: drive the operator's remote Olisar VM over SSH.
+"""Server-hosting control: drive the operator's remote Olisar server over SSH.
 
 All routes are loopback-gated (``require_local_request``) — in server mode there's no local
 Discord bot to authenticate against, so control lives with whoever's at the machine, exactly
@@ -13,15 +13,16 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
+from api.server_input import ServerIn, ServerRoute
 from api.trust import require_local_request
 from olisar.runtime import remote
 
-router = APIRouter(prefix="/api/server", tags=["server"], dependencies=[Depends(require_local_request)])
+router = APIRouter(
+    prefix="/api/server", tags=["server"], dependencies=[Depends(require_local_request)], route_class=ServerRoute,
+)
 
 
-class DeployIn(BaseModel):
-    host: str
-    user: str | None = "ubuntu"
+class DeployIn(ServerIn):
     env: str
 
 
@@ -35,15 +36,22 @@ async def pubkey() -> dict:
     return {"public_key": await remote.public_key()}
 
 
+@router.post("/check")
+async def check(body: ServerIn) -> dict:
+    """Whether a deploy would work on this server and what it would change: ``{ok, stage, error,
+    needs_password, fix, machine, will, bots, host, user, port}``. All it changes itself is to
+    add the app's SSH key, when a password was given and the key isn't there."""
+    return await remote.check(body.host or "", body.user or "", **body.where)
+
+
 @router.post("/deploy")
 async def deploy(body: DeployIn) -> dict:
-    """SSH into the VM, install Docker + the config, and start the container."""
-    return await remote.deploy(body.host, body.user or "ubuntu", body.env)
+    """SSH into the server, install Docker + the config, and start the container. A server that
+    fails the check answers as ``check`` does."""
+    return await remote.deploy(body.host or "", body.user or "", body.env, **body.where)
 
 
-class ConnectIn(BaseModel):
-    host: str
-    user: str | None = "ubuntu"
+class ConnectIn(ServerIn):
     app_dir: str | None = ""  # which install, on a VM that runs several bots
 
 
@@ -51,7 +59,7 @@ class ConnectIn(BaseModel):
 async def connect(body: ConnectIn) -> dict:
     """Adopt a VM that already runs Olisar (verify over SSH, persist — no reinstall). On a
     VM running several bots, answers ``choose`` until told which install this is."""
-    return await remote.connect(body.host, body.user or "ubuntu", body.app_dir or "")
+    return await remote.connect(body.host or "", body.user or "", body.app_dir or "", **body.where)
 
 
 @router.post("/power")

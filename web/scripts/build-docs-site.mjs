@@ -408,7 +408,7 @@ for (const g of SITE_GROUPS) {
 
 const intro = `# Olisar documentation
 
-Olisar is a self-hosted AI bot for Discord. It runs as your own Discord bot, from a desktop app on your computer or on a cloud server you control, and it uses your own free Google Gemini key.
+Olisar is a self-hosted AI bot for Discord. It runs as your own Discord bot, from a desktop app on your computer or on a server you control (a cloud VM or a Linux, macOS or Windows computer you own), and it uses your own free Google Gemini key.
 
 This file has the same pages as the console's Docs tab, plus the setup guide. If you're new, read [${byId.overview.title}](#${mdSlug(byId.overview.title)}), then [Setup](#setup).
 

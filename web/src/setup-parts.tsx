@@ -6,15 +6,18 @@ import { CopyGlyph, Icon } from './icons'
 import { toast } from './overlays'
 import { Badge, copyText } from './ui'
 
-// A code-preview box (DESIGN.md CodeBlock) with a copy button that flips to a check.
-export function Cb({ file, code }: { file: string; code: string }) {
+// A code-preview box (DESIGN.md CodeBlock) with a copy button that flips to a check. `off`:
+// what's in it stands in for something not ready yet, so it's dimmed and can't be copied.
+export function Cb({ file, code, off }: { file: string; code: string; off?: boolean }) {
   const [done, setDone] = useState(false)
   return (
-    <div className="codeblock" style={{ marginBottom: 12 }}>
+    <div className={'codeblock' + (off ? ' off' : '')}>
       <div className="head">
         <span className="file">{file}</span>
         <button
+          type="button"
           className="cb-copy"
+          disabled={off}
           aria-label="Copy"
           data-tip={done ? 'Copied' : 'Copy'}
           onClick={async () => {
@@ -60,7 +63,8 @@ export function PubkeyBox({ state }: { state: ReturnType<typeof usePubkey> }) {
       </div>
     )
   }
-  return <Cb file="app SSH public key" code={state.pubkey && !state.loading ? state.pubkey : 'generating…'} />
+  const ready = !!state.pubkey && !state.loading
+  return <Cb file="app SSH public key" code={ready ? state.pubkey : 'generating…'} off={!ready} />
 }
 
 export function CopyText({ text, label = 'Copy' }: { text: string; label?: string }) {

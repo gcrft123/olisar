@@ -5,8 +5,9 @@ import { DiscordLogo, Icon } from './icons'
 import { FeedbackButton } from './settings'
 import { logTail, reportBody } from './feedback'
 import { SHAPE } from './form'
-import { Cb, CopyText, DisclosureChev, Linkified, PubkeyBox, RedirectRow, usePubkey } from './setup-parts'
-import { handOff, Pane, shake, useForm, usePulseOn, useShell } from './onboarding'
+import { Glide, handOff, Pane, shake, useForm, usePulseOn, useShell } from './onboarding'
+import { onEnter, platformOf, serverAt, ServerAccess, ServerProblem, turnedAway, useServerAccess, type Platform } from './serveraccess'
+import { Cb, CopyText, Linkified, RedirectRow } from './setup-parts'
 import { Badge, Field, Segmented, Select, Text, usePoll } from './ui'
 
 export type SetupPrefill = {
@@ -30,7 +31,10 @@ export type SetupStatus = {
   prefill?: SetupPrefill
 }
 
-type Mode = 'local' | 'tunnel' | 'server'
+// Two ways to a server: a cloud VM made for the bot, or a machine the operator owns. They
+// differ only in how the Deploy step reaches it.
+type Mode = 'local' | 'tunnel' | 'server' | 'own'
+const onServer = (m: Mode) => m === 'server' || m === 'own'
 
 // The hosting choice — the one decision in the wizard that can't be changed later without a
 // move. It was three click-only <div>s, so a keyboard or screen-reader operator was stuck on
@@ -39,7 +43,8 @@ type Mode = 'local' | 'tunnel' | 'server'
 const MODES: { id: Mode; title: string; blurb: string }[] = [
   { id: 'local', title: 'Local unshared hosting', blurb: 'Runs on this machine, reachable only from here.' },
   { id: 'tunnel', title: 'Local shared hosting', blurb: 'Runs on this machine, shared online over Tailscale so other admins can sign in. Free, no domain.' },
-  { id: 'server', title: 'Server shared hosting', blurb: 'Runs 24/7 on a free cloud server, even with this computer off.' },
+  { id: 'server', title: 'Cloud server hosting', blurb: 'Runs 24/7 on a free cloud server, even with this computer off.' },
+  { id: 'own', title: 'Your own server', blurb: 'Runs 24/7 on a computer you own, such as a home server.' },
 ]
 
 function ModeChoice({ mode, onPick }: { mode: Mode; onPick: (m: Mode) => void }) {
@@ -83,7 +88,7 @@ function stepsFor(mode: Mode): StepId[] {
     'where', 'bot',
     ...(mode === 'tunnel' ? ['remote' as const] : []),
     'signin', 'server', 'keys',
-    ...(mode === 'server' ? ['deploy' as const] : []),
+    ...(onServer(mode) ? ['deploy' as const] : []),
   ]
 }
 
@@ -172,7 +177,7 @@ function ArrivingLine({ id, children }: { id: string; children: ReactNode }) {
  *  token then stands in for most of what the Developer Portal used to be visited for: the
  *  client ID comes from it, the intents are switched on through it, and the invite link is
  *  built from it. Local hosting saves + starts the bot here; server hosting instead installs
- *  Olisar onto the operator's VM over SSH. */
+ *  Olisar onto the operator's server over SSH. */
 export function SetupWizard(
   { status, onDone }:
   { status: SetupStatus; onDone: () => void },
@@ -249,21 +254,26 @@ export function SetupWizard(
   // for it outright went wrong: the operator is already whoever owns the Discord app, and the
   // username the field invited isn't something ADMIN_ALLOWLIST can parse.
   const [adminUser, setAdminUser] = useState('')
-  // A standalone shortcut (from the first page): adopt a VM that already runs Olisar,
+  // A standalone shortcut (from the first page): adopt a server that already runs Olisar,
   // skipping the whole setup. Rendered as its own screen, not a wizard step.
   const [connectMode, setConnectMode] = useState(false)
-  const [serverUser, setServerUser] = useState('ubuntu')
-  const [serverHost, setServerHost] = useState('')
-  const [showKey, setShowKey] = useState(false)  // the collapsible "add this key" fallback
+  // How to reach the server, per form: what's typed for a cloud VM isn't about a home server.
+  const cloud = useServerAccess({ user: 'ubuntu' })
+  const own = useServerAccess()
+  const existing = useServerAccess()
+  const access = mode === 'own' ? own : cloud
   const [deploying, setDeploying] = useState(false)
   const [deployLog, setDeployLog] = useState('')
   const [deployErr, setDeployErr] = useState('')
+  // The command that fixes what a server another bot shares turned the deploy away for.
+  const [deployFix, setDeployFix] = useState<{ fix: string; platform?: Platform } | null>(null)
   // The bot deployed and is running, but its console has no address (Tailscale refused the
   // key, most often). Not a failed deploy: the fix is a new key and another Deploy.
   const [consoleErr, setConsoleErr] = useState('')
-  // A VM running several bots: which install is this one (the connect screen asks).
+  // A server running several bots: which install is this one (the connect screen asks).
   const [installs, setInstalls] = useState<{ dir: string; name: string }[]>([])
   const [installDir, setInstallDir] = useState('')
+  useEffect(() => { setInstalls([]); setInstallDir('') }, [existing.v.host, existing.v.port])
 
   // Server hosting can go on a server another bot already runs on: nothing to create, no key
   // to paste — that bot lets this one in (see api.shareServer). Offered first when there is
@@ -271,7 +281,7 @@ export function SetupWizard(
   const [sourceChoice, setSourceChoice] = useState<string | null>(null)
   const source = sourceChoice ?? (shared[0]?.from.id || 'new')
   const sharing = source !== 'new'
-  const [share, setShare] = useState<{ from: string; host: string; user: string } | null>(null)
+  const [share, setShare] = useState<{ from: string; host: string; user: string; port: number } | null>(null)
   const [shareBusy, setShareBusy] = useState(false)
   const [shareErr, setShareErr] = useState('')
 
@@ -293,8 +303,8 @@ export function SetupWizard(
   const cur = steps[Math.min(step, last)]
 
   // Sign-in redirects back to whichever address the browser used, so that's the one to
-  // register: this window's own. A server's console lives on the VM, not here.
-  const redirects = mode === 'server' ? [] : [
+  // register: this window's own. A server's console is on the server, not here.
+  const redirects = onServer(mode) ? [] : [
     window.location.origin + '/auth/callback',
     ...(mode === 'tunnel' && tunnelUrl ? [tunnelUrl.replace(/\/$/, '') + '/auth/callback'] : []),
   ]
@@ -317,11 +327,6 @@ export function SetupWizard(
     setGuilds(gs)
   }), 3000, watching && !done)
 
-  // The app's SSH key: always needed on the Deploy step (new VM); on the connect
-  // screen it's only a fallback (the key is already on a VM the app set up), fetched lazily
-  // when the operator expands "Can't connect?".
-  const pk = usePubkey((cur === 'deploy' && !sharing) || (connectMode && showKey))
-
   // Reaching the Deploy step with another bot's server picked: get this bot let in, and
   // carry over what the new install should reuse unless the operator already typed it.
   useEffect(() => {
@@ -332,7 +337,7 @@ export function SetupWizard(
       .then((r: any) => {
         if (!alive) return
         if (!r?.ok) throw new Error(r?.error || 'Couldn’t use that server.')
-        setShare({ from: source, host: r.host, user: r.user || 'ubuntu' })
+        setShare({ from: source, host: r.host, user: r.user || 'ubuntu', port: r.port || 22 })
         setAdminUser((a) => a || r.admin_allowlist || '')
       })
       .catch((e: any) => { if (alive) setShareErr(e?.message || 'Couldn’t use that server.') })
@@ -371,7 +376,7 @@ export function SetupWizard(
     }
     if (cur === 'server' && !guilds.length) return `Add ${bot?.username || 'your bot'} to a server to continue.`
     if (cur === 'keys') {
-      if (mode === 'server' && !gemini.trim()) return 'A server can’t start Olisar without a Gemini key.'
+      if (onServer(mode) && !gemini.trim()) return 'A server can’t start Olisar without a Gemini key.'
       if (gemini.trim() && geminiCheck.state === 'bad') return 'Fix the Gemini key, or clear it to add it later.'
     }
     return ''
@@ -392,7 +397,7 @@ export function SetupWizard(
     if (cur === 'bot' && (!token.trim() || tokenCheck.state === 'bad')) return 's-token'
     if (cur === 'remote' && !tunnelDone && !tunnelAuthKey.trim()) return 's-ts'
     if (cur === 'signin' && (!secret.trim() || secretCheck.state === 'bad')) return 's-secret'
-    if (cur === 'keys' && ((mode === 'server' && !gemini.trim()) || (gemini.trim() && geminiCheck.state === 'bad'))) return 's-gemini'
+    if (cur === 'keys' && ((onServer(mode) && !gemini.trim()) || (gemini.trim() && geminiCheck.state === 'bad'))) return 's-gemini'
     return null
   }
   // A wrong value shakes its field and marks it until it's edited or the step changes.
@@ -422,6 +427,7 @@ export function SetupWizard(
 
   function showConnect(on: boolean) {
     setDeployErr('')
+    existing.clear(); existing.done()
     setMoved({ what: 'screen', back: !on })
     setConnectMode(on)
   }
@@ -481,60 +487,65 @@ export function SetupWizard(
     }
   }
 
-  // Server hosting: the app SSHes into the operator's VM, installs Docker + the config,
-  // and starts the container. On success the app is in server mode (no local bot) and
+  // Server hosting: the app SSHes into the operator's server, installs what it runs on and the config,
+  // and starts the bot. On success the app is in server mode (no local bot) and
   // flips to the remote control panel.
   async function deployServer() {
-    setDeployErr(''); setConsoleErr('')
-    const host = sharing ? share?.host || '' : serverHost.trim()
-    const user = sharing ? share?.user || 'ubuntu' : serverUser.trim() || 'ubuntu'
-    if (sharing && !host) return setDeployErr(shareErr || 'Still connecting to that server.')
-    if (!host) { flag('s-host'); return setDeployErr('Enter the VM’s public IP address.') }
+    setDeployErr(''); setDeployFix(null); setConsoleErr('')
+    if (sharing && !share) return setDeployErr(shareErr || 'Still connecting to that server.')
+    const to = sharing ? { host: share!.host, user: share!.user, port: share!.port, password: '' } : access.target()
+    if (!to) return
     if (!(gemini.trim() && tunnelAuthKey.trim())) {
       if (!tunnelAuthKey.trim()) flag('s-ts2')
       return setDeployErr('A Gemini key and a Tailscale auth key are both required.')
     }
     setDeploying(true); setDeployLog('')
     try {
-      const r = await api.serverDeploy({ host, user, env: envFile })
+      const r = await api.serverDeploy({ ...to, env: envFile })
+      if (r?.ok) access.done()
       if (r?.ok && r.console_error) setConsoleErr(r.console_error)
+      else if (turnedAway(r) && !sharing) access.fail(r)
+      else if (r?.needs_password) {
+        // The other bot's server wants a password, which only the form for a new one asks for.
+        access.load(to)
+        setSourceChoice('new')
+        access.fail(r)
+      }
       else if (r?.ok) { finished(); return }
-      else { setDeployErr(r?.error || 'Deploy failed.'); setDeployLog(r?.log || '') }
+      else { setDeployErr(r?.error || 'Deploy failed.'); setDeployFix(r?.fix ? { fix: r.fix, platform: platformOf(r) } : null); setDeployLog(r?.log || '') }
     } catch (e: any) {
       setDeployErr(e?.message || 'Couldn’t reach the server.')
     }
     setDeploying(false)
   }
 
-  // Connect to a VM that already runs Olisar (no reinstall) — the app just verifies over
+  // Connect to a server that already runs Olisar (no reinstall) — the app just verifies over
   // SSH and adopts it, then flips to the control panel.
   async function connectServer() {
-    setDeployErr('')
-    if (!serverHost.trim()) { flag('c-host'); return setDeployErr('Enter the VM’s public IP address.') }
+    const to = existing.target()
+    if (!to) return
     setDeploying(true)
     try {
-      // Another bot here already runs on that VM: have it let this bot's key in first.
-      const via = shared.find((x) => x.host === serverHost.trim())
+      // Another bot here already runs on that server: have it let this bot's key in first.
+      const via = shared.find((x) => x.host === to.host && x.port === to.port)
       if (via) await api.shareServer(via.from.id).catch(() => null)
-      const r = await api.serverConnect({
-        host: serverHost.trim(), user: serverUser.trim() || 'ubuntu', app_dir: installDir || undefined,
-      })
-      if (r?.ok) { await dropTunnel(); finished(); return }
-      if (r?.choose?.length) { setInstalls(r.choose); setInstallDir(r.choose[0].dir); setDeployErr('') }
-      else { setDeployErr(r?.error || 'Couldn’t connect to that VM.') }
+      const r = await api.serverConnect({ ...to, app_dir: installDir || undefined })
+      if (r?.ok) { existing.done(); await dropTunnel(); finished(); return }
+      if (r?.choose?.length) { setInstalls(r.choose); setInstallDir(r.choose[0].dir) }
+      else existing.fail(r || {})
     } catch (e: any) {
-      setDeployErr(e?.message || 'Couldn’t reach the server.')
+      existing.fail({ error: e?.message })
     }
     setDeploying(false)
   }
 
   // The buttons' primary action, per screen and step.
   const primary = connectMode
-    ? { label: deploying ? 'Connecting…' : 'Connect', run: connectServer, off: deploying || done }
+    ? { label: deploying ? 'Connecting…' : 'Connect', run: connectServer, off: deploying || done || existing.checking }
     : step < last
       ? { label: 'Continue', run: next, off: redirectPending }
-      : mode === 'server'
-        ? { label: deploying ? 'Deploying…' : 'Deploy to server', run: deployServer, off: deploying || done || (sharing && shareBusy) }
+      : onServer(mode)
+        ? { label: deploying ? 'Deploying…' : 'Deploy to server', run: deployServer, off: deploying || done || (sharing ? shareBusy : access.checking) }
         // Starts the bot, not the app, which is already running. "the bot" rather than its
         // name: the button doesn't wrap, and a Discord name can be 32 characters, no spaces.
         : { label: saving ? 'Saving…' : 'Finish & start the bot', run: finish, off: saving }
@@ -552,6 +563,14 @@ export function SetupWizard(
       primaryBtn.current?.focus()
     }
   }, [step])  // eslint-disable-line react-hooks/exhaustive-deps
+  // A deploy or connect that failed leaves focus on nothing, since its button was disabled
+  // while it ran. It goes back there, unless the failure pointed at a field.
+  const wasDeploying = useRef(false)
+  useEffect(() => {
+    const failed = wasDeploying.current && !deploying && !done
+    wasDeploying.current = deploying
+    if (failed && (!document.activeElement || document.activeElement === document.body)) primaryBtn.current?.focus({ preventScroll: true })
+  }, [deploying, done])
   useEffect(() => {
     if (moved?.what !== 'screen') return
     if (connectMode) screen.current?.querySelector<HTMLInputElement>('input')?.focus()
@@ -575,7 +594,7 @@ export function SetupWizard(
   useEffect(() => {
     if (!form || done) return
     if (connectMode) return form.set(SHAPE.connect, deploying ? 0.62 : 0.12)
-    if (cur === 'where') return form.set(SHAPE.where, { local: 0, tunnel: 1, server: 2 }[mode])
+    if (cur === 'where') return form.set(SHAPE.where, { local: 0, tunnel: 1, server: 2, own: 2 }[mode])
     if (cur === 'bot') return form.set(SHAPE.bot)
     if (cur === 'remote') return form.set(SHAPE.remote)
     if (cur === 'signin') return form.set(SHAPE.signin, redirectsIn ? 1 : 0)
@@ -586,7 +605,7 @@ export function SetupWizard(
   // Livelier while something is being waited on, calm again once it answers.
   const waiting = !done && (tokenCheck.state === 'checking' || secretCheck.state === 'checking' || geminiCheck.state === 'checking'
     || (cur === 'bot' && !!bot?.intents_missing.length) || redirectPending || (cur === 'server' && !!bot && !guilds.length)
-    || provisioning || deploying || saving || shareBusy)
+    || provisioning || deploying || saving || shareBusy || access.checking || existing.checking)
   useEffect(() => { if (!done) form?.energy(waiting ? 0.7 : 0) }, [form, waiting, done])
   // Each thing Discord, Tailscale or Google confirms passes through the form once.
   usePulseOn(form, tokenCheck.state === 'ok', 1)
@@ -596,12 +615,13 @@ export function SetupWizard(
   usePulseOn(form, guilds.length > 0, 1)
   usePulseOn(form, tunnelDone, 0.9)
   usePulseOn(form, geminiCheck.state === 'ok', 0.8)
+  usePulseOn(form, !!access.result?.ok || !!existing.result?.ok, 0.8)
 
   const A = (href: string, text: string) => (
     <a href={href} target="_blank" rel="noreferrer">{text}</a>
   )
 
-  // The turnkey deploy package the operator runs on their cloud VM.
+  // The turnkey deploy package the operator runs on their server.
   const envFile = (() => {
     const L = [
       `DISCORD_TOKEN=${token.trim() || '…'}`,
@@ -623,17 +643,14 @@ export function SetupWizard(
     <div key="connect" className={'wiz-screen' + enter('screen')}>
       <h1>Connect to an existing server</h1>
       <p className="step-sub">
-        Point Olisar at a cloud VM that already runs it. Nothing is reinstalled.
+        Point Olisar at a server that already runs it. Nothing is reinstalled.
       </p>
       <div className="callout tip" style={{ marginBottom: 16 }}>
         <span className="ic"><Icon.check size={17} weight="Bold" /></span>
         <div className="callout-body">Its persona, memory, knowledge, and settings are kept.</div>
       </div>
-      <Field label="VM public IP address" desc="The VM already running Olisar.">
-        <Text field="c-host" invalid={flagged === 'c-host'} value={serverHost}
-          onChange={(v) => { setServerHost(v); setInstalls([]); setInstallDir(''); if (flagged === 'c-host') setFlagged(null) }}
-          placeholder="e.g. 203.0.113.9" mono />
-      </Field>
+      <ServerAccess s={existing} verb="Connecting" busy={deploying} report="Connecting to my existing Olisar server failed."
+        userHint="ubuntu on most cloud servers" />
       {installs.length > 0 && (
         <div className="wiz-appear">
           <Field label="Which bot is this?" desc="This server runs more than one.">
@@ -641,30 +658,10 @@ export function SetupWizard(
           </Field>
         </div>
       )}
-      <details className="disclosure" onToggle={(e) => setShowKey((e.currentTarget as HTMLDetailsElement).open)}>
-        <summary><DisclosureChev /><span className="disclosure-title">Can’t connect? Add this app’s SSH key to the VM</span></summary>
-        <div className="disclosure-body">
-          <p className="desc">
-            Paste this into the VM’s <code>~/.ssh/authorized_keys</code>, or the provider’s SSH-keys box, then Connect. A VM this app already set up trusts it automatically.
-          </p>
-          <PubkeyBox state={pk} />
-          <Field label="SSH user" desc="The VM's login user. Ubuntu images use ubuntu.">
-            <Text value={serverUser} onChange={setServerUser} placeholder="ubuntu" mono />
-          </Field>
-        </div>
-      </details>
       {deploying && (
         <div className="callout note wiz-appear" data-arrival>
           <span className="ic"><span className="spinner" /></span>
-          <div className="callout-body">Connecting to your VM over SSH…</div>
-        </div>
-      )}
-      {deployErr && (
-        <div className="err-block wiz-appear" data-arrival>
-          <div className="err">{deployErr}</div>
-          <FeedbackButton className="" prefill={{ category: 'Bug report', logs: true, message: reportBody('Connecting to my existing Olisar server failed.', deployErr) }}>
-            Report a problem
-          </FeedbackButton>
+          <div className="callout-body">Connecting to your server over SSH…</div>
         </div>
       )}
     </div>
@@ -846,7 +843,7 @@ export function SetupWizard(
                 console can add it later. */}
             <Field
               label="Gemini API key"
-              desc={mode === 'server'
+              desc={onServer(mode)
                 ? <>Powers everything {bot?.username || 'your bot'} says. Create a key in {A('https://aistudio.google.com/apikey', 'Google AI Studio')}.</>
                 : <>Powers everything {bot?.username || 'your bot'} says. Create a key in {A('https://aistudio.google.com/apikey', 'Google AI Studio')}. You can add it later, but the bot can't reply without it.</>}
             >
@@ -876,7 +873,7 @@ export function SetupWizard(
                 onChange={setSourceChoice}
                 options={[
                   ...shared.map((x) => ({ value: x.from.id, label: serverLabel(x) })),
-                  { value: 'new', label: 'A new server' },
+                  { value: 'new', label: mode === 'own' ? 'A different server' : 'A new server' },
                 ]}
               />
             )}
@@ -887,9 +884,11 @@ export function SetupWizard(
                 <div className="callout-body">
                   {shareBusy ? 'Connecting to that server…'
                     : shareErr ? shareErr
-                    : <>Olisar adds this bot to <b>{share?.host}</b>, next to the one already there. Nothing to set up on the server.</>}
+                    : <>Olisar adds this bot to <b>{share && serverAt(share.host, share.port)}</b>, next to the one already there. Nothing to set up on the server.</>}
                 </div>
               </div>
+            ) : mode === 'own' ? (
+              <ServerAccess s={own} sshHelp verb="Deploying" busy={deploying} report="Deploying Olisar to my server failed." />
             ) : (
               <>
                 {/* Creating the VM, click by click, lives in the docs, which open beside this. */}
@@ -899,16 +898,10 @@ export function SetupWizard(
                     No VM yet? <button type="button" className="linklike" onClick={() => openDocs('host-server')}>Host on a server</button> in the docs covers a free one on Oracle Cloud.
                   </div>
                 </div>
-                <Field plain label="SSH public key — paste this when creating the VM"
-                  desc="The matching private key never leaves this machine.">
-                  <PubkeyBox state={pk} />
-                </Field>
-                <Field label="VM public IP address" desc="From the instance's details page.">
-                  <Text field="s-host" invalid={flagged === 's-host'} value={serverHost}
-                    onChange={edit('s-host', setServerHost)} placeholder="e.g. 203.0.113.9" mono />
-                </Field>
+                <ServerAccess s={cloud} kind="cloud" verb="Deploying" busy={deploying} report="Deploying Olisar to my server failed." />
               </>
             )}
+            <Glide className="deploy-rest" at={`${mode}|${source}`}>
             <Field label="Tailscale auth key" desc={sharing
               ? <>A new Tailscale key is needed per bot. Create one: {A('https://login.tailscale.com/admin/settings/keys', 'Tailscale → Settings → Keys')}.</>
               : <>Gives your server a dashboard address without needing a domain. Create a reusable key at {A('https://login.tailscale.com/admin/settings/keys', 'Tailscale → Settings → Keys')}.</>}>
@@ -919,7 +912,7 @@ export function SetupWizard(
             {deploying && (
               <div className="callout note wiz-appear" data-arrival>
                 <span className="ic"><span className="spinner" /></span>
-                <div className="callout-body">Installing Olisar on your VM. This takes a few minutes — keep this window open.</div>
+                <div className="callout-body">Installing Olisar on your server. This takes a few minutes. Keep this window open.</div>
               </div>
             )}
             {deployLog && <div data-arrival><Cb file="install log" code={deployLog} /></div>}
@@ -931,7 +924,8 @@ export function SetupWizard(
             )}
             {/* The costliest failure in setup: minutes in, with the log already on screen.
                 The report carries both, so nobody has to copy a terminal's worth of text. */}
-            {deployErr && (
+            {deployErr && deployFix && <ServerProblem error={deployErr} {...deployFix} />}
+            {deployErr && !deployFix && (
               <div className="err-block wiz-appear" data-arrival>
                 <div className="err">{deployErr}</div>
                 <FeedbackButton className="" prefill={{
@@ -948,6 +942,7 @@ export function SetupWizard(
                 </FeedbackButton>
               </div>
             )}
+            </Glide>
           </>
         )}
 
@@ -966,13 +961,13 @@ export function SetupWizard(
   return (
     <Pane resetKey={`${cur}|${connectMode}`}>
       <BotMenu variant="chip" onManage={() => openSettings('bots')} />
-      <div ref={screen}>
+      <div ref={screen} onKeyDown={connectMode || cur === 'deploy' ? onEnter(() => { if (!primary.off) primary.run() }) : undefined}>
         {body}
         {/* The buttons sit right under the step, primary first. One primary button for every
             step and both screens, so the one that was pressed is still there afterwards and
             Enter walks the whole wizard. Beside it is the one other way out: Back, or on the
             first step, connecting to a server that already runs Olisar. */}
-        <div className="onb-actions">
+        <Glide className="onb-actions" at={`${cur}|${connectMode}|${mode}|${source}`} off={cur !== 'deploy' && !connectMode}>
           <button className="primary" ref={primaryBtn} disabled={primary.off} onClick={primary.run}>{primary.label}</button>
           {/* Keyed, so each is its own button: reused, a Back pressed on the second step became
               Connect to existing server under the keyboard's focus. */}
@@ -981,7 +976,7 @@ export function SetupWizard(
             : step === 0
               ? <button key="connect" className="ghost" ref={revealBtn} onClick={() => showConnect(true)}>Connect to existing server</button>
               : <button key="back" className="ghost" disabled={saving || deploying || done} onClick={back}>Back</button>}
-        </div>
+        </Glide>
       </div>
     </Pane>
   )

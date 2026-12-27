@@ -53,8 +53,10 @@ mkdir -p "$IMAGES"
 digest_of() { printf '%s' "$1" | shasum -a 256 | cut -c1-64; }
 pinned() { grep -m1 'image:' docker-compose.yml 2>/dev/null | awk '{print $2}'; }
 case "$1" in
+  --version) echo "Docker version 28.1.1, build 0000000"; exit 0 ;;
   compose)
     case "$2" in
+      version) echo 2.35.1 ;;
       ps) [ -f stopped.stub ] || echo "cid-$(basename "$PWD")" ;;
       images) pinned ;;
       up)
@@ -81,7 +83,7 @@ case "$1" in
     exit 0 ;;
   inspect)
     case "$3" in
-      *Config.Image*) echo "|$(pinned)|running|healthy|2026-09-26T08:15:02.123456789Z|" ;;  # the health gate
+      *Config.Image*) echo "|$(pinned)|running|healthy|0|2026-09-26T08:15:02.123456789Z|" ;;  # the health gate
       *State.StartedAt*) echo 'running|healthy|2026-09-26T08:15:02.123456789Z|"2026-09-26T09:14:32.4Z""2026-09-26T09:15:02.5Z"' ;;
       *State.Status*) echo running ;;
       *.Image*) echo "sha256:$(pinned | sed 's/.*@sha256://')" ;;
@@ -111,7 +113,16 @@ printf '{"tag_name": "v9.9.9"}\n'
 """
 
 SUDO_STUB = """#!/usr/bin/env bash
+[ "$1" = "-n" ] && shift
 exec "$@"
+"""
+
+# What the check a deploy starts with reads: these tests also run on a Mac, and on a full disk.
+UNAME_STUB = """#!/usr/bin/env bash
+if [ "$1" = "-m" ]; then echo aarch64; else echo Linux; fi
+"""
+DF_STUB = """#!/usr/bin/env bash
+printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\n/dev/sda1 60000000 20000000 40000000 34%% /\\n'
 """
 
 
@@ -137,18 +148,16 @@ class _VM(asyncssh.SSHServer):
 
 
 async def _run_command(process, *, home: Path, env: dict) -> None:
-    """Run the client's command with bash in the fake home. Only the commands remote.py
-    feeds input to read stdin; for the rest it's left alone, as on a real shell."""
+    """Run the client's command with bash in the fake home."""
     cmd = process.command or ""
-    wants_input = cmd == "bash -s" or "cat > " in cmd
-    data = (await process.stdin.read()) if wants_input else ""
+    data = await process.stdin.read()
     proc = await asyncio.create_subprocess_exec(
         "bash", "-c", cmd,
-        stdin=asyncio.subprocess.PIPE if wants_input else asyncio.subprocess.DEVNULL,
+        stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
         cwd=str(home), env=env,
     )
-    out, err = await proc.communicate(data.encode() if wants_input else None)
+    out, err = await proc.communicate(data.encode())
     process.stdout.write(out.decode())
     process.stderr.write(err.decode())
     process.exit(proc.returncode or 0)
@@ -164,7 +173,8 @@ class SharedServerTests(unittest.IsolatedAsyncioTestCase):
         (self.home / ".ssh" / "authorized_keys").write_text("")
         stubs = root / "bin"
         stubs.mkdir()
-        for name, body in (("docker", DOCKER_STUB), ("curl", CURL_STUB), ("sudo", SUDO_STUB)):
+        for name, body in (("docker", DOCKER_STUB), ("curl", CURL_STUB), ("sudo", SUDO_STUB),
+                           ("uname", UNAME_STUB), ("df", DF_STUB)):
             (stubs / name).write_text(body)
             (stubs / name).chmod(0o755)
         self.log = root / "calls.log"
@@ -701,11 +711,14 @@ class PureHelpersTests(unittest.TestCase):
         def cfg(app_dir: str, host: str) -> SimpleNamespace:
             return SimpleNamespace(server_app_dir=app_dir, server_host=host)
 
-        self.assertEqual(remote.remembered_app_dir(cfg("olisar-b", ""), "1.2.3.4"), "olisar-b")  # kept by a reset
-        self.assertEqual(remote.remembered_app_dir(cfg("", "1.2.3.4"), "1.2.3.4"), "olisar")  # before 2.0
-        self.assertEqual(remote.remembered_app_dir(cfg("", "5.6.7.8"), "1.2.3.4"), "")
-        self.assertEqual(remote.remembered_app_dir(cfg("", ""), "1.2.3.4"), "")  # never deployed
-        self.assertEqual(remote.remembered_app_dir(None, "1.2.3.4"), "")
+        here = remote.Target("1.2.3.4")
+        self.assertEqual(remote.remembered_app_dir(cfg("olisar-b", ""), here), "olisar-b")  # kept by a reset
+        self.assertEqual(remote.remembered_app_dir(cfg("", "1.2.3.4"), here), "olisar")  # before 2.0
+        self.assertEqual(remote.remembered_app_dir(cfg("", "5.6.7.8"), here), "")
+        self.assertEqual(remote.remembered_app_dir(cfg("", ""), here), "")  # never deployed
+        self.assertEqual(remote.remembered_app_dir(None, here), "")
+        # Another machine behind the same address.
+        self.assertEqual(remote.remembered_app_dir(cfg("", "1.2.3.4"), remote.Target("1.2.3.4", port=2222)), "")
 
     def test_pick_volume(self) -> None:
         names = ["olisar_olisar-data", "olisar-b_olisar-data", "other"]

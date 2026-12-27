@@ -27,8 +27,9 @@ a **React admin dashboard** (Discord-OAuth, admins only), and it runs on the
 higher limits.
 
 You run it yourself: **one desktop app** on your own machine hosts the bot, the API, and
-the dashboard together. There's no server to rent and no cloud, and all of your data
-stays local.
+the dashboard together, or installs Olisar over SSH onto a cloud server or an always-on
+machine you own (Linux, macOS, or Windows) to stay online 24/7. There's no Olisar cloud,
+and all of your data stays on the machine running the bot.
 
 ## Highlights
 

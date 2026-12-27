@@ -10,8 +10,12 @@
 # rewrites the file, so it can't be uploaded until that's done. Without the signing secrets
 # below the macOS job still produces the old unsigned build. See RELEASING.md.
 #
-# The release is opened as a draft and only published by the last job, once the .dmg, the .exe
-# and the server image all exist. A draft is invisible to the desktop updaters, to a VM moving
+# Both also attach the backend inside the app on its own (olisar-server-<system>.tar.gz): what a
+# bot hosted on a Mac or Windows PC of the operator's runs, where a Linux server runs the image.
+# Intel Macs get that and no desktop app, from a job of their own.
+#
+# The release is opened as a draft and only published by the last job, once the .dmg, the .exe,
+# the server bundles and the server image all exist. A draft is invisible to the desktop updaters, to a VM moving
 # to the release, and to /releases/latest. Publishing from whichever build finished first put
 # v2.0.beta-4 live for two minutes with no .dmg (macOS installs were offered it as a download
 # and then never told it could be installed) and five with no server image to pull.
@@ -172,6 +176,13 @@ jobs:
           npm install
           npm run release:mac
 
+      # Out of the finished .app rather than dist/, so the server gets the signed copies.
+      # COPYFILE_DISABLE keeps macOS's tar from adding a ._ file for every extended attribute.
+      - name: Pack the server bundle
+        run: |
+          COPYFILE_DISABLE=1 tar -czf desktop/out/olisar-server-macos-arm64.tar.gz \
+            -C desktop/out/mac-arm64/Olisar.app/Contents/Resources backend olisar-funnel
+
       # macOS can't publish through electron-builder (see the note at the top), so upload the
       # finished .dmg here, to the draft version-check opened. It stays a draft until the
       # publish job at the bottom.
@@ -189,7 +200,7 @@ jobs:
           # On a re-run, patch files from the first one would build that .dmg's app, not this one's.
           gh release view "$TAG" --json assets --jq '.assets[].name | select(contains(".delta."))' |
             while read -r name; do gh release delete-asset "$TAG" "$name" --yes; done
-          gh release upload "$TAG" desktop/out/*.dmg --clobber
+          gh release upload "$TAG" desktop/out/*.dmg desktop/out/olisar-server-*.tar.gz --clobber
 
       # The files an installed Mac app patches itself with, so an update downloads what changed
       # instead of the whole .dmg (desktop/delta.js). Made from the finished .dmg, because a
@@ -218,6 +229,81 @@ jobs:
           path: desktop/out/*.dmg
           retention-days: 7
 
+      - name: Keep the server bundle as an artifact
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: olisar-server-macos-arm64
+          path: desktop/out/olisar-server-*.tar.gz
+          retention-days: 7
+
+  # The server bundle for Intel Macs, which make common home servers. No desktop app: that one
+  # is Apple Silicon only.
+  macos-intel-server:
+    needs: version-check
+    runs-on: macos-15-intel
+    env:
+      UV_PYTHON_PREFERENCE: only-managed # as in the macos job
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: desktop/funnel-sidecar/go.mod
+
+      - name: Build the Tailscale Funnel helper
+        run: |
+          mkdir -p desktop/out/server
+          cd desktop/funnel-sidecar
+          GOOS=darwin GOARCH=amd64 go build -ldflags="-s -w" -o ../out/server/olisar-funnel .
+
+      - name: Set up uv + Python
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: '3.13'
+
+      # cryptography has no Intel Mac wheel any more, so it's built here, with OpenSSL linked in
+      # rather than looked for on the server. The runner comes with Rust and OpenSSL; Homebrew
+      # compiles its own Rust on an Intel Mac, which takes longer than everything else here.
+      - name: Install Python dependencies
+        run: OPENSSL_DIR="$(brew --prefix openssl@3)" OPENSSL_STATIC=1 uv sync --all-extras
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Build the dashboard
+        run: |
+          cd web
+          npm ci
+          npm run build
+
+      - name: Package the backend (PyInstaller)
+        run: uv run pyinstaller desktop/backend.spec --noconfirm --clean
+
+      - name: Pack the server bundle
+        run: |
+          mv dist/olisar-backend desktop/out/server/backend
+          COPYFILE_DISABLE=1 tar -czf desktop/out/olisar-server-macos-x64.tar.gz \
+            -C desktop/out/server backend olisar-funnel
+
+      - name: Attach the server bundle to the draft release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: gh release upload "$TAG" desktop/out/olisar-server-*.tar.gz --clobber
+
+      - name: Keep the server bundle as an artifact
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: olisar-server-macos-x64
+          path: desktop/out/olisar-server-*.tar.gz
+          retention-days: 7
+
   windows:
     # Runs on a rehearsal too, so the installer is proven buildable before a tag spends a
     # version on it; only the upload below is gated on a tag.
@@ -239,7 +325,9 @@ jobs:
           cd desktop/funnel-sidecar
           # -H windowsgui: GUI subsystem so the helper doesn't pop a console window
           # (its stdout is still captured by the backend's pipe).
-          go build -ldflags="-s -w -H windowsgui" -o ../resources/olisar-funnel.exe .
+          # Tailscale's Group Policy reader is refused in a scheduled task that runs with nobody
+          # signed in, as a Windows server's does, and Tailscale won't start without it.
+          go build -tags=ts_omit_syspolicy -ldflags="-s -w -H windowsgui" -o ../resources/olisar-funnel.exe .
 
       - name: Set up uv + Python
         uses: astral-sh/setup-uv@v5
@@ -273,6 +361,11 @@ jobs:
           npm install
           npm run dist:win
 
+      - name: Pack the server bundle
+        run: |
+          tar -czf desktop/out/olisar-server-windows-x64.tar.gz \
+            -C desktop/out/win-unpacked/resources backend olisar-funnel.exe
+
       # Same as the macOS upload: onto the draft, which the publish job makes live.
       - name: Attach the installer to the draft release
         if: startsWith(github.ref, 'refs/tags/')
@@ -280,7 +373,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG='${{ github.ref_name }}'
-          gh release upload "$TAG" desktop/out/*.exe --clobber
+          gh release upload "$TAG" desktop/out/*.exe desktop/out/olisar-server-*.tar.gz --clobber
 
       # A rehearsal run publishes nothing, so the installer comes back as an artifact.
       - name: Keep the installer as an artifact
@@ -291,14 +384,22 @@ jobs:
           path: desktop/out/*.exe
           retention-days: 7
 
+      - name: Keep the server bundle as an artifact
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: olisar-server-windows-x64
+          path: desktop/out/olisar-server-*.tar.gz
+          retention-days: 7
+
   # The one place the release goes live, and only once every build has succeeded: `needs`
-  # holds it back until the macOS, Windows and server-image jobs are all green. If any of
+  # holds it back until the macOS, Windows and server jobs are all green. If any of
   # them fails, the release stays a draft; re-running the failed jobs runs this one after.
   # It checks the installers are really attached first, since a draft published without
   # one is exactly what this job is here to prevent.
   publish:
     if: startsWith(github.ref, 'refs/tags/')
-    needs: [version-check, macos, windows, server-image]
+    needs: [version-check, macos, macos-intel-server, windows, server-image]
     runs-on: ubuntu-latest
     steps:
       - name: Publish the release
@@ -310,9 +411,10 @@ jobs:
         run: |
           assets="$(gh release view "$TAG" --json assets --jq '.assets[].name')"
           echo "$assets"
-          for ext in dmg exe; do
-            if ! grep -qi "\.$ext\$" <<<"$assets"; then
-              echo "::error::$TAG has no .$ext attached, so it stays a draft."
+          for want in '\.dmg' '\.exe' 'olisar-server-macos-arm64\.tar\.gz' \
+            'olisar-server-macos-x64\.tar\.gz' 'olisar-server-windows-x64\.tar\.gz'; do
+            if ! grep -qi "$want\$" <<<"$assets"; then
+              echo "::error::$TAG has nothing attached that matches $want, so it stays a draft."
               exit 1
             fi
           done

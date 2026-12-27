@@ -272,7 +272,7 @@ async def stop_bot(app) -> None:
             await supervisor.stop()
 
 
-async def _init_database() -> None:
+async def init_database() -> None:
     """Create/upgrade the schema and seed guild defaults — idempotent, replaces the
     old manual ``python -m scripts.init_db`` step so a fresh install just works.
 
@@ -389,8 +389,11 @@ async def _check_extension_tools(app, server) -> None:
     state.write(**results)
 
 
-async def run(host: str, port: int) -> None:
-    """Single-bot mode: serve the install's launch-default bot until SIGINT/SIGTERM."""
+async def run(
+    host: str, port: int, *, sock: socket.socket | None = None, stop: asyncio.Event | None = None,
+) -> None:
+    """Single-bot mode: serve the install's launch-default bot until SIGINT/SIGTERM, or ``stop``.
+    ``sock`` is a socket already bound to ``port``."""
     from api import trust
     from olisar.runtime import profiles
     from olisar.runtime.paths import home_dir
@@ -405,6 +408,8 @@ async def run(host: str, port: int) -> None:
         db_path=str(profiles.db_path_for(profile_id)),
         host=host,
         port=port,
+        sock=sock,
+        stop=stop,
     )
 
 
@@ -532,7 +537,7 @@ async def serve_instance(
     engine.pin_database(db_path)
     settings.database_path = db_path  # for the few places that read it directly
 
-    await _init_database()
+    await init_database()
     await _apply_runtime_config()
     vec_ok = await _self_check()
 
