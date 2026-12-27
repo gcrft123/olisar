@@ -590,7 +590,7 @@ This page is for developers working on Olisar itself. It covers running the back
 | [uv](https://docs.astral.sh/uv/) | Recent | The Python environment and dependencies |
 | Python | 3.13 on macOS, 3.12 on Windows | The backend. Let uv install it (see below). |
 | Node.js | 22.12 or newer | The console, and Electron for the desktop app |
-| Go | The version in `desktop/funnel-sidecar/go.mod` | Only for the remote access helper in a desktop build |
+| Go | The version in `desktop/funnel-sidecar/go.mod` | Only for the remote access helper in a desktop build. Built with Go 1.27, the helper can't join a tailnet; set `GOTOOLCHAIN=go1.26.4` if that's what you have installed |
 
 `quickjs`, which runs extensions, has no prebuilt package for Python 3.13. On macOS, uv compiles it from source, which needs the Xcode Command Line Tools (`xcode-select --install`). On Windows it doesn't compile, so use Python 3.12 there. Run the commands on this page in a bash shell; on Windows, Git Bash works.
 
