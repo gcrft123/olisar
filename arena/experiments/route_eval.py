@@ -346,7 +346,7 @@ async def _route(text: str, names: tuple[str, ...], user_id: int, channel_id: in
     from olisar.gemini.embeddings import embed_query
     from olisar.routing import features, policy
 
-    vector = await embed_query(text)
+    vector = await embed_query(text, max_wait=None)
     vectors[hashlib.sha256(text.encode()).hexdigest()] = vector
     route = await policy.choose(
         text=text, default_model="auto", names=names, images=False, addressed=True,
@@ -422,7 +422,8 @@ async def cmd_replay(args) -> None:
             patch.object(state, "switches", new=AsyncMock(return_value=switches)), \
             patch.object(policy.spend, "state", new=AsyncMock(return_value="none")):
         async def route(text: str, user: int, channel: int) -> dict:
-            embeddings._QUERY_CACHE[text] = vectors[hashlib.sha256(text.encode()).hexdigest()]
+            embeddings.remember_query_vector(
+                text, vectors[hashlib.sha256(text.encode()).hexdigest()])
             r = await policy.choose(text=text, default_model="auto", names=names, images=False,
                                     addressed=True, in_guild=True, user_id=user, channel_id=channel)
             return {"tier": r.tier, "reason": r.reason, "light": r.light, "deep": r.deep}

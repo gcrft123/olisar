@@ -92,6 +92,18 @@ class Waiting(_Embedding):
         with self.assertRaises(TimeoutError):
             await asyncio.wait_for(embeddings.embed_documents(["stored"]), 0.2)
 
+    async def test_a_script_can_wait_as_long_as_it_takes(self):
+        self.limiter.penalize(MODEL, seconds=0.3)
+        with patch.object(embeddings, "QUERY_MAX_WAIT", 0.0), \
+                patch.object(embeddings, "QUERY_TIMEOUT", 0.0):
+            self.assertEqual(await embeddings.embed_query("hello", max_wait=None), [0.6, 0.8])
+
+    async def test_a_remembered_vector_is_the_one_read_back(self):
+        embeddings.remember_query_vector("hello", [1.0])
+        self.assertEqual(embeddings.cached_query_vector("hello"), [1.0])
+        self.assertEqual(await embeddings.embed_query("hello"), [1.0])
+        self.assertEqual(self.google.texts, [])
+
     async def test_indexing_leaves_requests_for_a_query(self):
         batches = 0
         with contextlib.suppress(TimeoutError):

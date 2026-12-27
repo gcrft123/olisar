@@ -120,12 +120,13 @@ _QUERY_CACHE_SIZE = 64
 _IN_FLIGHT: dict[tuple[str, str], asyncio.Task[list[float]]] = {}
 
 
-async def embed_query(text: str, *, max_wait: float = QUERY_MAX_WAIT) -> list[float]:
+async def embed_query(text: str, *, max_wait: float | None = QUERY_MAX_WAIT) -> list[float]:
     """Embed a single query string; returns one normalized vector.
 
     Raises rather than keeping the caller waiting: RateLimitExceeded when the embedding model
     can't take a request within ``max_wait`` seconds, TimeoutError when Google doesn't answer
-    within QUERY_TIMEOUT."""
+    within QUERY_TIMEOUT. A ``max_wait`` of None waits as long as both take, for a script with
+    nobody waiting on it."""
     key = (settings.gemini_embed_model, text)
     cached = _QUERY_CACHE.get(key)
     if cached is not None:
@@ -135,7 +136,7 @@ async def embed_query(text: str, *, max_wait: float = QUERY_MAX_WAIT) -> list[fl
     task = _start_query(key, max_wait)
     try:
         # Shielded, so a caller that gives up doesn't take the answer away from the others.
-        async with asyncio.timeout(max_wait + QUERY_TIMEOUT):
+        async with asyncio.timeout(None if max_wait is None else max_wait + QUERY_TIMEOUT):
             return await asyncio.shield(task)
     except RateLimitExceeded:
         if not joined:
@@ -152,7 +153,7 @@ def prefetch_query(text: str) -> None:
         _start_query(key, QUERY_MAX_WAIT)
 
 
-def _start_query(key: tuple[str, str], max_wait: float) -> asyncio.Task[list[float]]:
+def _start_query(key: tuple[str, str], max_wait: float | None) -> asyncio.Task[list[float]]:
     task = _IN_FLIGHT.get(key)
     if task is None:
         task = _IN_FLIGHT[key] = asyncio.create_task(_fetch_query(key, max_wait))
@@ -160,14 +161,22 @@ def _start_query(key: tuple[str, str], max_wait: float) -> asyncio.Task[list[flo
     return task
 
 
-async def _fetch_query(key: tuple[str, str], max_wait: float) -> list[float]:
-    result = await _embed([key[1]], "RETRIEVAL_QUERY", max_wait=max_wait, timeout=QUERY_TIMEOUT)
+async def _fetch_query(key: tuple[str, str], max_wait: float | None) -> list[float]:
+    timeout = None if max_wait is None else QUERY_TIMEOUT
+    result = await _embed([key[1]], "RETRIEVAL_QUERY", max_wait=max_wait, timeout=timeout)
     vector = result[0] if result else []
     if vector:
-        _QUERY_CACHE[key] = vector
-        while len(_QUERY_CACHE) > _QUERY_CACHE_SIZE:
-            _QUERY_CACHE.popitem(last=False)
+        remember_query_vector(key[1], vector)
     return vector
+
+
+def remember_query_vector(text: str, vector: list[float]) -> None:
+    """Keep ``vector`` as the one for ``text``, as if ``embed_query`` had just made it."""
+    key = (settings.gemini_embed_model, text)
+    _QUERY_CACHE[key] = vector
+    _QUERY_CACHE.move_to_end(key)
+    while len(_QUERY_CACHE) > _QUERY_CACHE_SIZE:
+        _QUERY_CACHE.popitem(last=False)
 
 
 def _query_done(key: tuple[str, str], task: asyncio.Task) -> None:

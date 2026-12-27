@@ -69,6 +69,6 @@ async def search_knowledge(
     try:
         qvec = await embed_query(query, max_wait=SEARCH_MAX_WAIT)
     except (RateLimitExceeded, TimeoutError) as exc:
-        log.info("knowledge base: not searched, %s", exc or "the embedding model timed out")
+        log.info("knowledge base: not searched, %s", str(exc) or "the embedding model timed out")
         return UNAVAILABLE
     return await kb_block_from_qvec(session, guild_id, qvec, k=k)
