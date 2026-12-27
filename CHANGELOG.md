@@ -2,7 +2,27 @@
 
 Some replies Olisar meant as two messages went out as one, with an emoji pressed against the next word: "forgot you were the expert on yellow dustballs 💀could swear nyx had that same ugly tint lately". Nothing was dropping a break. Gemini reads the parts of a turn run together, so each reply Olisar had sent in pieces came back to it in the history as one glued line, and it wrote new replies the same way. Members' lines in the history were glued the same way, speaker into speaker.
 
+Opening the console over remote access was slow. Each connection through Tailscale's relay takes about half a second to open, and without HTTP/2 a browser opened several of them. It also downloaded code for unused screens before requesting the first page's data. The first person to visit a new address waited longer because its HTTPS certificate wasn't requested ahead of time, and the first visit after an update waited on a relay still holding its connection to the old process. Launch waited on Tailscale too, keeping the bot and desktop console down when it was unreachable. This release starts both without waiting, fetches the certificate early and contacts the relays itself. The console now loads over one connection with a smaller script, and requests page data during the download. Over the public address, median load time dropped from 3.2 to 1.6 seconds on a first open, and from 1.2 to 0.5 on a reopen.
+
+### Changed
+
+[0d57084] — Olisar fetches the HTTPS certificate as soon as a remote access address is up, cutting the first visit to a new one from 37.6 seconds to 0.7.
+
+[0d57084] — The remote access address offers HTTP/2, so a browser loads the console over one connection instead of five or six.
+
+[4b83bec] — The first visit after remote access restarts, as it does for an update or a rename, usually takes a second or two instead of 16 or more.
+
+[2d8bfc1] — The bot and the desktop console no longer wait for Tailscale at launch, coming up in about 7 seconds instead of 97 when Tailscale is unreachable (on a server VM, the bot starts right away while the console still waits, since the address is the only way to reach it).
+
+[2d8bfc1] — Turning remote access off while it's still connecting now works.
+
+[130fb62] — The script the console loads first is 163 KB compressed instead of 313 KB, with docs, setup, the server panel, member portal, developer page and memory replay loading when opened.
+
+[79c5e05] — The console requests its first page's data while its script is still downloading, instead of waiting until after.
+
 ### Fixed
+
+[75acfb9] — Settings → Remote access says "Starting…" instead of "Off" while it's connecting at launch.
 
 [9e328c5] — Olisar's earlier replies reach the model with a break between their messages, and members' lines with a line break between them.
 
