@@ -8,10 +8,12 @@
   "license": "MIT",
   "scripts": {
     "start": "electron .",
+    "test": "node --test test/*.test.js",
     "dist": "electron-builder",
     "dist:mac": "APPLE_TEAM_ID=${APPLE_TEAM_ID:-$npm_package_config_appleTeamId} electron-builder --mac --publish never",
     "dist:win": "electron-builder --win --publish never",
     "notarize:dmg": "node build/notarize-dmg.js",
+    "delta:mac": "node build/make-delta.js",
     "release:mac": "npm run dist:mac && npm run notarize:dmg"
   },
   "config": {
@@ -25,7 +27,7 @@
     "appId": "com.olisar.desktop",
     "productName": "Olisar",
     "directories": { "output": "out", "buildResources": "assets" },
-    "files": ["main.js", "preload.js", "updater.js", "assets/**"],
+    "files": ["main.js", "preload.js", "updater.js", "delta.js", "assets/**"],
     "publish": [
       { "provider": "github", "owner": "gcrft123", "repo": "olisar", "releaseType": "release" }
     ],
