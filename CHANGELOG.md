@@ -2,7 +2,35 @@
 
 Some replies Olisar meant as two messages went out as one, with an emoji pressed against the next word: "forgot you were the expert on yellow dustballs 💀could swear nyx had that same ugly tint lately". Nothing was dropping a break. Gemini reads the parts of a turn run together, so each reply Olisar had sent in pieces came back to it in the history as one glued line, and it wrote new replies the same way. Members' lines in the history were glued the same way, speaker into speaker.
 
+A Mac update downloaded the whole 205 MB `.dmg` each time. A server pulled 82 to 125 MB for each release because unchanged layers were rebuilt with new timestamps. The server image didn't include compiled Python, and the bot can't write to those folders, so every start compiled all of it. Because the installed version runs the update, the first update onto this version still downloads everything.
+
+### Changed
+
+[19d8147] — A Mac update downloads only the parts that changed (about 11 MB between v2.1 and v2.2.beta-1), builds the new version from the installed one, checks every file and the signature, and uses the whole `.dmg` if that fails.
+
+[19d8147] — Whole downloads on Mac and Windows use eight connections and resume any interrupted part.
+
+[19d8147] — The Mac app reopens once the new version is in place, before the old one is deleted.
+
+[465a2b4] — The Python packages, Tailscale helper, and code editor stay in unchanged layers of the server image, so a server pulls about 5 MB when they haven't changed.
+
+[465a2b4] — The server image includes compiled Python, shortening startup on a small server.
+
+[c5e1999] — A server update ends as soon as the new version responds, instead of waiting for Docker's next health check.
+
+[d3c4cfd] — Checking and updating a server takes fewer SSH commands.
+
+[d524a92] — On a Mac, the backup taken before a new version changes the database is an instant clone instead of a full copy.
+
+[bee0998] — The ban list syncs over a single connection that stays open.
+
+[8874d7d] — The backend fetches the release list from GitHub only when it has changed.
+
+[a6c7d4a] — The backend checks its TypeScript compiler after it's running, so it starts sooner.
+
 ### Fixed
+
+[e3025ec] — Messages stored before search indexing existed are added to the search index at startup, which a step was meant to do but never did.
 
 [9e328c5] — Olisar's earlier replies reach the model with a break between their messages, and members' lines with a line break between them.
 
