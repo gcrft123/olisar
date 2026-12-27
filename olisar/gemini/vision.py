@@ -16,6 +16,7 @@ thundering herd of vision calls.
 from __future__ import annotations
 
 import asyncio
+import io
 import logging
 
 from olisar.gemini.client import get_gemini
@@ -29,6 +30,46 @@ _PROMPT = (
     "happening, and — verbatim — any visible text, usernames, handles, links, or "
     "logos (these are often what people search for). No preamble, no markdown."
 )
+
+# An image over this many bytes is shrunk before it's sent. The upload is most of the wait on
+# a home connection, and it's paid again on every tool round of the reply. Measured on
+# 2026-12-26 with a 4.5 MB photo: 7.2 s at the median as posted and 2.4 s shrunk, for the same
+# prompt tokens (Gemini scales images itself) and the same small print read back.
+_SHRINK_OVER = 1_000_000
+_SHRINK_TO = 2048  # longest side, in pixels
+# The largest image worth decoding to shrink. A file states its size in its first bytes,
+# whatever its length, so a small one can claim a canvas that takes gigabytes to decode.
+_SHRINK_MAX_PIXELS = 50_000_000
+
+
+def shrink_image(data: bytes, mime: str) -> tuple[bytes, str]:
+    """``data`` re-encoded small enough to upload quickly, or as it came when it's small
+    already, animated, too big a canvas to decode, or unreadable. CPU work: call it in a
+    thread."""
+    if len(data) <= _SHRINK_OVER:
+        return data, mime
+    try:
+        from PIL import Image, ImageOps
+
+        with Image.open(io.BytesIO(data)) as im:
+            if im.width * im.height > _SHRINK_MAX_PIXELS or getattr(im, "is_animated", False):
+                return data, mime
+            im.draft("RGB", (_SHRINK_TO, _SHRINK_TO))  # a JPEG decodes straight to near this size
+            still = ImageOps.exif_transpose(im)
+            still.thumbnail((_SHRINK_TO, _SHRINK_TO))
+            if still.has_transparency_data:
+                # JPEG has no transparency, and dropping it can turn a clear background black.
+                rgba = still.convert("RGBA")
+                still = Image.new("RGB", rgba.size, "white")
+                still.paste(rgba, mask=rgba.getchannel("A"))
+            buf = io.BytesIO()
+            still.convert("RGB").save(buf, format="JPEG", quality=85)
+    except Exception:
+        log.debug("couldn't shrink an image; sending it as posted")
+        return data, mime
+    small = buf.getvalue()
+    return (small, "image/jpeg") if len(small) < len(data) else (data, mime)
+
 
 # Bound concurrent vision calls; the rate limiter does the rest.
 _semaphore = asyncio.Semaphore(4)
