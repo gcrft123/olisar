@@ -19,6 +19,9 @@ explicitly.
 from __future__ import annotations
 
 import json
+import socket
+import subprocess
+import sys
 import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -238,6 +241,18 @@ class StartedAndCheckedTests(unittest.TestCase):
 
     def test_bot_on_answer(self) -> None:
         self.assertEqual(parse_bot_on('{"ok": true, "running": true}\n'), {"ok": True, "running": True})
+
+    def test_bot_on_while_the_container_starts(self) -> None:
+        """Nothing listens yet, and "Connection refused" doesn't tell anyone to wait."""
+        with socket.socket() as free:
+            free.bind(("127.0.0.1", 0))
+            port = free.getsockname()[1]
+        script = remote._BOT_ON_PY.replace(":8000/", f":{port}/")
+        done = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=60)
+        self.assertEqual(
+            parse_bot_on(done.stdout, done.stderr),
+            {"ok": False, "error": "The server is still starting. Try again in a minute."},
+        )
 
     def test_bot_on_404_is_an_old_image(self) -> None:
         out = parse_bot_on('{"ok": false, "status": 404}\n')

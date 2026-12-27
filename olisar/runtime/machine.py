@@ -18,6 +18,7 @@ import re
 import shlex
 import socket
 import sys
+import unicodedata
 from dataclasses import dataclass
 
 import asyncssh
@@ -29,7 +30,9 @@ DEFAULT_PORT = 22
 
 _NAME_RE = re.compile(r"^\w(?:[\w.-]*[\w.])?$")
 _SCOPE_RE = re.compile(r"^[A-Za-z0-9._-]+$")
-_USER_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._@+-]{0,63}\$?$")
+# Windows account names have spaces and any letters. Whatever this lets through is still quoted
+# wherever it reaches a shell.
+_USER_RE = re.compile(r"^\w[\w .@+'-]{0,63}\$?$")
 
 
 @dataclass(frozen=True)
@@ -102,7 +105,8 @@ def parse_target(host: object, user: object = "", port: object = None) -> Target
     name = str(user or "").strip()
     if typed_user and name in ("", DEFAULT_USER):
         name = typed_user
-    name = name or DEFAULT_USER
+    # An accent typed as a character of its own is the same name.
+    name = unicodedata.normalize("NFC", name) or DEFAULT_USER
     if not _USER_RE.match(name):
         raise ValueError("That isn't a user name Olisar can sign in with.")
 
@@ -121,11 +125,14 @@ def parse_target(host: object, user: object = "", port: object = None) -> Target
 class ConnectFailed(RuntimeError):
     """The app couldn't get onto the server. The message is ready to show the operator."""
 
-    def __init__(self, message: str, *, stage: str = "address", needs_password: bool = False, fix: str = "") -> None:
+    def __init__(
+        self, message: str, *, stage: str = "address", needs_password: bool = False, fix: str = "", platform: str = "",
+    ) -> None:
         super().__init__(message)
         self.stage = stage
         self.needs_password = needs_password
         self.fix = fix
+        self.platform = platform  # the system it runs, if it said
 
 
 class HostKeyChanged(ConnectFailed):
@@ -473,6 +480,7 @@ def _joined(parts: list[str]) -> str:
 def machine_of(f: Facts) -> dict:
     version = re.search(r"\d+\.\d+[\w.]*", f.docker) if "podman" not in f.docker.lower() else None
     return {
+        "platform": "linux" if f.kernel == "Linux" else "",
         "os": re.sub(r"\s*\([^)]*\)\s*$", "", f.os) or f.kernel,
         "arch": _ARCHES.get(f.arch, f.arch),
         "docker": version.group(0).rstrip(".") if version else "",
@@ -486,20 +494,19 @@ def _free_gb(f: Facts) -> float | None:
 
 def assess(f: Facts | None, *, bots: int = 0) -> dict:
     """Whether a deploy will work on the machine ``f`` describes: ``{ok, stage, error,
-    needs_password, fix, machine, will}``. Pure, because it's the whole difference between
+    needs_password, fix, machine, will, notes}``. Pure, because it's the whole difference between
     changing someone's machine and telling them why not. ``bots`` is how many Olisar installs
     are there already."""
     def stop(stage: str, error: str, *, needs_password: bool = False, fix: str = "", will: list[str] | None = None) -> dict:
         return {
             "ok": False, "stage": stage, "error": error, "needs_password": needs_password,
-            "fix": _as_typed(f, fix) if f else fix, "machine": machine_of(f) if f else None, "will": will or [],
+            "fix": _as_typed(f, fix) if f else fix, "machine": machine_of(f) if f else None, "will": will or [], "notes": [],
         }
 
     if f is None:
-        return stop("system", "Olisar signed in, but couldn't run commands there. It needs a Linux account with a normal shell.")
+        return stop("system", "Olisar signed in, but couldn't run commands there. It needs an account with a normal shell.")
     if f.kernel != "Linux":
-        name = {"Darwin": "macOS"}.get(f.kernel, f.kernel or "something else")
-        return stop("system", f"Olisar needs a Linux machine, and this one runs {name}.")
+        return stop("system", f"Olisar runs on Linux, macOS and Windows, and this machine runs {f.kernel or 'something else'}.")
     # A 32-bit system on a 64-bit kernel is what 32-bit Raspberry Pi OS is.
     if f.arch not in _ARCHES or f.bits == "32":
         what = "a 32-bit system" if f.bits == "32" else f.arch or "something else"
@@ -563,7 +570,7 @@ def assess(f: Facts | None, *, bots: int = 0) -> dict:
         )
     return {
         "ok": True, "stage": "ready", "error": "", "needs_password": False, "fix": "",
-        "machine": machine_of(f), "will": will,
+        "machine": machine_of(f), "will": will, "notes": [],
     }
 
 
@@ -636,6 +643,6 @@ def sudo_verdict(stdout: str, stderr: str) -> str:
 
 
 def without_prompt(stderr: str) -> str:
-    """sudo's stderr minus its password prompt. It's cut out here because sudo-rs has had
+    """sudo's stderr minus its password prompt (macOS's is just "Password:"). It's cut out here because sudo-rs has had
     releases without ``-p``, the option that would silence it."""
-    return re.sub(r"(?m)^\[sudo[^\]\n]*\][^:\n]*: ?", "", stderr or "")
+    return re.sub(r"(?m)^(?:\[sudo[^\]\n]*\][^:\n]*|Password): ?", "", stderr or "")

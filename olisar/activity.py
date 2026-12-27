@@ -725,10 +725,11 @@ def open_readonly(path: Path):
     return create_engine("sqlite://", creator=connect, poolclass=NullPool)
 
 
-def collect() -> dict:
-    """The whole answer, as ``python -m olisar.activity`` prints it."""
+def collect(port: int | None = None) -> dict:
+    """The whole answer, as ``python -m olisar.activity`` prints it. ``port`` is where the
+    backend listens, when that isn't the container's."""
     checks: dict = {}
-    probe = threading.Thread(target=lambda: checks.update(health=health()), daemon=True)
+    probe = threading.Thread(target=lambda: checks.update(health=health(port)), daemon=True)
     probe.start()  # alongside the queries: it's the slow part when the backend is stuck
     path = database_path()
     if not path.exists():

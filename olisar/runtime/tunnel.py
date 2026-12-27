@@ -56,6 +56,18 @@ def device_name(raw: str | None) -> str | None:
     return name if _DEVICE_NAME_RE.match(name) else None
 
 
+def tunnel_problem(reason: str) -> str:
+    """Why the console has no address, from the reason the funnel gave. Tailscale reports a
+    refused auth key as ``invalid key: …`` whatever the cause; that's the case the operator
+    can fix from the panel, so it gets said plainly."""
+    reason = " ".join((reason or "").split())
+    if "invalid key" in reason.lower():
+        return "Tailscale rejected the auth key: it has expired, was revoked, or was already used. Use a new one."
+    if reason:
+        return f"Tailscale couldn't connect: {reason}"
+    return "Tailscale didn't connect."
+
+
 def rename_note(requested: str, url: str) -> str:
     """What to tell the operator when a renamed node's address doesn't start with the name
     they asked for, or "" when it does."""

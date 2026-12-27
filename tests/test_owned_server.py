@@ -390,6 +390,89 @@ class OwnedServerTests(unittest.IsolatedAsyncioTestCase):
             (before.server_host, before.server_ssh_port, before.server_synced_version),
         )
 
+    @contextlib.asynccontextmanager
+    async def coming_home(self):
+        """A bot on this server, and what's needed to move it to this computer. The server's
+        database is from a release before servers had a port."""
+        import sqlite3
+
+        from olisar.config import settings
+        from olisar.db.models import KBSource
+        from scripts.init_db import create_schema
+
+        self.authorize()
+        self.group.touch()
+        self.assertTrue((await self.deploy())["ok"])
+        here, theirs = engine.current_db_path(), self.home.parent / "theirs.db"
+        engine.pin_database(str(theirs))
+        await create_schema()
+        async with engine.get_sessionmaker()() as session:
+            session.add(KBSource(guild_id=5, type="doc", uri="/var/lib/olisar/kb_uploads/a.pdf", title="a"))
+            await session.commit()
+        await engine.reset_engine(str(theirs))
+        engine.pin_database(here)
+        db = sqlite3.connect(theirs)
+        db.execute("ALTER TABLE app_config DROP COLUMN server_ssh_port")
+        db.commit()
+        db.close()
+
+        async def export(src, staging, app_dir) -> None:
+            Path(staging / "olisar.db").write_bytes(theirs.read_bytes())
+            (staging / "kb_uploads").mkdir()
+            (staging / "kb_uploads" / "a.pdf").write_text("a")
+
+        started = mock.AsyncMock()
+        with (
+            mock.patch.dict(os.environ, OLISAR_DATA_DIR=str(self.home.parent / "data")),
+            mock.patch.object(settings, "database_path", here),
+            mock.patch.object(remote, "export_data", export),
+            mock.patch("olisar.runtime.server.stop_bot", mock.AsyncMock()),
+            mock.patch("olisar.runtime.server.start_bot", started),
+        ):
+            yield started
+
+    async def test_moving_here_upgrades_an_older_servers_database(self) -> None:
+        async with self.coming_home() as started:
+            got = await migrate.move(None, "local", "", "")
+            self.assertEqual((got["ok"], got["platform"]), (True, ""), got)
+            started.assert_awaited_once()
+            cfg = await remote._load()
+            self.assertEqual((cfg.hosting_mode, cfg.server_host, cfg.server_ssh_port), ("local", "", self.port))
+            self.assertEqual((cfg.discord_token, cfg.server_ssh_pubkey), ("t", self.pub))
+            self.assertEqual((self.home.parent / "data" / "kb_uploads" / "a.pdf").read_text(), "a")
+
+    async def test_a_move_here_that_fails_leaves_the_bot_on_its_server(self) -> None:
+        for broken in ("olisar.runtime.server.init_database", "olisar.runtime.migrate._restore_config", "olisar.runtime.migrate._finalize_db"):
+            with self.subTest(broken):
+                async with self.coming_home() as started:
+                    before = await remote._load()
+                    with mock.patch(broken, side_effect=RuntimeError("disk full")):
+                        got = await migrate.move(None, "local", "", "")
+                    self.assertEqual((got["ok"], got["error"]), (False, "disk full"), got)
+                    started.assert_not_awaited()
+                    self.assertIn("compose up -d", self.docker_calls()[-1])
+                    after = await remote._load()
+                    self.assertEqual(
+                        (after.hosting_mode, after.server_host, after.server_ssh_port, after.server_ssh_privkey),
+                        ("server", before.server_host, self.port, before.server_ssh_privkey),
+                    )
+
+    async def test_a_deploy_that_fails_is_told_in_a_sentence(self) -> None:
+        self.authorize()
+        self.group.touch()
+        real = remote._asset
+
+        def script(name: str) -> str:
+            """The update script, on a server where the new container never gets healthy."""
+            report = '{"ok": false, "status": "unhealthy", "message": "v9.9.9 failed", "tag": "v9.9.9"}'
+            return f"cd ~/olisar; echo '{report}' > last-update.json; echo 'Traceback: no'; exit 1\n" if name.endswith(".sh") else real(name)
+
+        with mock.patch.object(remote, "_asset", script):
+            got = await self.deploy()
+        self.assertEqual((got["ok"], got["platform"]), (False, got["platform"]))
+        self.assertEqual(got["error"], "Olisar is installed on the server, but it didn't start. Its log is below.")
+        self.assertIn("Traceback: no", got["log"])
+
     # ── what's already there ─────────────────────────────────────────────────
 
     async def test_a_directory_that_isnt_ours_is_never_written_to(self) -> None:

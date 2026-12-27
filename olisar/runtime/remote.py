@@ -1,8 +1,13 @@
-"""Drive a remote Olisar container over SSH (the "server shared hosting" mode).
+"""Drive a remote Olisar over SSH (the "server shared hosting" mode).
 
-The server is a cloud VM or a Linux machine the operator owns. The app generates its own SSH
-keypair once, and the private key never leaves this machine: the operator pastes the public key
-when creating the VM, or gives the account's password once and the app adds the key itself.
+The server is a cloud VM or a machine the operator owns. On Linux the bot runs in a container,
+which is what most of this file is about; a Mac or a Windows PC runs the app's own backend
+instead (:mod:`olisar.runtime.native`). Everything the app can do to a server goes through the
+functions here whichever it is: they get what differs from ``_on(conn)``.
+
+The app generates its own SSH keypair once, and the private key never leaves this machine: the
+operator pastes the public key when creating the VM, or gives the account's password once and
+the app adds the key itself.
 With that we can, with no terminal work from the operator:
   - check that a deploy would work there and say what it would change (`check`)
   - install Docker + write the .env / compose file + start the container (`deploy`)
@@ -35,7 +40,6 @@ import sys
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
-from types import SimpleNamespace
 
 import asyncssh
 from sqlalchemy import select
@@ -43,8 +47,12 @@ from sqlalchemy import select
 from olisar import runtime_config, updates
 from olisar.db.engine import session_scope
 from olisar.db.models import AppConfig
-from olisar.runtime import machine
+from olisar.runtime import machine, native
 from olisar.runtime.machine import DEFAULT_PORT, DEFAULT_USER, ConnectFailed, Target, parse_target
+from olisar.runtime.server_tool import parse_env
+from olisar.runtime.ssh import as_root as _as_root
+from olisar.runtime.ssh import bash as _bash
+from olisar.runtime.tunnel import tunnel_problem
 from olisar.updates import UNKNOWN_VERSION, current_version
 from olisar.versioning import display, is_newer, parse, same_version
 
@@ -57,9 +65,9 @@ _APP_DIR_RE = re.compile(r"^olisar(-[a-z0-9]{1,32})?$")
 CONNECT_TIMEOUT = 20        # seconds to establish the SSH connection
 CHECK_TIMEOUT = 55          # the whole of `check`, which the console gives 60
 KEEPALIVE_INTERVAL = 15     # seconds between SSH keepalives (4 unanswered = dead)
-# Seconds to wait for a recreated container to pass its first healthcheck. The funnel alone
-# may take 100 before the backend serves, and the check runs every 30.
-SETTLE_TIMEOUT = 240
+# Seconds to wait for a recreated container to pass its first healthcheck: what the update script
+# gives it. A small machine can take over three minutes to start one.
+SETTLE_TIMEOUT = 420
 _TSNET_RE = re.compile(r"https://[\w.-]+\.ts\.net")
 
 # The container mounts the olisar-data volume here, so the VM's DB + uploads live at these
@@ -134,18 +142,6 @@ def _own_app_dir() -> str:
     return f"{APP_DIR}-{suffix}"
 
 
-def parse_env(text: str) -> dict[str, str]:
-    """``KEY=value`` lines of a ``.env`` (comments and blanks skipped)."""
-    out: dict[str, str] = {}
-    for raw in (text or "").splitlines():
-        line = raw.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, _, value = line.partition("=")
-        out[key.strip()] = value.strip().strip('"').strip("'")
-    return out
-
-
 # ── which installs a VM already has ──────────────────────────────────────────────
 
 # A name is ours to write in when nothing is there, or when what's there is an install: it has
@@ -205,9 +201,11 @@ def owner_of(cfg: AppConfig | None) -> str:
     return hashlib.sha256(pub.encode()).hexdigest()[:32] if pub else ""
 
 
-async def _mark_owner(conn, app_dir: str, owner: str, *, if_unmarked: bool = False) -> None:
-    """Record ``owner`` as whose ``~/<app_dir>`` is. ``if_unmarked`` leaves an existing mark,
-    and a directory that isn't there, alone."""
+async def _mark_owner(conn, app_dir: str, owner: str, *, make: bool = False, if_unmarked: bool = False) -> None:
+    """Record ``owner`` as whose ``~/<app_dir>`` is, creating it first with ``make``.
+    ``if_unmarked`` leaves an existing mark, and a directory that isn't there, alone."""
+    if make:
+        await _run(conn, f"mkdir -p ~/{app_dir}", timeout=30)
     if not owner:
         return
     # hex only, so it's safe in the command
@@ -339,6 +337,15 @@ class _SignIn(asyncssh.SSHClient):
         self.takes_password = False
         self.gave_password = False
         self._password = password
+        self._conn = None
+
+    def connection_made(self, conn) -> None:
+        self._conn = conn
+
+    @property
+    def windows(self) -> bool:
+        """Known before signing in: a server says what it runs when it's first reached."""
+        return self._conn is not None and native.is_windows(self._conn)
 
     def validate_host_public_key(self, host, addr, port, key) -> bool:
         if not self.first_use:
@@ -427,6 +434,10 @@ async def _connect(server: Target, *, password: str = "", connect_timeout: float
                 trusted[:] = [client.new_key]
 
     def turned_away(message: str, *, needs_password: bool = False) -> ConnectFailed:
+        if client.windows:
+            return ConnectFailed(
+                message, stage="auth", needs_password=needs_password, fix=native.authorize_command(pub), platform="windows",
+            )
         return ConnectFailed(
             message, stage="auth", needs_password=needs_password, fix=machine.authorize_command(pub),
         )
@@ -440,22 +451,25 @@ async def _connect(server: Target, *, password: str = "", connect_timeout: float
             )
         if conn is None:
             root = " Many servers don't let root sign in with one." if server.user == "root" else ""
+            if client.windows:
+                root = " If you sign in to Windows with a Microsoft account, use that account's password, not a PIN."
             raise turned_away(f"The server didn't accept that password for {server.user}.{root}", needs_password=True)
         try:
-            r = await _bash(conn, machine.authorize_script(pub), timeout=30, shell="sh")
+            added = await (native.WINDOWS if client.windows else _LINUX).authorize(conn, pub)
         finally:
             conn.close()
-        if r.exit_status != 0:
+        if not added:
             raise ConnectFailed(
                 f"The password worked, but Olisar couldn't add its SSH key for {server.user}. "
-                "It needs a Linux account with a normal shell and a home folder it can write to.", stage="auth",
+                "It needs an account with a normal shell and a home folder it can write to.", stage="auth",
+                platform="windows" if client.windows else "",
             )
         _, conn = await attempt(client_keys=[ck], agent_path=None)
         if conn is None:
             raise ConnectFailed(
                 f"Olisar added its SSH key for {server.user}, but the server still doesn't accept it. The "
                 "server's SSH settings may turn keys off, or the account's home folder may be writable by others.",
-                stage="auth",
+                stage="auth", platform="windows" if client.windows else "",
             )
     elif conn is None and os.environ.get("SSH_AUTH_SOCK"):
         # A server that never got the app's key but knows one in this computer's SSH agent.
@@ -473,25 +487,42 @@ async def _connect(server: Target, *, password: str = "", connect_timeout: float
     if not pinned and trusted:
         await _pin_host_key(server.key, trusted[0])
         log.info("pinned the SSH host key of %s", server.key)
+    await _recognize(conn, server)
     return conn
 
 
-_OUT = "__OLISAR_OUT__"
+# What `uname -s` said on each server, by ``Target.key``. A machine that's reinstalled as
+# something else has a new host key, and that's refused before this is asked.
+_kernels: dict[str, str] = {}
 
 
-async def _bash(conn, script: str, *, timeout: float, shell: str = "bash"):
-    """Run ``script`` on the server: ``stdout``, ``stderr`` and ``exit_status``.
+async def _recognize(conn, server: Target) -> None:
+    """Note on the connection which system it's to, for ``_on`` and ``_platform``."""
+    if native.is_windows(conn):
+        conn.olisar_system, conn.olisar_platform = native.WINDOWS, "windows"
+        return
+    if server.key not in _kernels:
+        try:
+            r = await asyncio.wait_for(conn.run("uname -s", stdin=asyncssh.DEVNULL, check=False), timeout=15)
+            said = (r.stdout or "").split()
+        except Exception:  # noqa: BLE001 — whatever runs next says what's wrong
+            said = []
+        if said:
+            _kernels[server.key] = said[-1]
+    kernel = _kernels.get(server.key)
+    conn.olisar_system = native.MACOS if kernel == "Darwin" else _LINUX
+    conn.olisar_platform = {"Darwin": "macos", "Linux": "linux"}.get(kernel, "")
 
-    It goes to bash over stdin, because sshd gives a command to the account's own shell, and
-    fish or csh would read the quoting differently. The braces have bash read all of it before
-    running any, with nothing left on stdin for a command in it to swallow. Whatever the
-    account's startup files print comes before the marker, and is dropped."""
-    docker = machine.DOCKER_PRELUDE if re.search(r"\bdk ", script) else ""
-    body = f"echo {_OUT}\n{machine.PRELUDE}{docker}{{\n{script}\n}} </dev/null\n"
-    r = await asyncio.wait_for(conn.run(f"{shell} -s", input=body, check=False), timeout=timeout)
-    return SimpleNamespace(
-        stdout=(r.stdout or "").split(f"{_OUT}\n", 1)[-1], stderr=r.stderr or "", exit_status=r.exit_status,
-    )
+
+def _on(conn):
+    """How things are done on the system at the other end of ``conn``: ``_Linux``, below, or
+    the same methods in :mod:`olisar.runtime.native`."""
+    return getattr(conn, "olisar_system", _LINUX)
+
+
+def _platform(conn) -> str:
+    """'linux', 'macos' or 'windows', or "" when the server hasn't said."""
+    return getattr(conn, "olisar_platform", "")
 
 
 async def _run(conn, cmd: str, *, timeout: float = 180.0) -> str:
@@ -517,25 +548,6 @@ async def _write_file(conn, path: str, body: str) -> None:
     )
 
 
-async def _as_root(conn, script: str, *, password: str = "", timeout: float):
-    """Run ``script`` with bash as root: as this account if it is root, else through sudo, with
-    ``password`` when sudo asks for one. The password goes to sudo on stdin and nowhere else.
-    The script travels as base64, which no login shell can misread."""
-    blob = base64.b64encode(script.encode()).decode()
-    sudo = "sudo -k -S" if password else "sudo -n"
-    r = await asyncio.wait_for(
-        conn.run(
-            f"bash -c 'S=$(echo {blob} | base64 -d); export LC_ALL=C; "
-            f'if [ "$(id -u)" -eq 0 ]; then exec bash -c "$S"; fi; exec {sudo} bash -c "$S"\'',
-            input=f"{password}\n" if password else "", check=False,
-        ),
-        timeout=timeout,
-    )
-    return SimpleNamespace(
-        stdout=r.stdout or "", stderr=machine.without_prompt(r.stderr or ""), exit_status=r.exit_status,
-    )
-
-
 # ── getting a server ready ───────────────────────────────────────────────────────
 
 
@@ -548,14 +560,14 @@ async def _facts(conn, password: str = "") -> machine.Facts | None:
     return facts
 
 
-async def _inspect(conn, password: str) -> tuple[machine.Facts | None, dict, list[dict]]:
+async def _inspect(conn, password: str) -> tuple[machine.Facts | None, dict, list[dict] | None]:
     """The server's facts, whether a deploy would work there (``machine.assess``), and the
-    installs it has. Changes nothing."""
+    installs it has, or None where there's no way to look. Changes nothing."""
     facts = await _facts(conn, password)
-    installs = []
+    installs = None
     if facts and facts.kernel == "Linux" and facts.bash:
         installs = [i for i in await _list_installs(conn) if i["compose"]]
-    return facts, machine.assess(facts, bots=len(installs)), installs
+    return facts, machine.assess(facts, bots=len(installs or [])), installs
 
 
 async def _set_up(conn, server: Target, facts: machine.Facts, will: list[str], password: str):
@@ -589,7 +601,7 @@ def _refused(exc: BaseException) -> dict:
     return {
         "ok": False, "error": str(exc) or "The server took too long to answer.",
         "needs_password": getattr(exc, "needs_password", False), "fix": getattr(exc, "fix", ""),
-        "stage": getattr(exc, "stage", "address"),
+        "stage": getattr(exc, "stage", "address"), "platform": getattr(exc, "platform", ""),
     }
 
 
@@ -597,7 +609,7 @@ async def check(host: str, user: str, *, port: object = None, password: str = ""
     """Whether a deploy onto this server would work from here, and what it would change there.
     Nothing on it changes, except that with a ``password`` the app's key is added if it isn't
     there yet."""
-    answer = {"machine": None, "will": [], "bots": 0, "host": host, "user": user, "port": port or DEFAULT_PORT}
+    answer = {"platform": "", "machine": None, "will": [], "notes": [], "bots": 0, "host": host, "user": user, "port": port or DEFAULT_PORT}
     try:
         server = parse_target(host, user, port)
     except ValueError as exc:
@@ -608,25 +620,15 @@ async def check(host: str, user: str, *, port: object = None, password: str = ""
         async with asyncio.timeout(CHECK_TIMEOUT):
             await public_key()
             conn = await _connect(server, password=password)
-            _, found, installs = await _inspect(conn, password)
-        return {**answer, **found, "bots": len(installs)}
+            answer["platform"] = _platform(conn)
+            _, found, installs = await _on(conn).inspect(conn, password)
+        return {**answer, **found, "bots": len(installs or [])}
     except Exception as exc:  # noqa: BLE001 — surfaced to the operator
-        return {**answer, **_refused(exc)}
+        refused = _refused(exc)
+        return {**answer, **refused, "platform": refused["platform"] or answer["platform"]}
     finally:
         if conn is not None:
             conn.close()
-
-
-async def _read_json(conn, path: str, *, timeout: float = 30.0) -> dict:
-    """Read a small JSON file off the VM, or ``{}`` if it's missing or malformed. Bounded
-    like every other remote call: this one runs inside the automatic update's "in flight"
-    window, and a read that never returns would strand the panel there."""
-    out = await _read_file(conn, path, timeout=timeout)
-    try:
-        parsed = json.loads(out.strip() or "{}")
-    except ValueError:
-        return {}
-    return parsed if isinstance(parsed, dict) else {}
 
 
 async def _install_managed(conn, app_dir: str) -> None:
@@ -662,7 +664,7 @@ async def _retire_timer(conn, app_dir: str) -> None:
 
 
 async def deploy(host: str, user: str, env_text: str, *, port: object = None, password: str = "") -> dict:
-    """Get the server ready the way ``check`` said (Docker, usually), install the updater,
+    """Get the server ready the way ``check`` said (Docker, on Linux), install the updater,
     write the .env, then let the updater put the newest release on the VM and start it (or
     start the newer one an existing install already runs; see ``hold``). On success, persist
     the connection and switch the app into server-hosting mode.
@@ -670,24 +672,28 @@ async def deploy(host: str, user: str, env_text: str, *, port: object = None, pa
     The install goes wherever ``choose_app_dir`` says: over this bot's own install if the VM
     has one, else alongside whatever other bots are there. Returns ``app_dir`` so a move can
     load data into the same place. A server that fails the check answers with its ``stage``,
-    ``needs_password`` and ``fix`` too, and nothing on it has changed."""
+    ``needs_password`` and ``fix`` too, and nothing on it has changed. ``notes`` are ``check``'s."""
     log_lines: list[str] = []
     app_dir = ""
+    notes: list[str] = []
     try:
         server = parse_target(host, user, port)
         await public_key()
         conn = await _connect(server, password=password)
     except Exception as exc:  # noqa: BLE001 — surfaced to the operator
         return _refused(exc)
+    platform = _platform(conn)
     try:
-        facts, found, _ = await _inspect(conn, password)
+        facts, found, _ = await _on(conn).inspect(conn, password)
         if not found["ok"]:
             conn.close()
-            return {"ok": False, **{k: found[k] for k in _REFUSAL}}
+            return {"ok": False, "platform": platform, **{k: found[k] for k in _REFUSAL}}
+        notes = found["notes"]
         if found["will"]:
-            log_lines.append("Setting up Docker…")
-            conn = await _set_up(conn, server, facts, found["will"], password)
-        installs, not_ours = await _scan(conn)
+            log_lines.append(_on(conn).SETTING_UP)
+            conn = await _on(conn).set_up(conn, server, facts, found["will"], password)
+        system = _on(conn)
+        installs, not_ours = await system.scan(conn)
         env = parse_env(env_text)
         cfg = await _load()
         owner = owner_of(cfg)
@@ -711,7 +717,7 @@ async def deploy(host: str, user: str, env_text: str, *, port: object = None, pa
         running = ""
         if any(i["dir"] == app_dir and i["compose"] for i in installs):
             try:
-                running = (await _probe(conn, app_dir))["version"]
+                running = (await system.probe(conn, app_dir))["version"]
             except Exception as exc:  # noqa: BLE001 — the script also refuses to go back
                 log.warning("couldn't read the release ~/%s runs: %s", app_dir, exc)
         held = hold(target=target, server=running, channel=updates.channel())
@@ -728,13 +734,11 @@ async def deploy(host: str, user: str, env_text: str, *, port: object = None, pa
                 if target else f"Couldn't find the newest release on GitHub. Keeping this server on {display(running)}."
             )
         log_lines.append("Writing configuration…")
-        await _run(conn, f"mkdir -p ~/{app_dir}", timeout=30)
         # The mark goes first: a deploy that stops here still left a directory known to be ours.
-        await _mark_owner(conn, app_dir, owner)
-        await _write_file(conn, f"~/{app_dir}/.env", env_text)
+        await system.mark_owner(conn, app_dir, owner, make=True)
+        await system.write_env(conn, app_dir, env_text)
         _forget_vm_token(server, app_dir)
-        await _run(conn, f"chmod 600 ~/{app_dir}/.env", timeout=30)
-        await _install_managed(conn, app_dir)
+        await system.install_managed(conn, app_dir)
         # A first deploy and an update are the same code path — the script pins the release's
         # digest into the compose file, starts it, and rolls back if it doesn't pass its
         # healthcheck. Nothing here duplicates that logic.
@@ -742,22 +746,21 @@ async def deploy(host: str, user: str, env_text: str, *, port: object = None, pa
             "Pulling the latest Olisar release and starting it…" if tag == target
             else "Starting it with the new configuration…"
         )
-        # Long enough to wait out another bot's update on the same VM (the script serialises
-        # them) and then run this one.
-        out = await _run(conn, f"bash ~/{app_dir}/{UPDATE_SCRIPT} --start --tag {shlex.quote(tag)}", timeout=1500)
-        log_lines.append(out.strip()[-2000:])
+        log_lines.append((await system.start_release(conn, app_dir, tag)).strip()[-2000:])
         # The script only returns once the container is healthy, and the backend publishes
         # whether its funnel came up before it answers that check. A refused Tailscale key
         # leaves the bot running with no console address, which used to read as a success.
         console_error = ""
         try:
-            console_error = (await _probe(conn, app_dir))["console_error"]
+            console_error = (await system.probe(conn, app_dir))["console_error"]
         except Exception as exc:  # noqa: BLE001 — the control panel reads it again
             log.warning("couldn't read the new install's state: %s", exc)
     except Exception as exc:  # noqa: BLE001
         conn.close()
+        if isinstance(exc, native.NotStarted) and exc.log:
+            log_lines.append(exc.log[-4000:])
         return {
-            "ok": False, "error": str(exc) or "The server took too long to answer.",
+            "ok": False, "error": str(exc) or "The server took too long to answer.", "platform": platform,
             "app_dir": app_dir, "log": "\n".join(log_lines),
         }
     conn.close()
@@ -772,7 +775,10 @@ async def deploy(host: str, user: str, env_text: str, *, port: object = None, pa
     await runtime_config.session_secret()
     # Still ``ok``: the bot is installed and running, and saved as this app's server, so the
     # control panel can replace the key. The wizard shows ``console_error`` instead of moving on.
-    return {"ok": True, "app_dir": app_dir, "console_error": console_error, "log": "\n".join(log_lines)}
+    return {
+        "ok": True, "platform": platform, "app_dir": app_dir, "console_error": console_error, "notes": notes,
+        "log": "\n".join(log_lines),
+    }
 
 
 async def connect(host: str, user: str, app_dir: str = "", *, port: object = None, password: str = "") -> dict:
@@ -786,29 +792,30 @@ async def connect(host: str, user: str, app_dir: str = "", *, port: object = Non
     back ``choose`` — the installs, named — for the operator to pick from."""
     app_dir = (app_dir or "").strip()
     if app_dir and not valid_app_dir(app_dir):
-        return {"ok": False, "error": "That isn't an Olisar install directory."}
+        return {"ok": False, "platform": "", "error": "That isn't an Olisar install directory."}
     try:
         server = parse_target(host, user, port)
         await public_key()
         conn = await _connect(server, password=password)
     except Exception as exc:  # noqa: BLE001
         return _refused(exc)
+    platform = _platform(conn)
     try:
-        facts, found, installs = await _inspect(conn, password)
-        if installs and facts and "docker_group" in machine.changes(facts):
+        facts, found, installs = await _on(conn).inspect(conn, password)
+        if installs and _on(conn).cant_be_driven(facts):
             if not found["ok"]:
                 conn.close()
-                return {"ok": False, **{k: found[k] for k in _REFUSAL}}
-            conn = await _set_up(conn, server, facts, found["will"], password)
+                return {"ok": False, "platform": platform, **{k: found[k] for k in _REFUSAL}}
+            conn = await _on(conn).set_up(conn, server, facts, found["will"], password)
     except Exception as exc:  # noqa: BLE001
         conn.close()
-        return _refused(exc)
+        return {**_refused(exc), "platform": platform}
     if not installs:
         conn.close()
-        if not (facts and facts.kernel == "Linux" and facts.bash):  # nowhere to look for one
-            return {"ok": False, **{k: found[k] for k in _REFUSAL}}
+        if installs is None:
+            return {"ok": False, "platform": platform, **{k: found[k] for k in _REFUSAL}}
         return {
-            "ok": False,
+            "ok": False, "platform": platform,
             "error": f"There's no Olisar install on this server for {server.user}. Deploy one first, or check the address and user.",
         }
     cfg = await _load()
@@ -825,19 +832,19 @@ async def connect(host: str, user: str, app_dir: str = "", *, port: object = Non
         else:
             conn.close()
             return {
-                "ok": False,
+                "ok": False, "platform": platform,
                 "error": "This server runs more than one bot. Pick which one this is.",
                 "choose": await _name_installs(installs),
             }
     elif not any(i["dir"] == app_dir for i in installs):
         conn.close()
-        return {"ok": False, "error": f"There's no Olisar install in ~/{app_dir} on this server."}
+        return {"ok": False, "platform": platform, "error": f"There's no Olisar install in ~/{app_dir} on this server."}
     # Reconcile the files we own so a VM deployed by an older client picks up the current
     # update script, and the install is marked as this bot's. `.env` is never touched — the
     # operator's secrets live there.
     try:
-        await _mark_owner(conn, app_dir, owner)
-        await _install_managed(conn, app_dir)
+        await _on(conn).mark_owner(conn, app_dir, owner)
+        await _on(conn).install_managed(conn, app_dir)
     except Exception as exc:  # noqa: BLE001 — adoption must still succeed
         log.warning("could not reconcile managed files on %s: %s", server.host, exc)
     conn.close()
@@ -857,7 +864,7 @@ async def connect(host: str, user: str, app_dir: str = "", *, port: object = Non
     # operator go looking for a button. In the background: adoption shouldn't wait on an
     # image pull, and the panel reports the update through ``auto_updating``.
     spawn_autoupdate()
-    return {"ok": True, "app_dir": app_dir}
+    return {"ok": True, "platform": platform, "app_dir": app_dir}
 
 
 async def _name_installs(installs: list[dict]) -> list[dict]:
@@ -909,7 +916,7 @@ async def _vm_token(cfg: AppConfig) -> str:
     if key not in _vm_tokens:
         conn = await _connect(server_of(cfg))
         try:
-            env = parse_env(await _read_file(conn, f"~/{app_dir_of(cfg)}/.env"))
+            env = parse_env(await _on(conn).read_file(conn, f"{app_dir_of(cfg)}/.env"))
         finally:
             conn.close()
         if env.get("DISCORD_TOKEN"):
@@ -991,22 +998,23 @@ async def share_info() -> dict:
     """What another bot needs to deploy onto this bot's VM."""
     cfg = await _load()
     if not (cfg and cfg.server_host):
-        return {"ok": False, "error": "This bot isn't running on a server."}
+        return {"ok": False, "platform": "", "error": "This bot isn't running on a server."}
     server = server_of(cfg)
     try:
         conn = await _connect(server)
     except Exception as exc:  # noqa: BLE001
-        return {"ok": False, "error": str(exc)}
+        return {"ok": False, "platform": getattr(exc, "platform", ""), "error": str(exc)}
     try:
-        env = parse_env(await _read_file(conn, f"~/{app_dir_of(cfg)}/.env"))
+        env = parse_env(await _on(conn).read_file(conn, f"{app_dir_of(cfg)}/.env"))
     except Exception as exc:  # noqa: BLE001
-        return {"ok": False, "error": str(exc)}
+        return {"ok": False, "platform": _platform(conn), "error": str(exc)}
     finally:
         conn.close()
     # Not its Tailscale key: that one has already joined the VM's first node, and a key that
     # was single-use or has since expired can't join another. Each bot brings its own.
     return {
         "ok": True,
+        "platform": _platform(conn),
         "host": server.host,
         "user": server.user,
         "port": server.port,
@@ -1044,7 +1052,8 @@ async def set_tunnel_node(node: str) -> dict:
     async def not_taken(conn, app_dir: str) -> str:
         # The same rule deploy follows (see distinct_node): two bots here asking for one
         # name would both get it, suffixed in whatever order they come up.
-        others = {i["node"] for i in await _list_installs(conn) if i["dir"] != app_dir}
+        installs, _ = await _on(conn).scan(conn)
+        others = {i["node"] for i in installs if i["dir"] != app_dir}
         return "Another bot on this server uses that name." if name in others else ""
 
     result = await _apply_env("OLISAR_FUNNEL_HOSTNAME", name, check=not_taken)
@@ -1074,12 +1083,11 @@ async def _apply_env(key: str, value: str, *, check=None) -> dict:
             refused = await check(conn, app_dir) if check else ""
             if refused:
                 return {"ok": False, "error": refused}
-            env_text = await _read_file(conn, f"~/{app_dir}/.env")
+            env_text = await _on(conn).read_file(conn, f"{app_dir}/.env")
             if not env_text.strip():
                 return {"ok": False, "error": "Couldn't read this bot's configuration on the server."}
-            await _write_file(conn, f"~/{app_dir}/.env", _set_env_line(env_text, key, value) + "\n")
-            await _run(conn, f"chmod 600 ~/{app_dir}/.env", timeout=30)
-            await _run(conn, f"cd ~/{app_dir} && dk compose up -d --force-recreate", timeout=180)
+            await _on(conn).write_env(conn, app_dir, _set_env_line(env_text, key, value) + "\n")
+            await _on(conn).recreate(conn, app_dir)
             probe = await _settled_probe(conn, app_dir)
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "error": str(exc)}
@@ -1106,7 +1114,8 @@ async def authorize_key(pubkey: str) -> dict:
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "error": str(exc)}
     try:
-        await _run(conn, machine.authorize_script(key), timeout=30)
+        if not await _on(conn).authorize(conn, key):
+            return {"ok": False, "error": "Couldn't add this bot's key to that server."}
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "error": str(exc)}
     finally:
@@ -1312,18 +1321,6 @@ def parse_probe(out: str) -> dict:
     }
 
 
-def tunnel_problem(reason: str) -> str:
-    """Why the console has no address, from the reason the funnel gave. Tailscale reports a
-    refused auth key as ``invalid key: …`` whatever the cause; that's the case the operator
-    can fix from the panel, so it gets said plainly."""
-    reason = " ".join((reason or "").split())
-    if "invalid key" in reason.lower():
-        return "Tailscale rejected the auth key: it has expired, was revoked, or was already used. Use a new one."
-    if reason:
-        return f"Tailscale couldn't connect: {reason}"
-    return "Tailscale didn't connect."
-
-
 async def _probe(conn, app_dir: str) -> dict:
     """Run the probe over an open connection and parse it. Raises on a failed probe."""
     r = await _bash(conn, _probe_script(app_dir), timeout=45)
@@ -1340,7 +1337,7 @@ async def _settled_probe(conn, app_dir: str) -> dict:
     boot's funnel outcome."""
     deadline = asyncio.get_running_loop().time() + SETTLE_TIMEOUT
     while True:
-        probe = await _probe(conn, app_dir)
+        probe = await _on(conn).probe(conn, app_dir)
         if probe["health"] != "starting" or asyncio.get_running_loop().time() >= deadline:
             return probe
         await asyncio.sleep(3)
@@ -1357,7 +1354,7 @@ async def last_update() -> dict:
     except Exception:  # noqa: BLE001 — informational only
         return {}
     try:
-        return await _read_json(conn, f"~/{app_dir_of(cfg)}/last-update.json")
+        return await _on(conn).read_json(conn, f"{app_dir_of(cfg)}/last-update.json")
     finally:
         conn.close()
 
@@ -1414,14 +1411,9 @@ async def _apply_update(conn, server: Target, app_dir: str, server_version: str)
     if result is None:
         # Always this build's script: one an older client left behind may predate the lock
         # that keeps two bots on the same VM from updating at once.
-        await _install_managed(conn, app_dir)
-        # Long enough to wait out another bot's update on the same VM (the script serialises
-        # them) and then run this one.
-        r = await _bash(conn, f"bash ~/{app_dir}/{UPDATE_SCRIPT} --tag {shlex.quote(tag)}", timeout=2400)
-        out = (r.stdout + r.stderr).strip()
-        script_ok = r.exit_status == 0
-        result = await _read_json(conn, f"~/{app_dir}/last-update.json")
-    state = await _probe(conn, app_dir)
+        await _on(conn).install_managed(conn, app_dir)
+        result, out, script_ok = await _on(conn).update(conn, app_dir, tag)
+    state = await _on(conn).probe(conn, app_dir)
 
     # Stamp the build that reconciled this VM, so ``decide`` doesn't keep repeating a run
     # that already said its piece — a retry belongs to a *newer* client build, not to every
@@ -1557,11 +1549,11 @@ async def _reconcile() -> dict:
     # application can't tell the install is this bot's. This bot runs from it, so claim it,
     # on every launch until that's done, never over another bot's mark.
     try:
-        await _mark_owner(conn, app_dir, owner_of(cfg), if_unmarked=True)
+        await _on(conn).mark_owner(conn, app_dir, owner_of(cfg), if_unmarked=True)
     except Exception as exc:  # noqa: BLE001 — the update doesn't depend on it
         log.warning("couldn't mark ~/%s as this bot's: %s", app_dir, exc)
     try:
-        state = await _probe(conn, app_dir)
+        state = await _on(conn).probe(conn, app_dir)
         reason = decide(
             client=client,
             server=state.get("version") or "",
@@ -1588,7 +1580,7 @@ async def _reconcile() -> dict:
 
 
 async def power(action: str) -> dict:
-    """Start (`up`), stop (`stop`) or `restart` the container on the stored VM.
+    """Start (`up`), stop (`stop`) or `restart` the bot's container (or process) on the stored VM.
 
     ``up`` boots whatever digest the compose file is pinned to — it deliberately does NOT
     pull. Start used to pull first, which meant an operator who stopped their bot for a
@@ -1601,14 +1593,8 @@ async def power(action: str) -> dict:
         conn = await _connect(server_of(cfg))
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "error": str(exc)}
-    app_dir = app_dir_of(cfg)
     try:
-        if action == "up":
-            await _run(conn, f"cd ~/{app_dir} && dk compose up -d", timeout=180)
-        elif action == "restart":
-            await _run(conn, f"cd ~/{app_dir} && dk compose restart", timeout=180)
-        else:
-            await _run(conn, f"cd ~/{app_dir} && dk compose stop", timeout=120)
+        await _on(conn).power(conn, app_dir_of(cfg), action)
     except Exception as exc:  # noqa: BLE001
         conn.close()
         return {"ok": False, "error": str(exc)}
@@ -1620,7 +1606,7 @@ async def stop_install(server: Target, app_dir: str) -> None:
     """Stop the bot in ``~/<app_dir>`` on ``server``, whichever one this app points at."""
     conn = await _connect(server)
     try:
-        await _run(conn, f"cd ~/{app_dir} && [ ! -f docker-compose.yml ] || dk compose stop", timeout=120)
+        await _on(conn).stop_if_there(conn, app_dir)
     finally:
         conn.close()
 
@@ -1648,7 +1634,8 @@ try:
 except urllib.error.HTTPError as exc:
     print(json.dumps({"ok": False, "status": exc.code}))
 except Exception as exc:
-    print(json.dumps({"ok": False, "error": str(exc)}))
+    starting = isinstance(getattr(exc, "reason", exc), ConnectionError)
+    print(json.dumps({"ok": False, "error": "The server is still starting. Try again in a minute." if starting else str(exc)}))
 else:
     print(json.dumps({"ok": True, "running": bool(body.get("running"))}))
 """
@@ -1708,12 +1695,12 @@ async def turn_bot_on() -> dict:
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "error": str(exc)}
     try:
-        r = await _bash(conn, _bot_on_script(app_dir_of(cfg)), timeout=40)
+        stdout, stderr = await _on(conn).bot_on(conn, app_dir_of(cfg))
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "error": str(exc) or "The server took too long to answer."}
     finally:
         conn.close()
-    return parse_bot_on(r.stdout, r.stderr)
+    return parse_bot_on(stdout, stderr)
 
 
 async def logs(which: str = "bot", tail: int = 200) -> dict:
@@ -1728,12 +1715,8 @@ async def logs(which: str = "bot", tail: int = 200) -> dict:
         conn = await _connect(server_of(cfg))
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "error": str(exc)}
-    cmd = f"cd ~/{app_dir_of(cfg)} && dk compose logs --tail {n} --no-color 2>/dev/null || true"
-    if which == "funnel":
-        # Match the local funnel-log filter: tunnel loggers + the sidecar URL/error markers.
-        cmd += " | grep -Ei 'olisar\\.tunnel|olisar\\.api\\.tunnel|tailscale|funnel|ts\\.net|OLISAR_FUNNEL_(URL|ERROR)'"
     try:
-        out = await _run(conn, cmd, timeout=40)
+        out = await _on(conn).logs(conn, app_dir_of(cfg), which, n)
     except Exception as exc:  # noqa: BLE001
         conn.close()
         return {"ok": False, "error": str(exc)}
@@ -1766,7 +1749,7 @@ async def status() -> dict:
     except Exception as exc:  # noqa: BLE001
         return {**base, "reachable": False, "error": str(exc), "stage": getattr(exc, "stage", "")}
     try:
-        probe = await _probe(conn, app_dir_of(cfg))
+        probe = await _on(conn).probe(conn, app_dir_of(cfg))
     except Exception as exc:  # noqa: BLE001
         conn.close()
         return {**base, "reachable": True, "error": str(exc)}
@@ -1856,14 +1839,14 @@ async def _activity(cfg: AppConfig) -> dict:
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "error": str(exc)}
     try:
-        r = await _bash(conn, _activity_script(app_dir_of(cfg)), timeout=ACTIVITY_RUN_TIMEOUT)
+        stdout, stderr = await _on(conn).activity(conn, app_dir_of(cfg), ACTIVITY_RUN_TIMEOUT)
     except asyncio.TimeoutError:
         return {"ok": False, "error": "The server took too long to answer."}
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "error": str(exc) or type(exc).__name__}
     finally:
         conn.close()
-    return parse_activity(r.stdout, r.stderr)
+    return parse_activity(stdout, stderr)
 
 
 # ── cross-host data transfer (used by olisar.runtime.migrate) ───────────────────
@@ -1926,32 +1909,21 @@ async def read_env(server: Target, app_dir: str = APP_DIR) -> str:
     (not in the local DB), so a move to local / another server reads them from here."""
     conn = await _connect(server)
     try:
-        return await _read_file(conn, f"~/{app_dir}/.env")
+        return await _on(conn).read_file(conn, f"{app_dir}/.env")
     finally:
         conn.close()
 
 
 async def export_data(server: Target, dest_dir: Path, app_dir: str = APP_DIR) -> None:
-    """Stop the VM's container and copy its data — `olisar.db` (+ any WAL/SHM sidecars) and
-    `kb_uploads/` — into the local `dest_dir` over SFTP. Leaves the container stopped and the
-    volume intact, so the VM remains a full backup."""
+    """Stop the bot on the VM and copy its data — `olisar.db` (+ any WAL/SHM sidecars) and
+    `kb_uploads/` — into the local `dest_dir` over SFTP. Leaves the bot stopped and its data
+    there, so the VM remains a full backup."""
     conn = await _connect(server)
     try:
-        await _run(conn, f"cd ~/{app_dir} && dk compose stop", timeout=120)
-        vol = await _volume_name(conn, app_dir)
-        await _empty_staging(conn, app_dir, "export")
-        await _run(
-            conn,
-            f"dk run --rm -v {vol}:/v -v ~/{app_dir}/export:/out:z {_HELPER_IMAGE} sh -c "
-            "'set -e; for f in olisar.db olisar.db-wal olisar.db-shm; do "
-            "if [ -f /v/$f ]; then cp /v/$f /out/$f; fi; done; "
-            "if [ -d /v/kb_uploads ]; then cp -a /v/kb_uploads /out/kb_uploads; fi; "
-            "chmod -R a+rwX /out; chmod 700 /out'",
-            timeout=600,
-        )
+        folder = await _on(conn).stop_for_export(conn, app_dir)
         dest_dir.mkdir(parents=True, exist_ok=True)
         async with conn.start_sftp_client() as sftp:
-            base = f"{await sftp.realpath('.')}/{app_dir}/export"
+            base = f"{await sftp.realpath('.')}/{app_dir}/{folder}"
             for name in ("olisar.db", "olisar.db-wal", "olisar.db-shm"):
                 if await _sftp_exists(sftp, f"{base}/{name}"):
                     # follow_symlinks: a link on the VM is fetched as the file it points at,
@@ -2002,18 +1974,143 @@ async def _download_docs(sftp, remote_dir: str, local_dir: Path) -> None:
 
 async def import_data(server: Target, src_dir: Path, app_dir: str = APP_DIR) -> None:
     """Load a staged `olisar.db` (+ `kb_uploads/`) from `src_dir` into ``~/<app_dir>``'s data
-    volume and (re)start the container. The compose file must already be present (deploy
-    first). Removes any stale WAL/SHM so the replaced DB opens clean."""
+    and (re)start the bot. It must already be deployed there. Removes any stale WAL/SHM so the
+    replaced DB opens clean."""
     conn = await _connect(server)
     try:
-        await _run(conn, f"cd ~/{app_dir} && dk compose stop", timeout=120)
-        await _empty_staging(conn, app_dir, "import")
+        await _on(conn).stop_for_import(conn, app_dir)
         async with conn.start_sftp_client() as sftp:
             base = f"{await sftp.realpath('.')}/{app_dir}/import"
             await sftp.put(str(src_dir / "olisar.db"), f"{base}/olisar.db")
             kb = src_dir / "kb_uploads"
             if kb.is_dir():
                 await sftp.put(str(kb), f"{base}/kb_uploads", recurse=True)
+        await _on(conn).load_import(conn, app_dir)
+    finally:
+        conn.close()
+
+
+# ── Linux ─────────────────────────────────────────────────────────────────────────
+
+
+class _Linux:
+    """What the functions above do their own way on Linux, where a bot is a compose project.
+    ``olisar.runtime.native`` has the same methods for the other systems."""
+
+    SETTING_UP = "Setting up Docker…"
+
+    inspect = staticmethod(_inspect)
+    set_up = staticmethod(_set_up)
+    scan = staticmethod(_scan)
+    mark_owner = staticmethod(_mark_owner)
+    install_managed = staticmethod(_install_managed)
+    probe = staticmethod(_probe)
+
+    @staticmethod
+    def cant_be_driven(facts: machine.Facts) -> bool:
+        """Whether an install found there can't be used until the server is set up."""
+        return "docker_group" in machine.changes(facts)
+
+    @staticmethod
+    async def authorize(conn, pubkey: str) -> bool:
+        r = await _bash(conn, machine.authorize_script(pubkey), timeout=30, shell="sh")
+        return r.exit_status == 0
+
+    @staticmethod
+    async def read_file(conn, path: str) -> str:
+        """A small text file in the account's home folder, "" if it isn't there."""
+        return await _read_file(conn, f"~/{path}")
+
+    @staticmethod
+    async def read_json(conn, path: str) -> dict:
+        return native.parse_json(await _read_file(conn, f"~/{path}"))
+
+    @staticmethod
+    async def write_env(conn, app_dir: str, text: str) -> None:
+        await _write_file(conn, f"~/{app_dir}/.env", text)
+        await _run(conn, f"chmod 600 ~/{app_dir}/.env", timeout=30)
+
+    @staticmethod
+    async def start_release(conn, app_dir: str, tag: str) -> str:
+        """Put ``tag`` on the server and start it, and return what was printed doing so. Raises
+        ``native.NotStarted`` when it doesn't end up running."""
+        # Long enough to wait out another bot's update on the same VM (the script serialises
+        # them) and then run this one.
+        r = await _bash(
+            conn, f"rm -f ~/{app_dir}/last-update.json; bash ~/{app_dir}/{UPDATE_SCRIPT} --start --tag {shlex.quote(tag)}",
+            timeout=1500,
+        )
+        out = (r.stdout + r.stderr).strip()
+        if r.exit_status != 0:
+            raise native.NotStarted(await _Linux.read_json(conn, f"{app_dir}/last-update.json"), out)
+        return out
+
+    @staticmethod
+    async def update(conn, app_dir: str, tag: str) -> tuple[dict, str, bool]:
+        """Put ``tag`` on the server: how that went (``last-update.json``), what was printed,
+        and whether it exited cleanly."""
+        r = await _bash(conn, f"bash ~/{app_dir}/{UPDATE_SCRIPT} --tag {shlex.quote(tag)}", timeout=2400)
+        result = await _Linux.read_json(conn, f"{app_dir}/last-update.json")
+        return result, (r.stdout + r.stderr).strip(), r.exit_status == 0
+
+    @staticmethod
+    async def power(conn, app_dir: str, action: str) -> None:
+        do, timeout = {"up": ("up -d", 180), "restart": ("restart", 180)}.get(action, ("stop", 120))
+        await _run(conn, f"cd ~/{app_dir} && dk compose {do}", timeout=timeout)
+
+    @staticmethod
+    async def stop_if_there(conn, app_dir: str) -> None:
+        await _run(conn, f"cd ~/{app_dir} && [ ! -f docker-compose.yml ] || dk compose stop", timeout=120)
+
+    @staticmethod
+    async def recreate(conn, app_dir: str) -> None:
+        """Start the bot again on the ``.env`` as it is now."""
+        await _run(conn, f"cd ~/{app_dir} && dk compose up -d --force-recreate", timeout=180)
+
+    @staticmethod
+    async def bot_on(conn, app_dir: str) -> tuple[str, str]:
+        r = await _bash(conn, _bot_on_script(app_dir), timeout=40)
+        return r.stdout, r.stderr
+
+    @staticmethod
+    async def logs(conn, app_dir: str, which: str, lines: int) -> str:
+        cmd = f"cd ~/{app_dir} && dk compose logs --tail {lines} --no-color 2>/dev/null || true"
+        if which == "funnel":
+            # Match the local funnel-log filter: tunnel loggers + the sidecar URL/error markers.
+            cmd += " | grep -Ei 'olisar\\.tunnel|olisar\\.api\\.tunnel|tailscale|funnel|ts\\.net|OLISAR_FUNNEL_(URL|ERROR)'"
+        return await _run(conn, cmd, timeout=40)
+
+    @staticmethod
+    async def activity(conn, app_dir: str, timeout: float) -> tuple[str, str]:
+        r = await _bash(conn, _activity_script(app_dir), timeout=timeout)
+        return r.stdout, r.stderr
+
+    @staticmethod
+    async def stop_for_export(conn, app_dir: str) -> str:
+        """Stop the bot and return the folder in ``~/<app_dir>`` its data can be copied from."""
+        await _run(conn, f"cd ~/{app_dir} && dk compose stop", timeout=120)
+        vol = await _volume_name(conn, app_dir)
+        await _empty_staging(conn, app_dir, "export")
+        await _run(
+            conn,
+            f"dk run --rm -v {vol}:/v -v ~/{app_dir}/export:/out:z {_HELPER_IMAGE} sh -c "
+            "'set -e; for f in olisar.db olisar.db-wal olisar.db-shm; do "
+            "if [ -f /v/$f ]; then cp /v/$f /out/$f; fi; done; "
+            "if [ -d /v/kb_uploads ]; then cp -a /v/kb_uploads /out/kb_uploads; fi; "
+            "chmod -R a+rwX /out; chmod 700 /out'",
+            timeout=600,
+        )
+        return "export"
+
+    @staticmethod
+    async def stop_for_import(conn, app_dir: str) -> None:
+        """Stop the bot and leave an empty ``~/<app_dir>/import`` for its new data."""
+        await _run(conn, f"cd ~/{app_dir} && dk compose stop", timeout=120)
+        await _empty_staging(conn, app_dir, "import")
+
+    @staticmethod
+    async def load_import(conn, app_dir: str) -> None:
+        """Replace the bot's data with what's in ``~/<app_dir>/import``, and start it."""
         vol = await _volume_name(conn, app_dir)
         await _run(
             conn,
@@ -2025,5 +2122,6 @@ async def import_data(server: Target, src_dir: Path, app_dir: str = APP_DIR) -> 
             timeout=600,
         )
         await _run(conn, f"cd ~/{app_dir} && dk compose up -d", timeout=180)
-    finally:
-        conn.close()
+
+
+_LINUX = _Linux()

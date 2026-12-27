@@ -39,6 +39,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from olisar.runtime.machine import Target
+from olisar.runtime.server_tool import finalize_db as _finalize_db
 
 log = logging.getLogger("olisar.runtime.migrate")
 
@@ -52,32 +53,6 @@ def is_moving() -> bool:
 
 
 # ── local file / sqlite helpers ─────────────────────────────────────────────────
-
-
-def _finalize_db(db_path: str, new_kb: str) -> None:
-    """Merge any WAL into the main file (so the single ``.db`` is self-contained) and
-    re-point every uploaded doc at ``new_kb/<its file name>`` — where the move put it (see
-    ``_stage_docs``). ``new_kb=""`` only merges. Runs in a worker thread — plain stdlib
-    ``sqlite3``, no vec extension needed (it only touches ``kb_source`` rows and the journal
-    mode, never the vec0 virtual tables)."""
-    con = sqlite3.connect(db_path, timeout=60)
-    try:
-        con.execute("PRAGMA journal_mode=DELETE")  # checkpoint the WAL, drop -wal/-shm
-        new = new_kb.rstrip("/")
-        if new:
-            rows = con.execute("SELECT id, uri FROM kb_source WHERE type = 'doc'").fetchall()
-            for row_id, uri in rows:
-                name = _doc_name(uri)
-                if name:
-                    con.execute("UPDATE kb_source SET uri = ? WHERE id = ?", (f"{new}/{name}", row_id))
-        con.commit()
-    finally:
-        con.close()
-
-
-def _doc_name(uri: str) -> str:
-    """The file name of a stored doc path, from either side (POSIX on a VM, maybe Windows here)."""
-    return (uri or "").replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
 
 
 def _stage_docs(db_path: str, dest_kb: Path) -> None:
@@ -131,18 +106,38 @@ def _copy_kb(src_kb: str, dest_kb: Path) -> None:
 def _backup_and_replace(local_db: str, new_db: Path) -> None:
     """Rename the current profile DB to ``*.pre-move.bak`` (backup) and move the freshly
     downloaded DB into its place, clearing any stale WAL/SHM so the new file opens clean."""
-    dst = Path(local_db)
+    dst, bak = Path(local_db), Path(f"{local_db}.pre-move.bak")
+    bak.unlink(missing_ok=True)
     if dst.exists():
-        bak = Path(str(dst) + ".pre-move.bak")
-        if bak.exists():
-            bak.unlink()
         dst.replace(bak)
     for suffix in ("-wal", "-shm"):
         f = Path(str(dst) + suffix)
         if f.exists():
             f.unlink()
     dst.parent.mkdir(parents=True, exist_ok=True)
-    shutil.move(str(new_db), str(dst))
+    try:
+        shutil.move(str(new_db), str(dst))
+    except BaseException:
+        if bak.exists():
+            bak.replace(dst)
+        raise
+
+
+async def _put_back(app, local_db: str) -> None:
+    """Undo ``_backup_and_replace`` after a move that failed: the bot goes back to being one that
+    runs on its server, which only the old database knows about."""
+    from olisar import discord_app, runtime_config, runtime_keys
+    from olisar.db import engine
+    from olisar.runtime import server
+
+    await server.stop_bot(app)
+    await engine.reset_engine(local_db)
+    for suffix in ("-wal", "-shm"):
+        Path(local_db + suffix).unlink(missing_ok=True)
+    Path(f"{local_db}.pre-move.bak").replace(local_db)
+    runtime_config.invalidate()
+    runtime_keys.invalidate()
+    discord_app.invalidate()
 
 
 # ── config snapshot / rebuild ────────────────────────────────────────────────────
@@ -277,9 +272,14 @@ async def _restore_config(snap: dict, env: dict[str, str]) -> None:
 async def move(app, target: str, host: str, user: str, *, port: object = None, password: str = "") -> dict:
     """Move this bot to ``target`` ('local' or 'server'). ``host``/``user``/``port`` name the
     destination for a server target, and ``password`` is what ``remote.deploy`` takes. Returns
-    ``{ok, hosting_mode, host?, note?/log?, error?}``, with ``needs_password`` and ``fix`` when
-    the destination turned the app away.
+    ``{ok, platform, hosting_mode, host?, note?/log?, error?}``, with ``needs_password`` and
+    ``fix`` when the destination turned the app away. ``platform`` is the destination's system,
+    "" when that's this computer or isn't known.
     """
+    return {"platform": "", **await _move(app, target, host, user, port, password)}
+
+
+async def _move(app, target: str, host: str, user: str, port: object, password: str) -> dict:
     global _moving
     from olisar import runtime_config
     from olisar.runtime import remote
@@ -314,13 +314,13 @@ async def move(app, target: str, host: str, user: str, *, port: object = None, p
             # away does it here, with the bot still up.
             found = await remote.check(dest.host, dest.user, port=dest.port, password=password)
             if not found["ok"]:
-                return {k: found[k] for k in ("ok", "error", "needs_password", "fix", "stage")}
+                return {k: found[k] for k in ("ok", "platform", "error", "needs_password", "fix", "stage")}
         if cur_mode == "local" and target == "server":
-            return await _local_to_server(app, dest, password, snap)
+            return {**await _local_to_server(app, dest, password, snap), "platform": found["platform"]}
         if cur_mode == "server" and target == "local":
             return await _server_to_local(app, current, snap)
         if cur_mode == "server" and target == "server":
-            return await _server_to_server(app, current, dest, password, snap)
+            return {**await _server_to_server(app, current, dest, password, snap), "platform": found["platform"]}
         return {"ok": False, "error": f"Unsupported move: {cur_mode} → {target}."}
     except Exception as exc:  # noqa: BLE001 — surfaced to the operator
         log.exception("bot move %s → %s failed", cur_mode, target)
@@ -372,10 +372,11 @@ async def _local_to_server(app, dest: Target, password: str, snap: dict) -> dict
         await asyncio.to_thread(_stage_docs, str(staging / "olisar.db"), staging / "kb_uploads")
         await asyncio.to_thread(_finalize_db, str(staging / "olisar.db"), remote.VM_KB)
 
-        steps.append(f"Deploying Olisar to {dest.host} — Docker install + image pull (a few minutes)…")
+        steps.append(f"Deploying Olisar to {dest.host} (this takes a few minutes)…")
         dep = await remote.deploy(dest.host, dest.user, env, port=dest.port, password=password)  # flips this profile to server mode on success
         app_dir = dep.get("app_dir") or ""
         if not dep.get("ok"):
+            steps.append(dep.get("log", ""))
             raise RuntimeError(dep.get("error") or "Deploy failed.")
 
         steps.append("Uploading your bot’s data to the server…")
@@ -406,24 +407,35 @@ async def _server_to_local(app, src: Target, snap: dict) -> dict:
     env = remote.parse_env(await remote.read_env(src, src_dir))
 
     steps.append(f"Downloading your bot’s data from {src.host}…")
+    replaced = False
     staging = Path(tempfile.mkdtemp(prefix="olisar-move-"))
     try:
-        await remote.export_data(src, staging, src_dir)  # stops the VM container
+        await remote.export_data(src, staging, src_dir)  # stops the bot there
         db_in = staging / "olisar.db"
         if not db_in.exists():
-            return {"ok": False, "error": "No database found on the server to download."}
+            raise RuntimeError("No database found on the server to download.")
         await asyncio.to_thread(_finalize_db, str(db_in), local_kb)
 
         await server.stop_bot(app)
         await engine.reset_engine(local_db)
         _backup_and_replace(local_db, db_in)
+        replaced = True
         _copy_kb(str(staging / "kb_uploads"), Path(local_kb))
+        # The server may have been on an older release than this app, and then its database is
+        # too: nothing here can read it until it's been through what a launch does.
+        await server.init_database()
+        await _restore_config(snap, env)
+        await server.start_bot(app)
+    except Exception as exc:  # noqa: BLE001 — surfaced to the operator
+        log.exception("moving the bot off %s failed", src.host)
+        if replaced:
+            await _put_back(app, local_db)
+        started = await remote.power("up")
+        left = "" if started.get("ok") else " The bot is stopped on its server. Start it from the server panel."
+        return {"ok": False, "error": f"{exc}{left}", "log": "\n".join(steps)}
     finally:
         shutil.rmtree(staging, ignore_errors=True)
 
-    await engine.reset_engine(local_db)
-    await _restore_config(snap, env)
-    await server.start_bot(app)
     steps.append("Done — the bot now runs on this computer. The server is stopped but kept as a backup.")
     return {"ok": True, "hosting_mode": "local", "log": "\n".join(steps)}
 

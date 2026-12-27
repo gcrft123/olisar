@@ -812,7 +812,7 @@ def _bots_router(pool: Pool) -> APIRouter:
             json={"pubkey": key.get("public_key", "")}, timeout=90.0,
         )
         if not granted.get("ok"):
-            return {"ok": False, "error": granted.get("error") or "Couldn't add this bot's key to that server."}
+            return {"ok": False, "platform": "", "error": granted.get("error") or "Couldn't add this bot's key to that server."}
         return await internal(source, "GET", "/api/instance/server", timeout=90.0)
 
     @router.delete("/{profile_id}")

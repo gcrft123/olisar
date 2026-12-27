@@ -49,7 +49,7 @@ class ServerRoute(APIRoute):
             except RequestValidationError:
                 return JSONResponse({
                     "ok": False, "error": "Olisar couldn't read that server's details. Check the address, user and port.",
-                    "needs_password": False, "fix": "", "stage": "address",
+                    "needs_password": False, "fix": "", "stage": "address", "platform": "",
                 })
 
         return quiet

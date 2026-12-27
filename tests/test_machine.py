@@ -47,6 +47,12 @@ class TargetTests(unittest.TestCase):
                 got = parse_target(typed)
                 self.assertEqual((got.host, got.user, got.port), want)
 
+    def test_a_windows_account_can_have_spaces_and_accents(self) -> None:
+        for name in ("John Smith", "Olí", "O'Brien"):
+            self.assertEqual(parse_target("box", name).user, name)
+        self.assertEqual(parse_target("John Smith@box").user, "John Smith")
+        self.assertEqual(parse_target("box", "Oli\u0301").user, "Olí")
+
     def test_a_field_someone_filled_in_wins_over_the_address(self) -> None:
         self.assertEqual(parse_target("sam@box:2222", "ubuntu", 22), Target("box", "sam", 2222))
         self.assertEqual(parse_target("sam@box:2222", "", None), Target("box", "sam", 2222))
@@ -56,7 +62,7 @@ class TargetTests(unittest.TestCase):
         for host, user, port in (
             ("", "", None), ("box; rm -rf /", "", None), ("-oProxyCommand=x", "", None), ("$(id)", "", None),
             ("box:22:22", "", None), ("[box]:22", "", None), ("fe80::1%$(id)", "", None), ("a b", "", None),
-            ("box", "-l", None), ("box", "a b", None), ("box", "$(id)", None),
+            ("box", "-l", None), ("box", "$(id)", None), ("box", "a\nb", None), ("box", "a\x1bb", None), ("box", "a\tb", None),
             ("box", "", 0), ("box", "", 65536), ("box", "", "ssh"), ("box:ssh", "", None), ("box", "", "²"),
         ):
             with self.subTest(host=host, user=user, port=port), self.assertRaises(ValueError):
@@ -147,7 +153,8 @@ class AssessTests(unittest.TestCase):
     def test_a_machine_with_docker_working_needs_nothing(self) -> None:
         self.ready(HOME, [])
         self.assertEqual(
-            assess(HOME)["machine"], {"os": "Debian GNU/Linux 13", "arch": "x86-64", "docker": "27.3.1", "free_gb": 40},
+            assess(HOME)["machine"],
+            {"platform": "linux", "os": "Debian GNU/Linux 13", "arch": "x86-64", "docker": "27.3.1", "free_gb": 40},
         )
         self.ready(replace(HOME, user="root", uid="0", root="root", groups="root"), [])
 
@@ -158,7 +165,7 @@ class AssessTests(unittest.TestCase):
         self.ready(replace(deployed, compose=""), ["install_compose"])
 
     def test_not_a_machine_the_image_runs_on(self) -> None:
-        self.stopped(replace(FRESH, kernel="Darwin"), "system", "Linux", "macOS")
+        self.stopped(replace(FRESH, kernel="FreeBSD"), "system", "Linux, macOS and Windows", "FreeBSD")
         self.stopped(replace(FRESH, arch="armv7l", bits="32"), "system", "64-bit", "32-bit")
         self.stopped(replace(FRESH, bits="32"), "system", "32-bit")  # a 32-bit system on a 64-bit kernel
         self.stopped(replace(FRESH, arch="riscv64"), "system", "riscv64")
