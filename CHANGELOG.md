@@ -294,6 +294,8 @@ When a bot moved to another host, its Tailscale device stayed behind. The new ho
 
 [e1b7ee3] — The line `/privacy` adds about the member portal has a label on the Command replies page instead of `privacy_portal`.
 
+[933cdb4] — Olisar no longer treats every channel and member as already on cooldown for joining conversations and reacting when it starts soon after the machine boots.
+
 ## [2.1] — 2026-11-11
 
 Six things said or did something other than what Olisar actually does. The worst was a security one: the install screen lets you leave an imported extension's capabilities unticked, and saving its code in the editor quietly granted them all back. A waiting server's history was still read and its images described on the operator's Gemini quota, and a few lines in the console and docs described behavior Olisar doesn't have. Separately, when Olisar wrote a reply as two lines, it arrived as one message with a line break in it instead of two messages. Welcome messages did the same with every break, because an extension had no way to send generated text as more than one message.
