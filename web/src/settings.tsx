@@ -717,6 +717,13 @@ function Remote() {
   }
   useEffect(() => { load() }, [])
   const st = data?.status
+  // The console opens before the app has finished connecting to Tailscale at launch.
+  const starting = !!st?.starting
+  useEffect(() => {
+    if (!starting) return
+    const id = setInterval(() => load(), 2000)
+    return () => clearInterval(id)
+  }, [starting])
   const url = (st?.public_url || '').replace(/\/$/, '')
   const isWeb = /^https:\/\//.test(url)
   // A headless server deployment (Docker / cloud VM) starts the funnel automatically from
@@ -728,7 +735,7 @@ function Remote() {
   // Turning it on reuses the auth key stored when it was last on. Only shared hosting asks
   // for one in setup, so a bot set up for this machine alone has none, and the switch could
   // only fail ("a Tailscale auth key is required") with nowhere to give one. Ask for it here.
-  const askKey = canToggle && !st?.running && (!st?.has_key || keyRefused)
+  const askKey = canToggle && !st?.running && !starting && (!st?.has_key || keyRefused)
   // The device name setup would have given it: the stored one, else this bot's own name for
   // any bot but the first, so two bots' addresses don't collide.
   const nodeShown = node ?? (st?.node || (bot && bot.id !== 'default' ? deviceNameFor(bot.name) : 'olisar'))
@@ -772,14 +779,14 @@ function Remote() {
           <div className="status-card">
             <span className={'dot' + (st?.running ? ' on' : ' warn')} />
             <div>
-              <div className="status-line">{st?.running ? 'Online' : st?.available ? 'Off' : 'Not available in this build'}</div>
+              <div className="status-line">{st?.running ? 'Online' : starting ? 'Starting…' : st?.available ? 'Off' : 'Not available in this build'}</div>
               {isWeb
                 ? <a href={url} target="_blank" rel="noreferrer">{url.replace(/^https:\/\//, '')}</a>
-                : <span className="settings-muted">{st?.running ? 'Starting…' : 'No public link yet.'}</span>}
+                : <span className="settings-muted">{st?.running || starting ? 'Getting a public link…' : 'No public link yet.'}</span>}
             </div>
             <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: '12px' }}>
               <button className="ghost icon-btn sm" onClick={() => load(true)} data-tip="Refresh" aria-label="Refresh"><Icon.refresh size={14} /></button>
-              {canToggle && !askKey && <Toggle value={!!st?.running} onChange={toggle} disabled={busy} ariaLabel="Remote access" />}
+              {canToggle && !askKey && <Toggle value={!!st?.running || starting} onChange={toggle} disabled={busy} ariaLabel="Remote access" />}
             </div>
           </div>
           {headless ? (
@@ -803,7 +810,7 @@ function Remote() {
             </>
           ) : canToggle && (
             <p className="settings-foot">
-              {st?.running
+              {st?.running || starting
                 ? 'Turning it off closes the public link. You can still reach the console from this machine.'
                 : 'Turning it on publishes the console with the Tailscale key it used last time.'}
             </p>
