@@ -29,8 +29,26 @@ function mockPlugin(): Plugin {
   }
 }
 
+// Every Solar icon carries its drawing in six weights, and the console uses two of them (the
+// "Two weights by state" rule in DESIGN.md, which design-lint holds it to). The other four
+// were a third of the entry file. Only builds go through this; `vite` serves all six.
+function iconWeights(): Plugin {
+  return {
+    name: 'olisar-icon-weights',
+    apply: 'build',
+    transform(code, id) {
+      if (!/@solar-icons\/react\/dist\/esm\/defs\//.test(id)) return
+      const kept = code.replace(/\n\t\["(?!Bold"|Linear")\w+"[\s\S]*?(?=\n\t\["|\n\]\))/g, '')
+      if (!kept.includes('["Bold"') || !kept.includes('["Linear"') || kept.length === code.length) {
+        this.error(`${id} isn't laid out the way iconWeights expects, so check it against the installed @solar-icons/react`)
+      }
+      return { code: kept, map: null }
+    },
+  }
+}
+
 export default defineConfig({
-  plugins: [react(), ...(MOCK ? [mockPlugin()] : [])],
+  plugins: [react(), iconWeights(), ...(MOCK ? [mockPlugin()] : [])],
   server: {
     port: process.env.PORT ? Number(process.env.PORT) : 5173,
     // In dev, proxy API + auth to the FastAPI server so the browser sees a
