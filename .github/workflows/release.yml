@@ -305,7 +305,9 @@ jobs:
           cd desktop/funnel-sidecar
           # -H windowsgui: GUI subsystem so the helper doesn't pop a console window
           # (its stdout is still captured by the backend's pipe).
-          go build -ldflags="-s -w -H windowsgui" -o ../resources/olisar-funnel.exe .
+          # Tailscale's Group Policy reader is refused in a scheduled task that runs with nobody
+          # signed in, as a Windows server's does, and Tailscale won't start without it.
+          go build -tags=ts_omit_syspolicy -ldflags="-s -w -H windowsgui" -o ../resources/olisar-funnel.exe .
 
       - name: Set up uv + Python
         uses: astral-sh/setup-uv@v5
