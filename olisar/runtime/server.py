@@ -18,18 +18,21 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import gc
 import logging
 import signal
 import socket
 
 import uvicorn
 
+from olisar.runtime.bot_process import WORKER_PORT_MARKER
+
 log = logging.getLogger("olisar.runtime")
 
-# The first line a worker prints: the gateway reads its private port from it.
-WORKER_PORT_MARKER = "OLISAR_WORKER_PORT="
 # How long a worker whose gateway has gone gets to shut down before it just exits.
 SHUTDOWN_DEADLINE = 20.0
+# How long after it starts serving a bot runs the self-checks that nothing waits on.
+SELF_CHECKS_AFTER = 5.0
 
 
 def _exit_now() -> None:
@@ -180,7 +183,7 @@ class BotSupervisor:
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await task
-        log.info("bot task stopped")
+            log.info("bot task stopped")
 
     async def restart(self) -> None:
         """Stop and re-start the bot — used when the token/target guild changes."""
@@ -351,6 +354,35 @@ async def _self_check() -> bool:
         return False
 
 
+async def _check_extension_tools(app) -> None:
+    """The self-checks nothing waits on: the extension sandbox (the #2 packaging risk), the
+    vendored TypeScript compiler extensions are authored with, and bundle signing. Loading the
+    9 MB compiler alone takes about as much work as the rest of a start, so they wait until this
+    bot, and the others starting beside it, are up. ``/api/health`` reports each as null until
+    it has run."""
+    await asyncio.sleep(SELF_CHECKS_AFTER)
+    from olisar import sandbox
+    from olisar.extensions import signing
+    from olisar.runtime import state
+    from olisar.sandbox import transpile
+
+    checks = (
+        ("sandbox_ok", sandbox.self_check,
+         "extension sandbox self-check FAILED — SDK extensions (incl. built-ins) won't run"),
+        ("signing_ok", signing.self_check,
+         "signing self-check FAILED — .olx bundles won't be signed/verified"),
+        ("transpile_ok", transpile.self_check,
+         "transpile self-check FAILED — authoring/importing extensions won't work"),
+    )
+    results = {}
+    for name, check, failed in checks:
+        results[name] = await asyncio.to_thread(check)
+        setattr(app.state, name, results[name])
+        if not results[name]:
+            log.error(failed)
+    state.write(**results)
+
+
 async def run(host: str, port: int) -> None:
     """Single-bot mode: serve the install's launch-default bot until SIGINT/SIGTERM."""
     from api import trust
@@ -386,6 +418,9 @@ async def run_worker(profile_id: str) -> None:
 
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     sock.bind(("127.0.0.1", 0))
+    # Listening before there's anything to answer: the gateway's health check then waits in the
+    # queue and is answered the moment we can, where a refused one would have to be retried.
+    sock.listen(128)
     print(f"{WORKER_PORT_MARKER}{sock.getsockname()[1]}", flush=True)
 
     stop = asyncio.Event()
@@ -432,6 +467,7 @@ async def serve_instance(
     from olisar import runtime_config
     from olisar.config import settings
     from olisar.db import engine
+    from olisar.runtime.http_server import Server
 
     listen_port = sock.getsockname()[1] if sock is not None else port
     # The browser/Discord reach us over loopback regardless of the bind host, so the
@@ -446,38 +482,33 @@ async def serve_instance(
     await _apply_runtime_config()
     vec_ok = await _self_check()
 
-    from olisar import sandbox
-
-    sandbox_ok = sandbox.self_check()  # the #2 packaging risk: the QuickJS extension VM
-    if not sandbox_ok:
-        log.error("extension sandbox self-check FAILED — SDK extensions (incl. built-ins) won't run")
-
-    from olisar.sandbox import transpile
-
-    transpile_ok = transpile.self_check()  # vendored TS compiler — needed to author/import
-    if not transpile_ok:
-        log.error("transpile self-check FAILED — authoring/importing extensions won't work")
-
-    from olisar.extensions import signing
-
-    signing_ok = signing.self_check()  # Ed25519 — needed to sign exports / verify imports
-    if not signing_ok:
-        log.error("signing self-check FAILED — .olx bundles won't be signed/verified")
-
     app = create_app()
     app.state.vec_ok = vec_ok  # surfaced on /api/health for the tray
-    app.state.sandbox_ok = sandbox_ok
-    app.state.transpile_ok = transpile_ok
-    app.state.signing_ok = signing_ok
     app.state.profile_id = profile_id
     app.state.bot_supervisor = BotSupervisor(profile_id)
+
+    # Trust X-Forwarded-* from the Tailscale Funnel sidecar (a local-only reverse proxy
+    # in front of this server) so the OAuth flow sees the real public host/scheme.
+    server = Server(uvicorn.Config(
+        app, host=host, port=listen_port, loop="asyncio", log_config=None,
+        proxy_headers=True, forwarded_allow_ips="127.0.0.1",
+    ))
+
+    async def _sign_out() -> None:
+        """Close the Discord session while the server winds down, not after it."""
+        await server.stopping.wait()
+        await stop_bot(app)
+
+    gc.freeze()  # everything loaded so far is here to stay (barring about 1,000 small objects)
+    gc.enable()
+    signing_out = asyncio.create_task(_sign_out(), name="olisar-sign-out")
 
     from olisar.runtime.paths import tailscale_state_dir
     from olisar.runtime.tunnel import FunnelManager, reap_stale_helper
 
     tunnel = FunnelManager()
     app.state.tunnel = tunnel  # /api/tunnel control + tray toggle
-    stopper: asyncio.Task | None = None
+    background: list[asyncio.Task] = []
     # From here on, whatever stops us stops the Tailscale helper too: a failure on the way up
     # included, which would otherwise leave it holding this bot's node.
     try:
@@ -513,7 +544,7 @@ async def serve_instance(
                 log.warning("Funnel auto-start skipped: %s", msg)
                 tunnel_error = msg
 
-        # Publish what only this process knows (public URL + self-check results) so an
+        # Publish what only this process knows (public URL + self-check result) so an
         # out-of-band reader doesn't have to grep our logs for it. In a server deployment
         # that reader is the desktop control panel, over `docker exec … cat`. A failed funnel
         # publishes its reason: the URL beside it is then the loopback one, or a stale …ts.net
@@ -524,32 +555,19 @@ async def serve_instance(
             public_url=await runtime_config.public_base_url(),
             tunnel_error=tunnel_error,
             vec_ok=vec_ok,
-            sandbox_ok=sandbox_ok,
-            transpile_ok=transpile_ok,
-            signing_ok=signing_ok,
         )
-
-        # Trust X-Forwarded-* from the Tailscale Funnel sidecar (a local-only reverse proxy
-        # in front of this server) so the OAuth flow sees the real public host/scheme.
-        config = uvicorn.Config(
-            app, host=host, port=listen_port, loop="asyncio", log_config=None,
-            proxy_headers=True, forwarded_allow_ips="127.0.0.1",
-        )
-        server = uvicorn.Server(config)
-        # Electron/the parent process owns lifecycle — don't let uvicorn grab the signals.
-        server.install_signal_handlers = lambda: None
 
         loop = asyncio.get_running_loop()
         for sig in (signal.SIGINT, signal.SIGTERM):
             with contextlib.suppress(NotImplementedError):  # SIGTERM is absent on Windows
-                loop.add_signal_handler(sig, lambda: setattr(server, "should_exit", True))
+                loop.add_signal_handler(sig, server.stop)
 
         if stop is not None:
             async def _stop_when_told() -> None:
                 await stop.wait()
-                server.should_exit = True
+                server.stop()
 
-            stopper = asyncio.create_task(_stop_when_told(), name="olisar-stop-watch")
+            background.append(asyncio.create_task(_stop_when_told(), name="olisar-stop-watch"))
 
         await start_bot(app)
 
@@ -563,12 +581,15 @@ async def serve_instance(
 
             remote.spawn_autoupdate()
 
+        background.append(asyncio.create_task(_check_extension_tools(app), name="olisar-self-checks"))
         log.info("backend listening on %s", runtime_config.listen_url())
         await server.serve(sockets=[sock] if sock is not None else None)
     finally:
-        if stopper is not None:
-            stopper.cancel()
-        await stop_bot(app)
+        for task in background:
+            task.cancel()
+        await asyncio.gather(*background, return_exceptions=True)
+        server.stop()
+        await signing_out
         await tunnel.stop()
         with contextlib.suppress(Exception):
             await engine.get_engine().dispose()

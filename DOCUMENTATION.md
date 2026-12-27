@@ -785,7 +785,7 @@ The switcher and **Settings > Bots** show where each bot stands. A healthy bot s
 
 #### A bot couldn't start
 
-Olisar restarts a bot whose process exits, waiting a little longer after each failure. After three failed starts in a row, the bot shows **Couldn't start**, and opening it shows the last lines it printed with a **Try again** button. Your other bots keep running. If it keeps failing, send those lines with a bug report from **Settings > Feedback**.
+Olisar restarts a bot whose process exits: right away if it had been running for five minutes, otherwise after a wait that grows with each failure. After three failed starts in a row, the bot shows **Couldn't start**, and opening it shows the last lines it printed with a **Try again** button. Your other bots keep running. If it keeps failing, send those lines with a bug report from **Settings > Feedback**.
 
 ### Hosting & your data
 
