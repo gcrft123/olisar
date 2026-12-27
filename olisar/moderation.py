@@ -10,6 +10,7 @@ outage neither un-bans nor over-bans.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 
 import httpx
@@ -19,7 +20,33 @@ from olisar.config import settings
 log = logging.getLogger("olisar.moderation")
 
 _REFRESH_TIMEOUT = 10.0
+# Longer than the time between syncs, so each one goes over the connection the last one opened
+# instead of setting up TLS again. (A server that hangs up first just costs a new one.)
+_KEEP_CONNECTION = 300.0
 _banned: set[int] = set()
+_client: httpx.AsyncClient | None = None
+_client_loop: asyncio.AbstractEventLoop | None = None
+
+
+def _http() -> httpx.AsyncClient:
+    """The client the syncs share. A client belongs to the event loop it was first used on, so
+    a new loop gets a new one."""
+    global _client, _client_loop
+    loop = asyncio.get_running_loop()
+    if _client is None or _client.is_closed or _client_loop is not loop:
+        _client = httpx.AsyncClient(
+            timeout=_REFRESH_TIMEOUT, limits=httpx.Limits(max_connections=2, keepalive_expiry=_KEEP_CONNECTION)
+        )
+        _client_loop = loop
+    return _client
+
+
+async def close() -> None:
+    """Drop the connection to the registry. The next sync opens another."""
+    global _client
+    client, _client = _client, None
+    if client is not None and _client_loop is asyncio.get_running_loop():
+        await client.aclose()
 
 
 def is_banned(user_id: int | None) -> bool:
@@ -43,8 +70,7 @@ async def sync_bans() -> bool:
     if not base:
         return False
     try:
-        async with httpx.AsyncClient(timeout=_REFRESH_TIMEOUT) as client:
-            r = await client.get(base + "/v1/moderation/bans")
+        r = await _http().get(base + "/v1/moderation/bans")
         if r.status_code != 200:
             return False
         ids = r.json().get("bans") or []
