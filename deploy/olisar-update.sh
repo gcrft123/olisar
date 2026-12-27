@@ -343,6 +343,18 @@ if [ -z "$DIGEST" ]; then
   exit 1
 fi
 
+PREV_VERSIONS="$(cat "$DIR/versions.json" 2>/dev/null)"
+if [ "$DIGEST" = "$PREV_DIGEST" ] && [ "$WAS_RUNNING" -eq 1 ]; then
+  # An earlier run may have pinned this release and never started it: cut off in between, or
+  # taking a server that kept crashing for a stopped one. What's up is then still the release
+  # before, and that's the one to move on from, and to go back to.
+  UP_REF="$($SUDO docker inspect --format '{{.Config.Image}}' "$NOW_ID" 2>/dev/null)"
+  case "$UP_REF" in
+    "${IMAGE}@${DIGEST}") ;;
+    "${IMAGE}@sha256:"*) PREV_DIGEST="${UP_REF##*@}"; PREV_VERSIONS="" ;;
+  esac
+fi
+
 if [ "$DIGEST" = "$PREV_DIGEST" ] && [ "$FORCE" -eq 0 ]; then
   # Already pinned to this digest. --start still runs `up -d`, running or not.
   [ "$START" -eq 1 ] && start_pinned "${IMAGE}@${DIGEST}" up-to-date "already on ${TAG}"
@@ -351,7 +363,6 @@ if [ "$DIGEST" = "$PREV_DIGEST" ] && [ "$FORCE" -eq 0 ]; then
 fi
 NEW_REF="${IMAGE}@${DIGEST}"
 
-PREV_VERSIONS="$(cat "$DIR/versions.json" 2>/dev/null)"
 cat > "$DIR/versions.json" <<EOF
 {
   "tag": "$TAG",

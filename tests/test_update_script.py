@@ -86,6 +86,7 @@ case "$1" in
     fmt="$3"
     status="$(cat "$STATE_DIR/status" 2>/dev/null || echo running)"
     case "$fmt" in
+      "{{.Config.Image}}") cat "$STATE_DIR/container_ref" 2>/dev/null ;;
       *Config.Image*)
         ref="$(cat "$STATE_DIR/container_ref" 2>/dev/null)"
         health="$(cat "$STATE_DIR/health" 2>/dev/null || echo healthy)"
@@ -289,6 +290,29 @@ class UpdateScriptTests(unittest.TestCase):
         self.assertEqual(self.deployed_ref(), f"{IMAGE}@{NEW_DIGEST}", r.stderr)
         self.assertEqual(self.last_update()["status"], "updated")
         self.assertEqual((self.stub_dir / "container_ref").read_text("utf-8").strip(), f"{IMAGE}@{NEW_DIGEST}")
+
+    def pinned_but_still_on_the_old_one(self) -> None:
+        """An earlier run pinned the new release and never got to start it."""
+        self.write_compose(OLD_DIGEST)
+        self.set_running(True)
+        self.write_compose(NEW_DIGEST)
+
+    def test_a_release_an_earlier_run_only_pinned_is_started(self) -> None:
+        for state in ("running", "restarting"):
+            with self.subTest(state):
+                self.pinned_but_still_on_the_old_one()
+                self.set_health("healthy", status=state)
+                (self.stub_dir / "fixed_by_up").touch()
+                self.run_script()
+                self.assertEqual(self.last_update()["status"], "updated")
+                self.assertEqual((self.stub_dir / "container_ref").read_text("utf-8").strip(), f"{IMAGE}@{NEW_DIGEST}")
+
+    def test_a_release_an_earlier_run_only_pinned_rolls_back_to_what_ran(self) -> None:
+        self.pinned_but_still_on_the_old_one()
+        self.set_health("unhealthy")
+        self.assertEqual(self.run_script().returncode, 1)
+        self.assertTrue(self.last_update()["rolled_back"])
+        self.assertEqual(self.deployed_ref(), f"{IMAGE}@{OLD_DIGEST}")
 
     def test_start_flag_brings_a_fresh_deploy_up(self) -> None:
         """A first deploy has nothing running by definition — --start is what makes deploy
