@@ -251,6 +251,28 @@ class ServerToolTests(unittest.TestCase):
             self.assertEqual(self.bot.apply("v2")["status"], "rolled-back")
         self.assertTrue((v2 / "backend" / "olisar-backend").exists())
 
+    def test_a_crash_still_being_printed_is_waited_for(self) -> None:
+        """The supervisor empties the console at each try, so it can be empty or half written."""
+        self.bot.logs.mkdir()
+        console = self.bot.logs / "console-error.log"
+        (self.bot.logs / "console.log").write_text("")
+        console.write_text("")
+
+        def crash() -> None:
+            time.sleep(1.5)
+            with console.open("a") as f:
+                for line in ("Traceback", "  File one", "  File two", "it broke"):
+                    f.write(line + "\n")
+                    f.flush()
+                    time.sleep(0.4)
+
+        with concurrent.futures.ThreadPoolExecutor() as pool:
+            pool.submit(crash)
+            self.assertEqual(self.bot._last_log().splitlines()[-1], "it broke")
+        console.write_text("")
+        with mock.patch.object(server_tool, "CRASH_TIMEOUT", 2):  # one that prints nothing
+            self.assertNotIn("it broke", self.bot._last_log())
+
     def test_a_bot_stopped_during_an_update_stays_stopped(self) -> None:
         """A move that failed stops the bot it had started, whatever the server is still doing."""
         self.bot.apply("v1", start=True)

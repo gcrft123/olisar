@@ -53,6 +53,7 @@ FIRST_PORT = 8790
 HEALTH_TIMEOUT = 420   # seconds a release gets to pass its health check, as olisar-update.sh gives it
 UP_TIMEOUT = 60        # for the supervisor to start a bot (it waits 10 s between starts of one)
 STOP_TIMEOUT = 30      # for a bot to exit by itself
+CRASH_TIMEOUT = 20     # for one that crashes at each start to have printed all of why
 SERVICE_DOWN = "Olisar's service isn't running on that computer, so the bot can't start. Restart the computer, or set the server up again."
 STOPPED = "was stopped"
 
@@ -318,19 +319,23 @@ class Install:
                 pass
         log = _tail(self.logs / "olisar.log", 40)
         if not up:  # why it stopped may only be on the console
-            log += _tail(self.logs / "console.log", 20) + _tail(self.logs / "console-error.log", 20)
+            log += self._console(20)
         return {
             "ok": True, "state": state, "health": health, "started_at": run.get("started_at", ""),
             "health_at": _now() if healthy else "", "version": run.get("tag") or cfg.get("tag") or "",
             "published": _read_json(self.data / "state.json"), "logs": "\n".join(log),
         }
 
+    def _console(self, lines: int) -> list[str]:
+        """The end of what the latest run printed. Windows keeps its errors in a second file."""
+        return _tail(self.logs / "console.log", lines) + _tail(self.logs / "console-error.log", lines)
+
     def read_logs(self, which: str, lines: int) -> dict:
         found = _tail(self.logs / "olisar.log.1", 20000) + _tail(self.logs / "olisar.log", 20000)
         if which == "funnel":
             found = [ln for ln in found if _FUNNEL_LINES.search(ln)]
         elif not self.running():
-            found += _tail(self.logs / "console.log", 50) + _tail(self.logs / "console-error.log", 50)
+            found += self._console(50)
         return {"ok": True, "logs": "\n".join(found[-lines:])}
 
     def power(self, action: str) -> dict:
@@ -449,7 +454,20 @@ class Install:
         return self._report(tag, False, status, message, why=why, log=log, rolled_back=True)
 
     def _last_log(self) -> str:
-        return self.status()["logs"]
+        """The log of a release that failed. The supervisor empties the console at each new try,
+        so this waits for the latest one to have printed something and gone quiet."""
+        if self.running():
+            return self.status()["logs"]
+        deadline, fullest, before = time.monotonic() + CRASH_TIMEOUT, [], None
+        while time.monotonic() < deadline:
+            printed = self._console(20)
+            fullest = max(fullest, printed, key=lambda lines: len("".join(lines)))
+            if printed and printed == before:
+                fullest = printed
+                break
+            before = printed
+            time.sleep(1)
+        return "\n".join(_tail(self.logs / "olisar.log", 40) + fullest)
 
     def _report(
         self, tag: str, ok: bool, status: str, message: str, *, why: str = "", log: str = "",
