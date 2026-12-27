@@ -24,6 +24,8 @@ Launching waited too. The desktop app showed nothing for about four seconds whil
 
 The docs were accurate but hard to follow. Setup had no short path from download to a first reply. One hosting page of about 4,800 words mixed cloud servers with Linux, Mac and Windows machines, so readers had to pick out the parts for their case. Troubleshooting put causes in wide tables without saying what to check first.
 
+When a bot moved to another host, its Tailscale device stayed behind. The new host joined Tailscale as a second device and got a name like `olisar-1`, because the old one still had `olisar`, so the console's old address stopped working. Bots that already moved with an earlier version keep the address they have now.
+
 ### New
 
 [77cf58e] — A bot can run on a Linux machine you own, reached by a LAN address, a `.local` name, a domain or a Tailscale address, on any SSH port.
@@ -205,6 +207,10 @@ The docs were accurate but hard to follow. Setup had no short path from download
 [77e705f] — Troubleshooting lists numbered checks for each problem, starting with the most likely cause.
 
 [77e705f] — Privacy & data now covers memory replays: what they store, that making one sends indexed messages to Google Gemini, that `/forget-me` takes a member out of them, and that Clear memory leaves finished ones in place.
+
+[f1d7c46] — Moving a bot takes its Tailscale device along with its data, so its console address and Discord redirect URL stay the same.
+
+[f1d7c46] — After a bot moves off this computer, the desktop app stops publishing its console from here.
 
 ### Fixed
 

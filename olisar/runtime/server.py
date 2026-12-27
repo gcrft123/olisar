@@ -272,6 +272,19 @@ async def stop_bot(app) -> None:
             await supervisor.stop()
 
 
+async def stop_tunnel(app) -> None:
+    tunnel = getattr(app.state, "tunnel", None) if app is not None else None
+    if tunnel is not None:
+        await tunnel.stop()
+
+
+def start_tunnel(app) -> None:
+    """Bring remote access back up, if it's on, without waiting for it."""
+    tunnel = getattr(app.state, "tunnel", None) if app is not None else None
+    if tunnel is not None:
+        app.state.tunnel_start = asyncio.create_task(_auto_start_tunnel(tunnel), name="olisar-tunnel-start")
+
+
 async def init_database() -> None:
     """Create/upgrade the schema and seed guild defaults — idempotent, replaces the
     old manual ``python -m scripts.init_db`` step so a fresh install just works.

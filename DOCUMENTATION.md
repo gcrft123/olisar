@@ -1031,13 +1031,13 @@ Connecting adopts a server that already runs Olisar without reinstalling anythin
 3. Enter the server's details (**VM public IP address** and **User and port** for **A cloud server**, or **Address**, **User**, **Port** and **How Olisar signs in** for **Your own server**).
 4. Press **Move bot** and keep the window open for a few minutes.
 
-The bot's persona, memory, knowledge and uploaded files move with it. The old copy stays behind as a backup. A bot moved off your computer leaves its old database in the data folder, and a server you move off is stopped rather than deleted.
+The bot's persona, memory, knowledge, uploaded files and Tailscale device move with it, so a bot on a server keeps its console address and Discord redirect URL. The old copy stays behind as a backup. A bot moved off your computer leaves its old database in the data folder, and a server you move off is stopped rather than deleted.
 
-A bot moved to your computer starts with remote access off; turn it on under **Settings > Remote access**. A bot moved to a server that never had remote access has no Tailscale key yet, so the server panel asks for one.
+A bot moved to your computer starts with remote access off. When you turn it on under **Settings > Remote access**, it uses the same address. A bot moved to a server that never had remote access has no Tailscale key yet, so the server panel asks for one.
 
 > [!WARNING]
 > **Don't run the same bot in two places**
-> Never run the same bot on your computer and on a server at once. Both copies connect to Discord at the same time with separate memory and settings. See [Running multiple bots](#running-multiple-bots).
+> Never run the same bot on your computer and on a server at once. Both copies connect to Discord at the same time with separate memory and settings, and after a move they compete for the same console address. See [Running multiple bots](#running-multiple-bots).
 
 
 #### Several bots on one server
@@ -1225,7 +1225,7 @@ On macOS, the first time Olisar connects to a LAN address, macOS asks whether Ol
 
 Move any bot you want to keep to this computer or another server first (see [Host on a server](#host-on-a-server)). Deleting or resetting a bot under **Settings > Bots** affects only the desktop app; the bot keeps running on the server until you remove it there.
 
-On macOS and Windows, removing the startup service stops every Olisar bot in that account. Remove the bot's Tailscale device separately in Tailscale's admin console.
+On macOS and Windows, removing the startup service stops every Olisar bot in that account. Remove the bot's Tailscale device separately in Tailscale's admin console, unless you moved the bot: it still uses that device.
 
 > [!WARNING]
 > **Removing Olisar deletes the bot's data**

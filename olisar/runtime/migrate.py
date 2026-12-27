@@ -13,6 +13,11 @@ another. The matrix, keyed by the bot's current ``hosting_mode``:
   - **server → server, a different one**: download the old VM's data + ``.env``, deploy + upload
     to the new VM. The old VM is stopped but kept as a backup.
 
+The bot's Tailscale device moves too (``_stage_node``), so its console keeps its address. A
+device that joins on its own can't have the old one's name, which stays taken: Tailscale calls
+it ``olisar-1``. Only one copy of a device can be online, so the old host's goes down first, and
+the new host's first start, before the data is there, is without Tailscale (``remote.deploy``).
+
 A destination VM that already runs other bots gets this one alongside them (see
 ``remote.deploy``); the data goes into whichever install directory the deploy chose.
 
@@ -31,6 +36,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import logging
 import shutil
 import sqlite3
@@ -39,6 +45,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from olisar.runtime.machine import Target
+from olisar.runtime.server_tool import NODE_STATE
 from olisar.runtime.server_tool import finalize_db as _finalize_db
 
 log = logging.getLogger("olisar.runtime.migrate")
@@ -101,6 +108,32 @@ def _copy_kb(src_kb: str, dest_kb: Path) -> None:
             if dest.is_symlink():
                 dest.unlink()
             shutil.copy2(f, dest)
+
+
+def _copy_node(src: Path, dest: Path) -> None:
+    """Copy what makes a Tailscale device that device from one state directory into a new one:
+    its keys, and its certificates, which Let's Encrypt only issues so many of in a week."""
+    state = src / NODE_STATE
+    if state.is_symlink() or not state.is_file():
+        return
+    dest.mkdir(mode=0o700, parents=True, exist_ok=True)
+    shutil.copy2(state, dest / NODE_STATE)
+    _copy_kb(str(src / "certs"), dest / "certs")
+
+
+def _stage_node(staging: Path) -> bool:
+    """Whether ``staging`` holds a Tailscale device that can move. One that can't be read, or
+    never finished joining, is dropped, and the bot joins as a new device."""
+    node = staging / "tailscale"
+    try:
+        json.loads((node / NODE_STATE).read_text("utf-8"))["_current-profile"]
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError, KeyError, TypeError):
+        log.warning("the bot's Tailscale device can't be read, so it isn't moving", exc_info=True)
+        shutil.rmtree(node, ignore_errors=True)
+        return False
+    return True
 
 
 def _backup_and_replace(local_db: str, new_db: Path) -> None:
@@ -366,8 +399,9 @@ async def _undo(snap: dict, dest: Target, app_dir: str) -> str:
 
 
 async def _local_to_server(app, dest: Target, password: str, snap: dict) -> dict:
+    from olisar import runtime_config
     from olisar.db import engine
-    from olisar.runtime import remote, server
+    from olisar.runtime import paths, remote, server
 
     if not snap.get("discord_token"):
         return {"ok": False, "error": "This bot has no Discord token stored locally to deploy."}
@@ -378,34 +412,45 @@ async def _local_to_server(app, dest: Target, password: str, snap: dict) -> dict
 
     # Quiesce the local writer so the WAL is flushed into the .db before copying.
     await server.stop_bot(app)
+    await server.stop_tunnel(app)
     await engine.reset_engine(local_db)
 
     app_dir = ""  # where the deploy put it, once it has
     staging = Path(tempfile.mkdtemp(prefix="olisar-move-"))
     try:
         _copy_db_files(local_db, staging)
+        _copy_node(paths.tailscale_state_dir(), staging / "tailscale")
+        node = _stage_node(staging)
         await asyncio.to_thread(_stage_docs, str(staging / "olisar.db"), staging / "kb_uploads")
         await asyncio.to_thread(_finalize_db, str(staging / "olisar.db"), remote.VM_KB)
 
         steps.append(f"Deploying Olisar to {dest.host} (this takes a few minutes)…")
-        dep = await remote.deploy(dest.host, dest.user, env, port=dest.port, password=password)  # flips this profile to server mode on success
+        dep = await remote.deploy(  # flips this profile to server mode on success
+            dest.host, dest.user, env, port=dest.port, password=password, node_follows=node,
+        )
         app_dir = dep.get("app_dir") or ""
         if not dep.get("ok"):
             steps.append(dep.get("log", ""))
             raise RuntimeError(dep.get("error") or "Deploy failed.")
 
         steps.append("Uploading your bot’s data to the server…")
-        await remote.import_data(dest, staging, app_dir)
+        await remote.import_data(dest, staging, app_dir, tunnel_key=snap.get("tunnel_token") or "")
     except Exception as exc:  # noqa: BLE001 — surfaced to the operator
         # The local bot was stopped for the copy: start it again, so a failed move doesn't
         # strand the operator with a dead bot.
         left = await _undo(snap, dest, app_dir)
         with contextlib.suppress(Exception):
             await server.start_bot(app)
+        server.start_tunnel(app)
         return {"ok": False, "error": f"{exc}{left}", "log": "\n".join(steps)}
     finally:
         shutil.rmtree(staging, ignore_errors=True)
 
+    # The device is the server's now. A copy left here could be started again, by the tray's
+    # switch or by setting the bot up afresh, and take the address from the server.
+    await runtime_config.save(tunnel_enabled=False, tunnel_hostname="")
+    if node:
+        shutil.rmtree(paths.tailscale_state_dir(), ignore_errors=True)
     steps.append("Done — the bot now runs on your server. The old local copy is kept as a backup.")
     return {"ok": True, "hosting_mode": "server", "host": dest.host, "log": "\n".join(steps)}
 
@@ -431,7 +476,9 @@ async def _server_to_local(app, src: Target, snap: dict) -> dict:
             raise RuntimeError("No database found on the server to download.")
         await asyncio.to_thread(_finalize_db, str(db_in), local_kb)
 
+        node = _stage_node(staging)
         await server.stop_bot(app)
+        await server.stop_tunnel(app)
         await engine.reset_engine(local_db)
         _backup_and_replace(local_db, db_in)
         replaced = True
@@ -440,6 +487,9 @@ async def _server_to_local(app, src: Target, snap: dict) -> dict:
         # too: nothing here can read it until it's been through what a launch does.
         await server.init_database()
         await _restore_config(snap, env)
+        if node:  # for when remote access is turned on here
+            shutil.rmtree(paths.tailscale_state_dir(), ignore_errors=True)
+            _copy_node(staging / "tailscale", paths.tailscale_state_dir())
         await server.start_bot(app)
     except Exception as exc:  # noqa: BLE001 — surfaced to the operator
         log.exception("moving the bot off %s failed", src.host)
@@ -473,16 +523,21 @@ async def _server_to_server(app, src: Target, dest: Target, password: str, snap:
             raise RuntimeError("No database found on the current server to move.")
         # Both VMs keep docs under /var/lib/olisar, so this re-points nothing — just merges the WAL.
         await asyncio.to_thread(_finalize_db, str(staging / "olisar.db"), remote.VM_KB)
+        node = _stage_node(staging)
 
         steps.append(f"Deploying Olisar to {dest.host}…")
-        dep = await remote.deploy(dest.host, dest.user, env, port=dest.port, password=password)  # updates this profile's server_host
+        dep = await remote.deploy(  # updates this profile's server_host
+            dest.host, dest.user, env, port=dest.port, password=password, node_follows=node,
+        )
         app_dir = dep.get("app_dir") or ""
         if not dep.get("ok"):
             steps.append(dep.get("log", ""))
             raise RuntimeError(dep.get("error") or "Deploy failed.")
 
         steps.append(f"Uploading data to {dest.host}…")
-        await remote.import_data(dest, staging, app_dir)
+        await remote.import_data(
+            dest, staging, app_dir, tunnel_key=remote.parse_env(env).get("TAILSCALE_AUTH", ""),
+        )
     except Exception as exc:  # noqa: BLE001 — surfaced to the operator
         left = await _undo(snap, dest, app_dir)
         started = await remote.power("up")

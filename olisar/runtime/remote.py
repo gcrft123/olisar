@@ -51,7 +51,7 @@ from olisar.db.models import AppConfig
 from olisar.lazy import lazy
 from olisar.runtime import machine, native
 from olisar.runtime.machine import DEFAULT_PORT, DEFAULT_USER, ConnectFailed, Target, parse_target
-from olisar.runtime.server_tool import parse_env
+from olisar.runtime.server_tool import NODE_STATE, parse_env
 from olisar.runtime.ssh import as_root as _as_root
 from olisar.runtime.ssh import bash as _bash
 from olisar.runtime.tunnel import tunnel_problem
@@ -681,7 +681,9 @@ async def _install_managed(conn, app_dir: str) -> None:
     await _run(conn, _install_script(app_dir), timeout=120)
 
 
-async def deploy(host: str, user: str, env_text: str, *, port: object = None, password: str = "") -> dict:
+async def deploy(
+    host: str, user: str, env_text: str, *, port: object = None, password: str = "", node_follows: bool = False,
+) -> dict:
     """Get the server ready the way ``check`` said (Docker, on Linux), install the updater,
     write the .env, then let the updater put the newest release on the VM and start it (or
     start the newer one an existing install already runs; see ``hold``). On success, persist
@@ -690,7 +692,11 @@ async def deploy(host: str, user: str, env_text: str, *, port: object = None, pa
     The install goes wherever ``choose_app_dir`` says: over this bot's own install if the VM
     has one, else alongside whatever other bots are there. Returns ``app_dir`` so a move can
     load data into the same place. A server that fails the check answers with its ``stage``,
-    ``needs_password`` and ``fix`` too, and nothing on it has changed. ``notes`` are ``check``'s."""
+    ``needs_password`` and ``fix`` too, and nothing on it has changed. ``notes`` are ``check``'s.
+
+    ``node_follows`` is for a move that brings the bot's Tailscale device with its data. The
+    server starts without a Tailscale key, or it would join as a second device before the
+    first one got there; ``import_data`` adds the key."""
     log_lines: list[str] = []
     app_dir = ""
     notes: list[str] = []
@@ -720,9 +726,12 @@ async def deploy(host: str, user: str, env_text: str, *, port: object = None, pa
             remembered=remembered_app_dir(cfg, server), taken=not_ours,
         )
         taken = {i["node"] for i in installs if i["dir"] != app_dir and i.get("node")}
-        node = distinct_node(env.get("OLISAR_FUNNEL_HOSTNAME", ""), taken, app_dir)
-        if node != env.get("OLISAR_FUNNEL_HOSTNAME"):
-            env_text = _set_env_line(env_text, "OLISAR_FUNNEL_HOSTNAME", node)
+        if node_follows:  # it already has a name no other device has
+            env_text = _set_env_line(env_text, "TAILSCALE_AUTH", "")
+        else:
+            node = distinct_node(env.get("OLISAR_FUNNEL_HOSTNAME", ""), taken, app_dir)
+            if node != env.get("OLISAR_FUNNEL_HOSTNAME"):
+                env_text = _set_env_line(env_text, "OLISAR_FUNNEL_HOSTNAME", node)
         others = [i["dir"] for i in installs if i["dir"] != app_dir]
         if others:
             log_lines.append(f"This server already runs {len(others)} other bot(s) — adding this one in ~/{app_dir}.")
@@ -1937,8 +1946,8 @@ async def read_env(server: Target, app_dir: str = APP_DIR) -> str:
 
 
 async def export_data(server: Target, dest_dir: Path, app_dir: str = APP_DIR) -> None:
-    """Stop the bot on the VM and copy its data — `olisar.db` (+ any WAL/SHM sidecars) and
-    `kb_uploads/` — into the local `dest_dir` over SFTP. Leaves the bot stopped and its data
+    """Stop the bot on the VM and copy its data — `olisar.db` (+ any WAL/SHM sidecars),
+    `kb_uploads/` and its Tailscale device in `tailscale/` — into the local `dest_dir` over SFTP. Leaves the bot stopped and its data
     there, so the VM remains a full backup."""
     conn = await _connect(server)
     try:
@@ -1953,6 +1962,12 @@ async def export_data(server: Target, dest_dir: Path, app_dir: str = APP_DIR) ->
                     await sftp.get(f"{base}/{name}", str(dest_dir / name), follow_symlinks=True)
             if await _sftp_exists(sftp, f"{base}/kb_uploads"):
                 await _download_docs(sftp, f"{base}/kb_uploads", dest_dir / "kb_uploads")
+            node = f"{base}/tailscale"
+            if await _sftp_exists(sftp, f"{node}/{NODE_STATE}"):
+                (dest_dir / "tailscale").mkdir(mode=0o700, exist_ok=True)
+                await sftp.get(f"{node}/{NODE_STATE}", str(dest_dir / "tailscale" / NODE_STATE), follow_symlinks=True)
+                if await _sftp_exists(sftp, f"{node}/certs"):
+                    await _download_docs(sftp, f"{node}/certs", dest_dir / "tailscale" / "certs")
     finally:
         conn.close()
 
@@ -1994,10 +2009,11 @@ async def _download_docs(sftp, remote_dir: str, local_dir: Path) -> None:
         await sftp.get(remote, str(local_dir / name), follow_symlinks=True)
 
 
-async def import_data(server: Target, src_dir: Path, app_dir: str = APP_DIR) -> None:
-    """Load a staged `olisar.db` (+ `kb_uploads/`) from `src_dir` into ``~/<app_dir>``'s data
+async def import_data(server: Target, src_dir: Path, app_dir: str = APP_DIR, *, tunnel_key: str = "") -> None:
+    """Load a staged `olisar.db` (+ `kb_uploads/` and `tailscale/`) from `src_dir` into ``~/<app_dir>``'s data
     and (re)start the bot. It must already be deployed there. Removes any stale WAL/SHM so the
-    replaced DB opens clean."""
+    replaced DB opens clean. ``tunnel_key`` is the Tailscale key a deploy with ``node_follows``
+    left out."""
     conn = await _connect(server)
     try:
         await _on(conn).stop_for_import(conn, app_dir)
@@ -2007,6 +2023,14 @@ async def import_data(server: Target, src_dir: Path, app_dir: str = APP_DIR) -> 
             kb = src_dir / "kb_uploads"
             if kb.is_dir():
                 await sftp.put(str(kb), f"{base}/kb_uploads", recurse=True)
+            node = src_dir / "tailscale"
+            if node.is_dir():
+                await sftp.put(str(node), f"{base}/tailscale", recurse=True)
+        if node.is_dir() and tunnel_key:
+            env_text = await _on(conn).read_file(conn, f"{app_dir}/.env")
+            if not env_text.strip():
+                raise RuntimeError("Couldn't read this bot's configuration on the server.")
+            await _on(conn).write_env(conn, app_dir, _set_env_line(env_text, "TAILSCALE_AUTH", tunnel_key) + "\n")
         await _on(conn).load_import(conn, app_dir)
     finally:
         conn.close()
@@ -2127,6 +2151,8 @@ class _Linux:
             "'set -e; for f in olisar.db olisar.db-wal olisar.db-shm; do "
             "if [ -f /v/$f ]; then cp /v/$f /out/$f; fi; done; "
             "if [ -d /v/kb_uploads ]; then cp -a /v/kb_uploads /out/kb_uploads; fi; "
+            f"if [ -f /v/tailscale/{NODE_STATE} ]; then mkdir /out/tailscale; "
+            f"for f in {NODE_STATE} certs; do [ ! -e /v/tailscale/$f ] || cp -a /v/tailscale/$f /out/tailscale/; done; fi; "
             "chmod -R a+rwX /out; chmod 700 /out'",
             timeout=600,
         )
@@ -2148,7 +2174,11 @@ class _Linux:
             "'set -e; rm -f /v/olisar.db /v/olisar.db-wal /v/olisar.db-shm; "
             "cp /in/olisar.db /v/olisar.db; rm -rf /v/kb_uploads; "
             "if [ -d /in/kb_uploads ]; then cp -a /in/kb_uploads /v/kb_uploads; fi; "
-            "chmod -R a+rwX /v'",
+            f"if [ -f /in/tailscale/{NODE_STATE} ]; then rm -rf /v/tailscale; mv /in/tailscale /v/tailscale; fi; "
+            "chmod -R a+rwX /v; "
+            # Tailscale only starts on a folder that's its own user's and nobody else's, and
+            # the volume belongs to that user. What was uploaded belongs to this SSH account.
+            "if [ -d /v/tailscale ]; then chown -R $(stat -c %u:%g /v) /v/tailscale; chmod -R u+rwX,go= /v/tailscale; fi'",
             timeout=600,
         )
         await _run(conn, f"cd ~/{app_dir} && dk compose up -d", timeout=180)
