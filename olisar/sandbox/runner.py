@@ -32,8 +32,9 @@ log = logging.getLogger("olisar.sandbox.runner")
 _pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="ext-sandbox")
 # A slash command holds its thread while it waits for someone to fill in a modal or click a
 # button, for up to COMMAND_WALL_SECONDS. Those runs get threads of their own, so a few people
-# with a modal open can't keep every tool, button and event handler waiting.
-_command_pool = ThreadPoolExecutor(max_workers=16, thread_name_prefix="ext-command")
+# with a modal open can't keep every tool, button and event handler waiting. Eight, because each
+# is a host process that can hold COMMAND_MEMORY_BYTES for as long as it waits.
+_command_pool = ThreadPoolExecutor(max_workers=8, thread_name_prefix="ext-command")
 
 
 async def _invoke(
@@ -64,13 +65,15 @@ async def _invoke(
                     raise SandboxError("extension exceeded its time budget") from None
                 return fut.result()  # it finished after all, or timed out on its own terms
 
-        return engine.invoke(compiled_js, kind, name, payload, perform, **limits)
+        try:
+            return engine.invoke(compiled_js, kind, name, payload, perform, **limits)
+        finally:
+            # From here, not from the caller: a cancelled caller stops waiting, but the run goes on.
+            if inv.transports:
+                asyncio.run_coroutine_threadsafe(inv.aclose(), loop)
 
     pool = _command_pool if wall_seconds >= engine.COMMAND_WALL_SECONDS else _pool
-    try:
-        return await loop.run_in_executor(pool, job)
-    finally:
-        await inv.aclose()
+    return await loop.run_in_executor(pool, job)
 
 
 async def extract_manifest(compiled_js: str) -> dict:

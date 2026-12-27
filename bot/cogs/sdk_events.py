@@ -19,7 +19,7 @@ from typing import Any
 
 import discord
 from discord.ext import commands
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from bot.cogs.sdk_commands import _build_view, _to_discord_files, _to_embed
 from bot.replies import BREAK_PAUSE, _pace, chunk_text, typing_seconds
@@ -156,7 +156,9 @@ async def _targets_for(guild_id: int, event_name: str) -> list[tuple[str, str, l
             return []
         enabled = await enabled_keys(session, guild_id)
         found = (await session.execute(
-            select(p.key, p.compiled_js, p.permissions).where(p.key.in_(enabled.intersection(keys)))
+            select(p.key, p.compiled_js, p.permissions).where(
+                p.key.in_(enabled.intersection(keys)), func.coalesce(p.origin, "local") == "local",
+            )
         )).all()
     code = {key: (key, compiled, list(perms or [])) for key, compiled, perms in found}
     return [code[key] for key in keys if key in code]

@@ -38,8 +38,9 @@ def cached() -> dict[str, "Extension"]:
 
 
 def _stamp_query():
-    """One small row per package that differs whenever the package does. ``updated_at`` moves
-    on every ORM write; the rest catches a row edited by hand."""
+    """One small row per package that changes when the package does. ``updated_at`` moves on
+    every ORM write, which is how Olisar writes them; the rest catches most edits made to the
+    database by hand."""
     p = ExtensionPackage
     return select(
         p.key, p.updated_at, p.version, p.origin, p.content_hash,
