@@ -18,6 +18,7 @@ This file has the same pages as the console's Docs tab, plus the setup guide. If
 
 **Setup**
 
+- [Quick start](#quick-start)
 - [Install the desktop app](#install-the-desktop-app)
 - [Create your Discord application](#create-your-discord-application)
 - [First-run setup wizard](#first-run-setup-wizard)
@@ -28,6 +29,8 @@ This file has the same pages as the console's Docs tab, plus the setup guide. If
 - [Running multiple bots](#running-multiple-bots)
 - [Hosting & your data](#hosting--your-data)
 - [Host on a server](#host-on-a-server)
+- [Set up a cloud server](#set-up-a-cloud-server)
+- [Set up your own server](#set-up-your-own-server)
 - [Remote access](#remote-access)
 - [Console settings](#console-settings)
 
@@ -69,131 +72,137 @@ This file has the same pages as the console's Docs tab, plus the setup guide. If
 
 ### What Olisar is
 
-Olisar is an AI bot for Discord that you host yourself. Members talk to it in your server, and it answers from the conversation, what it remembers about the server and its members, pages and documents you teach it, and the web.
+Olisar is an AI bot for Discord that you run yourself. Members talk to it in your channels, and it replies using the conversation, what it remembers about the server, pages and documents you add, and web search.
 
-You set it up and control it from the *console*, a web app that comes with Olisar.
-
-#### How Olisar runs
-
-One person, the *operator*, installs the Olisar desktop app on a Mac or Windows PC and connects it to a Discord application they create. The app runs the bot either on that computer or on a server (a cloud VM or a machine you own), so it can stay online while your computer is off. Whatever Olisar stores stays on the machine that runs it. See [Hosting & your data](#hosting--your-data) and [Host on a server](#host-on-a-server).
-
-Olisar writes its replies with Google's Gemini models, using the operator's own API key. The free tier is enough to run the bot, and turning on billing for the key lifts its daily limits. Image generation is optional: it uses Gemini when the key has billing on, and Cloudflare Workers AI otherwise. See [API keys](#api-keys), [Models](#models) and [Usage & rate limits](#usage--rate-limits).
-
-One install can run several bots ([Running multiple bots](#running-multiple-bots)), and each bot can be in several servers, with separate settings for each ([Servers](#servers)).
-
-#### Who uses what
-
-| Who | Who that is | What they use |
-| --- | --- | --- |
-| Operator | The person who installed Olisar and owns the bot's Discord application (or is on its team) | The desktop app, and the whole console for every server the bot is in |
-| Admin | Anyone with **Manage Server** on a server Olisar is in | The console, for the servers they manage |
-| Member | Anyone in a server Olisar is in | Discord, where they [talk to Olisar](#talking-to-olisar-for-members), and the [member portal](#member-portal) if the server has opened it |
-
-Admins sign in to the console with their Discord account. To reach it from their own computers, they need its web address, which exists once the operator turns on [remote access](#remote-access) or hosts Olisar on a server.
-
-#### The console
-
-The sidebar holds everything you switch between. From the top:
-
-- The bot switcher, when the install runs more than one bot
-- The server switcher, which picks the server every page configures
-- A **Get started** list of what the selected server still needs, until it's done
-- **Search** (<kbd>⌘K</kbd>, or <kbd>Ctrl</kbd>+<kbd>K</kbd> on Windows), which finds any page, server, settings pane or docs page
-- The tabs
-
-| Tab | What it's for | Docs |
-| --- | --- | --- |
-| **Persona** | Olisar's name, personality and bio in this server, and a test chat | [Persona](#persona) |
-| **Behavior** | When Olisar replies, whether it joins in or reacts on its own, its model, web search and memory settings | [Behavior](#behavior) |
-| **Command replies** | The text Olisar sends for slash commands and its automatic messages | [Command replies](#command-replies) |
-| **Channels** | What Olisar does in each channel: read, remember, reply, or nothing | [Channels](#channels) |
-| **Access** | Which roles can use Olisar, which actions need the tool PIN, and the member portal | [Access control](#access-control) |
-| **Knowledge** | The knowledge base, the glossary, the message search index and **Clear memory** | [Knowledge base & glossary](#knowledge-base--glossary) |
-| **Members** | What Olisar has learned about each member | [Members](#members) |
-| **Extensions** | Optional features you turn on per server. The operator also writes and installs them here | [Extensions](#extensions) |
-| **API keys** | The Gemini and Cloudflare keys, and the monthly budget when the key has billing on. Only the operator sees this tab | [API keys](#api-keys) |
-| **Usage** | Today's model quota, or the month's spend with billing on, and what's using it, for all servers together | [Usage & rate limits](#usage--rate-limits) |
-| **Docs** | This documentation | |
-
-At the foot of the sidebar, a drawer shows whether the bot is online. Tap it or drag it up for the console's web address, the account you're signed in with, **Settings** and **Log out**. Settings holds preferences that apply to the whole app rather than one server ([Console settings](#console-settings)).
-
-#### Save changes
-
-Tabs with settings hold your edits until you save them. When you change something, a bar at the bottom says "You have unsaved changes". Press **Save changes** (or <kbd>⌘S</kbd>, <kbd>Ctrl</kbd>+<kbd>S</kbd> on Windows) to apply them, or **Reset** to drop them. For a few seconds after a save, **Undo** puts back what was there before.
-
-A saved change applies from Olisar's next reply, with nothing to restart. If you leave a tab or switch servers with unsaved edits, the console asks whether to save them first.
+You configure everything from the *console*, a web app included with Olisar.
 
 #### Where to start
 
-- Setting up Olisar for the first time: [Install the desktop app](#install-the-desktop-app), [Create your Discord application](#create-your-discord-application), then the [first-run setup wizard](#first-run-setup-wizard).
-- Signing in as an admin of a server Olisar is already in: pick your server in the switcher and work through the **Get started** list. Every channel starts off, so Olisar says nothing in a server until you choose channels for it to reply in ([Channels](#channels)).
-- A member of a server Olisar is in: read [Talking to Olisar](#talking-to-olisar-for-members).
+| Who you are | Start here |
+| --- | --- |
+| Installing Olisar for the first time | Follow [Quick start](#quick-start) to get a bot replying |
+| Managing a server Olisar is already in | Pick your server in the sidebar and finish the **Get started** list, starting with [Channels](#channels) |
+| Talking to Olisar in Discord | Read [Talking to Olisar (for members)](#talking-to-olisar-for-members) |
+
+#### How Olisar runs
+
+One person, the *operator*, installs the Olisar desktop app on a Mac or Windows PC and connects it to their own Discord application. The bot runs either on that computer or on a server you control so it stays online while your computer is off. Everything Olisar stores stays on the machine running it. See [Hosting & your data](#hosting--your-data) and [Host on a server](#host-on-a-server).
+
+Olisar generates replies with Google's Gemini models using the operator's API key. Google's free tier is enough to run the bot, and turning on billing raises its daily limits. Image generation is optional. See [API keys](#api-keys), [Models](#models) and [Usage & rate limits](#usage--rate-limits).
+
+One install can run several bots ([Running multiple bots](#running-multiple-bots)), and each bot can join several servers with separate settings for each ([Servers](#servers)).
+
+#### Who uses what
+
+| Role | Who that is | What they use |
+| --- | --- | --- |
+| Operator | The person who installed Olisar and owns its Discord application (or is on its Developer Portal team) | The desktop app and the full console for every server the bot is in |
+| Admin | Anyone with **Manage Server** on an approved server Olisar is in | The console, for the servers they manage |
+| Member | Anyone in a server Olisar is in | Discord ([Talking to Olisar](#talking-to-olisar-for-members)), plus the [member portal](#member-portal) if the server opens it |
+
+Admins sign in with their Discord account. To open the console from another computer, they use its web address once the operator turns on [remote access](#remote-access) or hosts Olisar on a server.
+
+#### The console
+
+The sidebar holds navigation for the selected server, from top to bottom:
+
+- The bot switcher, when you run more than one bot
+- The server switcher, which picks the server every tab configures
+- A **Get started** checklist of required setup steps, until they are done
+- **Search** (<kbd>⌘K</kbd>, or <kbd>Ctrl</kbd>+<kbd>K</kbd> on Windows) to jump to any tab, server, setting or docs page
+- The console tabs
+
+| Tab | What it controls | Docs |
+| --- | --- | --- |
+| **Persona** | Name, personality, bio and test chat | [Persona](#persona) |
+| **Behavior** | Reply triggers, unprompted replies, reactions, model, web search and memory | [Behavior](#behavior) |
+| **Command replies** | Wording for slash commands and automatic notices | [Command replies](#command-replies) |
+| **Channels** | Which channels Olisar reads, remembers, indexes or replies in | [Channels](#channels) |
+| **Access** | Allowed and blocked roles, tool PIN rules and the member portal | [Access control](#access-control) |
+| **Knowledge** | Knowledge base sources, glossary, search index and **Clear memory** | [Knowledge base & glossary](#knowledge-base--glossary) |
+| **Members** | Member profiles, impressions and remembered facts | [Members](#members) |
+| **Extensions** | Optional features per server, plus authoring and installs for the operator | [Extensions](#extensions) |
+| **API keys** | Gemini and Cloudflare keys, plus monthly budget (operator only) | [API keys](#api-keys) |
+| **Usage** | Daily quota or monthly spend across all servers | [Usage & rate limits](#usage--rate-limits) |
+| **Docs** | This documentation | |
+
+The drawer at the bottom of the sidebar shows whether the bot is online. Tap or drag it up for the console's web address, your signed-in account, **Settings** and **Log out**. App-wide preferences are in **Settings** ([Console settings](#console-settings)).
+
+#### Save changes
+
+Settings tabs hold your edits until you save them. When a tab has unsaved edits, a bar at the bottom shows "You have unsaved changes." Press **Save changes** (or <kbd>⌘S</kbd>, <kbd>Ctrl</kbd>+<kbd>S</kbd> on Windows) to apply them, or **Reset** to discard them. For a few seconds after saving, **Undo** restores the previous values.
+
+Saved changes take effect on Olisar's next reply with no restart needed. If you switch tabs or servers before saving, the console asks whether to save first.
 
 ### Servers
 
-One Olisar bot can be in many Discord servers at once. Each server has its own settings, memory and knowledge, and the console shows one server at a time.
+One Olisar bot can be in many Discord servers at once. Each server keeps its own settings, memory and knowledge, and the console edits one server at a time.
 
 #### Switch servers
 
-The server switcher at the top of the sidebar shows the server you're configuring. Open it and pick another server, and every tab then shows and saves that server's settings. The console remembers your choice in this browser. **Search** (<kbd>⌘K</kbd>) lists your servers too.
+Open the server switcher at the top of the sidebar and pick a server. Every tab then reads and saves settings for that server. The console remembers your last pick in this browser, and **Search** (<kbd>⌘K</kbd>) lists your servers too.
 
-The operator sees every approved server the bot is in. Anyone else sees the servers where they had **Manage Server** when they signed in. If you've just been given Manage Server, or Olisar has just joined another server you manage, press **Log out** in the drawer at the foot of the sidebar and sign in again to see it.
+The operator sees every approved server the bot is in. Other admins see only servers where they had **Manage Server** when they signed in. If you recently received **Manage Server**, or Olisar joined a new server you manage, open the drawer at the bottom of the sidebar, press **Log out**, and sign in again.
 
-Losing Manage Server takes effect right away. The server drops off your switcher, and if you lose it on every server Olisar is in, you're signed out.
+Losing **Manage Server** takes effect right away. The server disappears from your switcher, and losing it on every server signs you out.
 
 #### Add Olisar to another server
 
-1. Open the server switcher and choose **Add to a server**. To have someone else add it, choose **Copy invite link** and send them the link.
-2. In Discord, pick the server and authorize the bot. Discord only offers servers where you have **Manage Server**.
-3. Olisar joins. If the server is approved as it joins (see the next section), it shows up in the operator's switcher, and other admins see it after they sign in again. Otherwise it waits for the operator to approve it.
+1. Open the server switcher at the top of the sidebar.
+2. Choose **Add to a server**. To let someone else add it, choose **Copy invite link** and send them the link.
+3. In Discord, pick the server and authorize the bot. Discord lists only servers where you have **Manage Server**.
 
-The invite asks Discord for only what Olisar uses: **View Channels**, **Send Messages**, **Send Messages in Threads**, **Read Message History**, **Embed Links**, **Attach Files** and **Add Reactions**, plus the right to add its slash commands. It doesn't ask for moderation permissions or **Mention Everyone**.
+Olisar joins the server. If the server is approved automatically (see below), it appears in the operator's switcher right away, and other admins see it after signing in again. Otherwise it waits for the operator to approve it.
 
-If **Public Bot** is off for the bot in the Discord Developer Portal, only the operator sees **Add to a server** and **Copy invite link**, because Discord lets only the application's owners add a private bot.
+The invite asks only for the permissions Olisar uses to read channels, reply, react and run slash commands. It never asks for moderation permissions or **Mention Everyone**. See [Create your Discord application](#create-your-discord-application) for the full list.
 
-A server Olisar joins starts from default settings, not a copy of another server's. Its persona and name trigger use the name the bot has in that server, and every channel starts off, so Olisar says nothing there until someone sets channels for it on the Channels tab ([Channels](#channels)).
+If **Public Bot** is off in the Discord Developer Portal, only the operator sees **Add to a server** and **Copy invite link**. Discord lets only the application's owners invite a private bot.
+
+Every new server starts with default settings. Its persona and name trigger use the bot's name in that server. Every channel starts as `off`, so Olisar stays quiet until an admin picks reply channels on the Channels tab ([Channels](#channels)).
 
 #### Approve a server
 
-Anyone with **Manage Server** can add a public bot to their server, so Olisar doesn't work in a new server until the operator approves it. Three kinds of server are approved as Olisar joins:
+Anyone with **Manage Server** can invite a public bot to their server. To prevent strangers from using your bot and API quota, Olisar ignores new servers until the operator approves them.
 
-- The main server (see below)
+Three kinds of server are approved automatically when Olisar joins:
+
+- The main server
 - The first server the bot joins
-- A server whose owner is the operator
+- Any server owned by the operator
 
-Every other server waits, including one the operator added but doesn't own. While a server waits, Olisar ignores its messages and doesn't store or index them, its slash commands don't appear there, and its admins can't sign in to the console through it.
+Every other server waits for approval, including servers the operator added without owning them. While a server waits, Olisar ignores its messages, stores and indexes nothing there, hides its slash commands, and blocks its admins from signing in.
 
-The operator sees a notice at the top of the console saying the bot was added to that server, with two buttons:
+The operator sees a notice at the top of the console for each waiting server, with two buttons:
 
 | Button | What happens |
 | --- | --- |
-| **Approve** | Olisar starts working in the server, its slash commands appear there, and the server joins the switcher |
-| **Leave server** | Olisar leaves the server. The bot has to be online for this |
+| **Approve** | Olisar starts working in the server, adds its slash commands, and lists it in the switcher |
+| **Leave server** | Olisar leaves the server. The bot must be online for this to work |
 
-There's no way to withdraw an approval in the console. To stop using Olisar in an approved server, remove the bot from it.
+You can't revoke approval from the console. To stop Olisar from working in an approved server, remove the bot from that server in Discord.
 
 #### Remove Olisar from a server
 
-Kick the bot from the server in Discord, as you would any other bot. The server drops off the switcher. What Olisar stored about it stays on the machine Olisar runs on, and if the bot is added back later, the server returns with its settings, memory and approval.
+Kick the bot from the server in Discord like any other bot. The server drops off the switcher. Its stored data stays on the machine running Olisar, so re-adding the bot restores the server's settings, memory and approval.
 
 > [!NOTE]
 > **Clear memory before you remove the bot**
-> Once the bot has left, the server isn't in the switcher, so you can't clear it from the console. To erase what Olisar learned there, select the server and press **Clear memory** on the Knowledge tab first ([Knowledge base & glossary](#knowledge-base--glossary)).
+> Once the bot leaves, the server is no longer in the switcher and you can't clear it from the console. To erase what Olisar learned there, select the server and press **Clear memory** on the Knowledge tab first ([Knowledge base & glossary](#knowledge-base--glossary)).
 
 
 #### The main server
 
-The main server is the one you added the bot to in the [setup wizard](#first-run-setup-wizard), or the one you picked as **Main server** there if the bot was already in several. It differs from the others in three ways:
+The main server is the one you added the bot to in the [setup wizard](#first-run-setup-wizard), or the one you chose under **Main server** if the bot was already in several servers. It differs from other servers in three ways:
 
-- It's approved as Olisar joins.
-- DMs with Olisar use its settings (see the next section).
-- Its **About me** on the Persona tab is the bot's Discord bio. The bot has one bio, so the **About me** you save on other servers isn't shown anywhere.
+- It's approved automatically when Olisar joins.
+- Direct messages with Olisar use its settings.
+- Its **About me** field on the Persona tab sets the bot's Discord bio. A bot has only one bio, so **About me** on other servers isn't shown anywhere.
 
-#### DMs
+#### Direct messages
 
-A DM isn't tied to a server, so Olisar uses the main server's persona, **Reply in DMs** setting, access rules, knowledge base and extensions when someone DMs it.
+Because a DM isn't inside any server, Olisar uses the main server's persona, **Reply in DMs** toggle, access rules, knowledge base and extensions when answering DMs.
 
-Discord lets anyone who shares a server with Olisar DM it. Someone who isn't in the main server gets replies without the main server's knowledge base, glossary or extensions, and gets no reply at all if the main server limits Olisar to certain roles ([Access control](#access-control)).
+Discord lets anyone who shares a server with Olisar send it a DM. Members who aren't in the main server still get replies, but without the main server's knowledge base, glossary or extensions. If the main server limits Olisar to certain roles, members outside the main server get no reply in DMs ([Access control](#access-control)).
 
 #### What's per server and what's shared
 
@@ -202,402 +211,461 @@ Discord lets anyone who shares a server with Olisar DM it. Someone who isn't in 
 | Persona | Per server, except **About me**, which comes from the main server |
 | Behavior | Per server |
 | Channels | Per server |
-| Access, including the member portal and which actions need the tool PIN | Per server |
+| Access rules, member portal and tool PIN actions | Per server |
 | Command replies | Per server |
 | Knowledge base and glossary | Per server |
-| Conversation memory, member impressions and remembered facts | Per server |
+| Conversation memory, impressions and remembered facts | Per server |
 | Message search index | Per server |
-| Which extensions are on, and their settings | Per server |
+| Extension toggles and extension settings | Per server |
 | Installed extensions | Shared. The operator installs an extension once, and each server turns it on or off |
-| API keys, including the **UEX API token** on the Star Citizen extension | Shared. Only the operator can see or change them |
-| The tool PIN | Shared. One PIN for every server |
-| Gemini quota and the **Usage** tab | Shared. Every server draws on the same daily quota, or with billing on, the same budget |
-| **Web searches per day** (**per month** with billing on) | Per server. Each server's cap counts only its own searches, but Google's search allowance is shared |
-| DMs | Follow the main server |
-| A member's `/forget-me` | Covers every server Olisar is in, and DMs |
+| API keys, including **UEX API token** on Star Citizen | Shared. Only the operator can view or change them |
+| Tool PIN | Shared. One PIN applies to every server |
+| Gemini quota and the Usage tab | Shared. Every server draws from the same daily quota or monthly budget |
+| **Web searches per day** (**per month** with billing on) | Per server cap, drawing from a shared Google search allowance |
+| Direct messages | Follow the main server |
+| A member's `/forget-me` | Covers every server Olisar is in, plus DMs |
 
-Access decides who can use Olisar within one server. It doesn't change which servers an admin can manage in the console; that's **Manage Server** in Discord.
+Access rules control who can talk to Olisar inside one server. They don't change who can open the console; that always depends on **Manage Server** in Discord.
 
 ### Talking to Olisar (for members)
 
-Olisar is an AI bot in your Discord server. You talk to it the way you'd talk to anyone in a channel, and it answers there.
+Olisar is an AI bot in your Discord server. Talk to it the way you'd talk to anyone else in a channel, and it replies right there.
 
-Your server's admins decide which channels Olisar replies in, and they can limit it to certain roles.
+Your server's admins pick which channels Olisar replies in, and they can limit it to certain roles.
 
 #### Get Olisar's attention
 
-| Way | How |
+| Way | How to do it |
 | --- | --- |
-| Say its name | Use its name anywhere in your message, in any capitalization: "olisar, when does the raid start?" |
-| @mention it | Mention the bot in your message |
+| Say its name | Include its name anywhere in your message, in any capitalization: "olisar, when does the raid start?" |
+| @mention it | Tag the bot in your message |
 | Reply to it | Use Discord's **Reply** on one of Olisar's messages |
 | DM it | Send it a direct message |
-| `/ask` | Type `/ask` with your question, in any channel of the server |
+| `/ask` | Run `/ask` with your question in any channel |
 
-By default its name is the bot's name in your server, and admins can change it or add others, such as a nickname. Mentioning it in passing usually doesn't count: Olisar answers "thanks olisar" and "olisar, you there?", but lets "olisar was down earlier" and "I already asked olisar" go by.
+By default its name is whatever the bot is called in your server, though admins can add nicknames. Talking about Olisar in passing usually doesn't trigger a reply. It answers "thanks olisar" and "olisar, you there?", while letting "olisar was down earlier" or "I already asked olisar" pass by.
 
-`/ask` works even in channels where Olisar doesn't join the chat. Everyone in the channel sees the answer. Slash commands only work inside a server, so in a DM, write to it normally. See [Slash commands](#slash-commands) for the rest.
+`/ask` works even in channels where Olisar doesn't normally reply, and everyone in the channel sees the answer. Slash commands work only inside a server, so in a DM, write to it normally. See [Slash commands](#slash-commands) for the full list.
 
-Olisar replies to DMs unless that's been turned off. In threads and forum posts, it does whatever it does in the parent channel.
+Olisar answers DMs unless your server turned them off. In threads and forum posts, it follows the parent channel's settings.
 
-#### Point it at a message
+##### Ask about another message or an image
 
-To ask about someone else's message, use Discord's **Reply** on it and address Olisar in your reply. For example, reply to an event announcement with "olisar, is there a later one?" Olisar reads the message you replied to and uses it if it's relevant.
+To ask about someone else's message, use Discord's **Reply** on that message and include Olisar's name or @mention. For example, reply to an event announcement with "olisar, is there a later one?" Olisar reads the message you replied to for context.
 
-Olisar only looks at images attached to the message that addresses it, up to three per message. To ask about a screenshot, attach it to your question rather than replying to someone else's.
+Olisar looks only at images attached to the message that calls on it, up to three per message. To ask about a screenshot, attach the image directly to your question instead of replying to someone else's attachment.
 
 #### What you can ask for
 
-You don't need commands for any of this. Ask in your own words.
+Ask in your own words. You don't need commands for any of these:
 
 | Ask it to | Example |
 | --- | --- |
-| Answer a question, using what it knows about the server | "olisar, what are the rules for the art channel?" |
-| Find something posted in the server before | "olisar, where did someone post the modpack link?" |
-| Look something up on the web | "olisar, when does the new season start?" |
+| Answer a question about the server | "olisar, what are the rules for the art channel?" |
+| Find an older post | "olisar, where did someone post the modpack link?" |
+| Search the web | "olisar, when does the new season start?" |
 | Look at an image | Attach a screenshot: "olisar, why won't this connect?" |
-| Make an image | "olisar, draw our mascot as a pirate" |
+| Generate an image | "olisar, draw our mascot as a pirate" |
 | Catch you up on a channel | "olisar, catch me up" |
 | Remember something about you | "olisar, remember that I'm on EU time" |
-| Remind you later | "olisar, remind me in 2 hours to start the server" |
+| Set a reminder | "olisar, remind me in 2 hours to start the server" |
 | Post in another channel for you | "olisar, tell #announcements the event is live" |
 | DM someone for you | "olisar, DM Sam that I'll be late" |
 
 A few limits apply:
 
-- When Olisar searches the server, it only uses channels you can open yourself, and it links to the message its answer comes from.
-- Web search and image generation may not be available on your server, and both stop for a while once their allowance is used. One message can get up to two images.
-- A catch-up covers only channels where Olisar keeps the conversation.
-- Reminders arrive by DM unless you ask for them in the channel. Ask "what are my reminders?" to see them, or ask it to cancel one.
-- Olisar only posts in a channel for you if you could post there yourself. It sends at most 20 DMs to other people for you in a day, and only to members of the server.
+- When searching the server, Olisar checks only channels you can open yourself and links to the original message.
+- Web search and image generation depend on your server's setup, and both pause if their allowance runs out. One reply can generate up to two images.
+- Catch-ups work only in channels where Olisar keeps conversation memory.
+- Reminders arrive by DM unless you ask for them in the channel. Ask "what are my reminders?" to list them, or ask Olisar to cancel one.
+- Olisar posts in another channel for you only if you have permission to post there. It sends at most 20 DMs to other server members for you per day.
 
-Your server may also have extensions that teach Olisar more, some with their own slash commands.
+Your server may also have extensions turned on that add extra features or slash commands.
 
-#### When Olisar speaks first
+#### When Olisar joins in on its own
 
-If your server's admins allow it, Olisar sometimes joins a conversation without being asked, or reacts to a message with an emoji. It can also answer a "thanks" or a finished request with a reaction instead of a message. See [Behavior](#behavior).
+If your admins allow it, Olisar can occasionally join a conversation without being called on, or react to a message with an emoji. It may also answer a quick "thanks" or finished request with a reaction instead of a reply. See [Behavior](#behavior).
 
-#### When Olisar doesn't answer
+#### If Olisar doesn't answer
 
-- The channel isn't one Olisar replies in. Use `/ask` there, or ask an admin which channels it's in.
-- Your server limits Olisar to certain roles. `/ask` tells you if you don't have access.
-- You mentioned its name in passing. @mention it or reply to one of its messages instead.
-- You sent a lot of requests in a short time. Olisar answers the first eight, then about one every 15 seconds. It says once that it's rate-limited and skips the rest, so ask again after a short wait.
+| Reason | What to try |
+| --- | --- |
+| Olisar isn't set to reply in this channel | Use `/ask` instead, or ask an admin which channels it replies in |
+| Your server limits Olisar to certain roles | Run `/ask` to check; Olisar tells you privately if you don't have access |
+| You mentioned its name in passing | @mention it or use Discord's **Reply** on one of its messages |
+| You sent several requests quickly | Wait a moment and ask again. Olisar answers up to 8 messages in a burst, then about 1 every 15 seconds. It tells you once when you hit the limit |
 
 #### Your data
 
-Olisar keeps messages from the channels it remembers, a searchable index of messages across the server, facts it has chosen to remember about you, and a short private impression of you that shapes how it talks to you. [Privacy & data](#privacy--data) lists everything it stores.
+Olisar keeps messages from channels it remembers, a searchable index of server messages, facts it remembers about you, and a short private impression of how you chat. See [Privacy & data](#privacy--data) for the full list.
 
-| To | Do this |
+| If you want to | Do this |
 | --- | --- |
-| See what Olisar keeps and how to remove it | Run `/privacy`. Only you see the answer |
-| Delete everything it has stored about you | Run `/forget-me` |
-| Delete everything and stop it recording you | Run `/forget-me` with `stop_remembering: true` |
-| Stop it saving your DMs with it | Run `/dm-indexing` with `enabled: false`, or tell it "stop saving my DMs" in a DM |
-| See what it knows, delete single facts, or export it all | Use the [member portal](#member-portal), if your server has opened it. `/privacy` links to it |
+| See what Olisar keeps and how to delete it | Run `/privacy`. Only you see the reply |
+| Delete everything stored about you | Run `/forget-me` |
+| Delete everything and stop Olisar recording you | Run `/forget-me` with `stop_remembering: true` |
+| Stop Olisar saving your DMs | Run `/dm-indexing` with `enabled: false`, or tell it "stop saving my DMs" in a DM |
+| View, export or delete single facts | Open the [member portal](#member-portal), if your server enabled it (`/privacy` includes the link) |
 
-These work even if your server limits who can use Olisar.
+These privacy commands work for everyone, even if your server limits who can chat with Olisar.
 
-Olisar only searches and recalls your DMs inside that same DM. The exception is a fact it remembers about you in a DM: it's filed under the bot's main server, where its admins can see it and Olisar can bring it up. When you edit or delete a message in Discord, Olisar updates or deletes its copy.
+Olisar searches and recalls your DMs only inside that same DM. One exception applies. If Olisar remembers a fact about you during a DM, it saves that fact under the bot's main server. That server's admins can view it, and Olisar can bring it up there. When you edit or delete a message in Discord, Olisar updates or removes its copy.
 
 ### Slash commands
 
-Every slash command Olisar adds to a server, who can use it, and what it does. Type `/` in a server Olisar is in to see them.
+Every slash command Olisar adds to an approved Discord server, who can run it, and what it does. Type `/` in any channel to view the list in Discord.
 
-Slash commands work only inside a server, not in a DM with Olisar. A server waiting for the operator's approval has none ([Servers](#servers)). Each command's description shows the bot's own name, but the admin group is always `/olisar`.
+Slash commands work only inside a server, not in DMs. Unapproved servers don't get slash commands ([Servers](#servers)). Each command description uses your bot's name, while the admin group is always `/olisar`.
 
-#### Commands
+Options in brackets (`[hours]`) are optional. Access rules come from the Access tab ([Access control](#access-control)), and server admins always pass them.
 
-| Command | Who can use it | Who sees the reply | What it does |
+#### Member commands
+
+| Command | Who can run it | Who sees the reply | What it does |
 | --- | --- | --- | --- |
-| `/ask prompt` | Members the server's access rules allow | Everyone in the channel | Asks Olisar something, from any channel |
-| `/catchup [hours]` | Members the server's access rules allow | Everyone in the channel | Summarizes what you missed in this channel |
-| `/privacy` | Everyone | Only you | Explains what Olisar stores and how to delete it |
-| `/forget-me [stop_remembering]` | Everyone | Only you | Deletes what Olisar has stored about you |
-| `/dm-indexing [enabled]` | Everyone | Only you | Turns saving of your DMs with Olisar on or off |
-| `/ping` | Everyone | Only you | Shows that Olisar is online, and its latency to Discord in milliseconds |
-| `/olisar watch` | Manage Server | Only you | Sets this channel to `both` |
-| `/olisar unwatch` | Manage Server | Only you | Sets this channel to `off` |
-| `/olisar status` | Manage Server | Only you | Shows this channel's mode |
-| `/olisar learn-url url` | Manage Server | Only you | Adds one web page to the knowledge base |
-| `/olisar learn-site url [depth] [max_pages]` | Manage Server | Only you | Crawls a website into the knowledge base |
-| `/olisar learn-doc file` | Manage Server | Only you | Adds an uploaded document to the knowledge base |
-| `/olisar sources` | Manage Server | Only you | Lists the knowledge base's sources |
-| `/olisar forget-source source_id` | Manage Server | Only you | Removes one knowledge base source |
-| `/olisar proactive enabled [level]` | Manage Server | Only you | Turns proactivity on or off |
-| `/olisar reindex` | Manage Server | Only you | Adds older messages to the search index |
-| `/olisar clear-index` | Manage Server | Only you | Empties the server's search index |
-| `/killswitch extension` | Manage Server | Only you | Turns an extension off in this server at once |
+| `/ask prompt` | Allowed members | Everyone in the channel | Asks Olisar a question from any channel |
+| `/catchup [hours]` | Allowed members | Everyone in the channel | Summarizes what you missed in this channel |
+| `/privacy` | Everyone | Only you | Shows what Olisar stores and how to delete it |
+| `/forget-me [stop_remembering]` | Everyone | Only you | Deletes what Olisar stored about you |
+| `/dm-indexing [enabled]` | Everyone | Only you | Turns saving of your DMs on or off |
+| `/ping` | Everyone | Only you | Checks that Olisar is online and shows latency in milliseconds |
 
-Options in brackets are optional. The access rules are the roles set on the Access tab ([Access control](#access-control)), and server admins always pass them.
+##### `/ask prompt`
 
-> [!NOTE]
-> **Who can run the admin commands**
-> Discord shows `/olisar` and `/killswitch` only to members with **Manage Server**. A server admin can change that under **Server Settings > Integrations** in Discord. Olisar doesn't check again, so anyone Discord lets run one of these commands can use it.
+Olisar answers using its normal memory, search and tools. It works in every channel, even channels set to `off`. If access rules block you, or you hit the rate limit, only you see the refusal.
 
+##### `/catchup [hours]`
 
-#### `/ask prompt`
+Olisar summarizes recent activity in the current channel as bullet points. Without `hours`, it covers everything since your last message there, or the last 24 hours if you haven't posted. It works only in channels set to `memory` or `both` ([Channels](#channels)). Asking "catch me up" in chat does the same thing.
 
-Olisar answers with the same memory, search and tools it uses in chat. It works in any channel, including channels where Olisar doesn't reply to messages. If the access rules shut you out, or you've sent too many requests in a short time, only you see the refusal.
+##### `/forget-me [stop_remembering]`
 
-#### `/catchup [hours]`
+Deletes everything Olisar stored about you across every server it's in and in your DMs. This removes your messages, remembered facts, impression, search index entries, reminders and pending blank-reply reports. The reply reports how many messages and facts were deleted.
 
-Olisar summarizes this channel in a few bullet points. Without `hours`, it covers everything since you last posted in the channel, or the last 24 hours if you never have. It can only summarize channels where it keeps the conversation (modes `memory` and `both`; see [Channels](#channels)). Asking "catch me up" in chat does the same.
-
-#### `/forget-me [stop_remembering]`
-
-Deletes what Olisar has stored about you, in every server it's in and in your DMs with it: your messages, remembered facts, the impression it formed of you, your entries in the search index, your reminders and any reports of blank replies you had pending. The reply says how many messages and facts it deleted.
-
-With `stop_remembering: true`, Olisar also stops recording you from then on, everywhere, including servers it joins later. No command turns recording back on. You can turn it back on per server in the [member portal](#member-portal), if the server has opened it.
+With `stop_remembering: true`, Olisar also stops recording you everywhere from then on, including servers it joins later. No slash command reverses this opt-out. You can turn recording back on per server in the [member portal](#member-portal) if the server has opened it.
 
 > [!WARNING]
-> The deletion can't be undone.
+> **Deletion can't be undone**
+> Once `/forget-me` runs, Olisar can't restore the deleted messages or facts.
 
 
-#### `/dm-indexing [enabled]`
+##### `/dm-indexing [enabled]`
 
-With `enabled: false`, Olisar stops saving and indexing your DMs with it. It still answers your DMs, but it can't look back at what you said before. With `enabled: true`, or no option, it saves them again. What's already saved stays until you run `/forget-me`. You can also tell Olisar in a DM, "stop saving my DMs".
+With `enabled: false`, Olisar stops saving and indexing your DMs. It still answers them, but it can't recall earlier DMs. Run it with `enabled: true` (or no option) to start saving again. Messages already saved stay until you run `/forget-me`. You can also tell Olisar "stop saving my DMs" in a DM.
 
-#### `/olisar watch`, `unwatch` and `status`
+#### Admin commands
 
-`watch` sets the channel you run it in to `both`, so Olisar reads, remembers and replies there. `unwatch` sets it to `off`. `status` shows its current mode. The other modes are on the Channels tab ([Channels](#channels)).
+| Command | Who sees the reply | What it does |
+| --- | --- | --- |
+| `/olisar watch` | Only you | Sets this channel to `both` |
+| `/olisar unwatch` | Only you | Sets this channel to `off` |
+| `/olisar status` | Only you | Shows this channel's mode |
+| `/olisar learn-url url` | Only you | Adds one web page to the knowledge base |
+| `/olisar learn-site url [depth] [max_pages]` | Only you | Crawls a website into the knowledge base |
+| `/olisar learn-doc file` | Only you | Uploads a document to the knowledge base |
+| `/olisar sources` | Only you | Lists knowledge base sources |
+| `/olisar forget-source source_id` | Only you | Removes one knowledge base source |
+| `/olisar proactive enabled [level]` | Only you | Turns unprompted replies on or off |
+| `/olisar reindex` | Only you | Indexes older channel messages for search |
+| `/olisar clear-index` | Only you | Empties the server's message search index |
+| `/killswitch extension` | Only you | Immediately turns off an extension in this server |
 
-Run these in the channel itself. A thread or forum post follows its parent channel's mode, so running them inside one doesn't change what Olisar does there.
+> [!NOTE]
+> **Who can run admin commands**
+> By default, Discord shows `/olisar` and `/killswitch` only to members with **Manage Server**. An admin can change that in Discord under **Server Settings > Integrations**. Olisar doesn't check again, so anyone Discord allows can run them.
 
-#### Knowledge base commands
 
-| Command | Details |
+##### `/olisar watch`, `unwatch` and `status`
+
+`watch` sets the channel to `both` (read, remember and reply). `unwatch` sets it to `off`. `status` prints its current mode. Use the Channels tab for other modes ([Channels](#channels)).
+
+Run these inside the channel itself. Threads and forum posts follow their parent channel's mode, so running them inside a thread doesn't change how Olisar behaves there.
+
+##### Knowledge base commands
+
+| Command | Options and limits |
 | --- | --- |
-| `/olisar learn-url url` | Needs a full `http://` or `https://` address. Olisar reads the page in the background |
-| `/olisar learn-site url [depth] [max_pages]` | `depth` is how many links to follow from the start page, 0 to 3, default 1. `max_pages` is 1 to 100, default 25. Values outside those ranges are clamped |
-| `/olisar learn-doc file` | PDF, DOCX, TXT or Markdown, up to 10 MB. This is the only way to add a document |
-| `/olisar sources` | Lists up to 25 sources with their id, status, type and title, and the error if one failed |
-| `/olisar forget-source source_id` | Removes the source with that id, as shown by `/olisar sources`, and everything read from it |
+| `/olisar learn-url url` | Needs a full `http://` or `https://` address. Olisar reads it in the background |
+| `/olisar learn-site url [depth] [max_pages]` | `depth` is link hops from the start page (0 to 3, default 1). `max_pages` is 1 to 100 (default 25). Values outside those ranges are clamped |
+| `/olisar learn-doc file` | Accepts PDF, DOCX, TXT or Markdown up to 10 MB. This is the only way to add a document |
+| `/olisar sources` | Lists up to 25 sources with id, status, type, title and any error |
+| `/olisar forget-source source_id` | Removes the source with that id (from `/olisar sources`) and everything read from it |
 
-How sources are read, refreshed and searched is in [Knowledge base & glossary](#knowledge-base--glossary).
+See [Knowledge base & glossary](#knowledge-base--glossary) for how Olisar refreshes and searches sources.
 
-#### `/olisar proactive enabled [level]`
+##### `/olisar proactive enabled [level]`
 
-Turns proactivity, where Olisar joins conversations without being addressed, on (`true`) or off (`false`). `level` sets how eager it is: low (rare, high-confidence), medium (balanced) or high (chatty). Leave `level` out to keep the current one, which starts at low. The rest of the proactivity settings are on the Behavior tab ([Behavior](#behavior)).
+Turns unprompted replies on (`true`) or off (`false`). `level` sets eagerness: `low` (rare, high-confidence), `medium` (balanced) or `high` (chatty). Leave `level` blank to keep the current level, which starts at `low`. See [Behavior](#behavior) for cooldowns and quiet hours.
 
-#### `/olisar reindex` and `/olisar clear-index`
+##### `/olisar reindex` and `/olisar clear-index`
 
-`reindex` sends Olisar back through the history of every channel it can read, in the background, so older messages become searchable. New messages are indexed as they arrive without it.
+`reindex` scans past messages across every channel Olisar can read, in the background, so older messages appear in search. New messages are indexed automatically as they arrive.
 
-`clear-index` deletes the server's search index and stops a reindex that's running. New messages keep being indexed, and `reindex` rebuilds the history. It doesn't touch conversation memory or the knowledge base. See [Memory & search](#memory--search).
+`clear-index` empties the server's search index and stops any running reindex. New messages keep indexing, and `reindex` rebuilds history. Conversation memory and the knowledge base aren't affected ([Memory & search](#memory--search)).
 
-#### `/killswitch extension`
+##### `/killswitch extension`
 
-Turns an extension off in this server, effective from the next message. Pick it from the list of extensions that are on (typing its name works too), or choose **⚠ All extensions** to turn them all off. Turn an extension back on from the Extensions tab ([Extensions](#extensions)).
+Turns off an extension in this server starting on the next message. Pick an enabled extension from the list (or type its name), or pick **⚠ All extensions** to turn them all off. Turn extensions back on from the Extensions tab ([Extensions](#extensions)).
 
 #### Extension commands
 
-Extensions can add their own slash commands, such as the Star Citizen extension's `/citizen username`. Once the operator installs an extension, its commands appear in every approved server, even ones where the extension is off; there, the command replies that the extension is off. Each extension decides who can see its commands, and Discord's **Server Settings > Integrations** can change that per server. An extension can't take the name of one of Olisar's own commands. Each extension's commands are documented with it ([Extensions](#extensions)).
+Extensions can add slash commands, such as the Star Citizen extension's `/citizen username`. Once the operator installs an extension, its commands appear in every approved server, even where the extension is off. Running a command while its extension is off replies that the extension is disabled.
+
+Each extension sets who can see its commands, and admins can adjust that in Discord under **Server Settings > Integrations**. Extension commands can't override Olisar's built-in commands. See [Extensions](#extensions) for details.
 
 ## Setup
 
+### Quick start
+
+This guide gets Olisar running on your computer and answering in one Discord channel.
+
+#### What you need
+
+- A Mac (macOS 13 or later, Apple silicon) or a Windows PC (Windows 10 or later, 64-bit)
+- A Discord account with **Manage Server** on the server you want to add Olisar to
+- A Google account, for a free Gemini API key
+
+#### Set up Olisar
+
+1. Download and install the Olisar desktop app from the [latest release](https://github.com/gcrft123/olisar/releases/latest), then open it to start the setup wizard ([Install the desktop app](#install-the-desktop-app)).
+2. Open the [Discord Developer Portal](https://discord.com/developers/applications) in your browser, press **New Application**, name your bot, and create it ([Create your Discord application](#create-your-discord-application)).
+3. In the Olisar wizard, choose **Local unshared hosting** and press **Continue**.
+4. In the Developer Portal, open **Bot**, press **Reset Token**, and copy the token. Paste it into **Bot token** in the wizard, wait for "Connected as", then press **Continue**.
+5. In the Developer Portal, open **OAuth2**, press **Reset Secret**, and copy the secret. Paste it into **Client secret** in the wizard and wait for "Secret matches".
+6. On that same **OAuth2** page, under **Redirects**, paste the **Redirect URL** from the wizard and press **Save Changes**. When the row switches to **Added**, press **Continue**.
+7. Press **Add to Discord**, pick your server in Discord, and authorize the bot. Wait for "In" and your server's name, then press **Continue**.
+8. Open [Google AI Studio](https://aistudio.google.com/apikey), create a key, and paste it into **Gemini API key**. Wait for "Key works", then press **Finish & start the bot** ([First-run setup wizard](#first-run-setup-wizard)).
+9. Press **Continue with Discord**, approve sign-in in your browser, and return to Olisar.
+10. Open **Channels** in the sidebar. Pick a channel such as `#general`, change its mode from `off` to `both`, and press **Save changes**.
+11. Open that channel in Discord and say hello using the bot's name or an @mention.
+
+#### Where to go next
+
+| If you want to | Read |
+| --- | --- |
+| Keep the bot online while your computer is off | [Host on a server](#host-on-a-server) |
+| Let other server admins open the console | [Remote access](#remote-access) |
+| Change the bot's name, tone and personality | [Persona](#persona) |
+| Teach it web pages, documents or server terms | [Knowledge base & glossary](#knowledge-base--glossary) |
+| Share a guide with your server's members | [Talking to Olisar (for members)](#talking-to-olisar-for-members) |
+
 ### Install the desktop app
 
-Olisar runs as a desktop app on a Mac or a Windows PC. Download the installer for your computer from the [latest release](https://github.com/gcrft123/olisar/releases/latest), install it, and open it to start the [setup wizard](#first-run-setup-wizard).
+Olisar runs as a desktop app on a Mac or Windows PC. Download the installer from the [latest release](https://github.com/gcrft123/olisar/releases/latest), install it, and open it to start the [setup wizard](#first-run-setup-wizard).
+
+#### Requirements
 
 | | macOS | Windows |
 | --- | --- | --- |
-| Needs | macOS 13 or later, on Apple silicon | Windows 10 or later, 64-bit |
+| System | macOS 13 or later, Apple silicon | Windows 10 or later, 64-bit |
 | Download | `Olisar-<version>-arm64.dmg` | `Olisar.Setup.<version>.exe` |
-| First open | macOS asks you to confirm an app from the internet | SmartScreen warns about an unknown publisher |
+| First open | macOS asks to confirm an app downloaded from the internet | SmartScreen warns about an unknown publisher |
 
-There's no build for Intel Macs or Linux. On those, [host Olisar on a server](#host-on-a-server) or [build it from source](#build--run-from-source).
+There's no desktop installer for Intel Macs or Linux. On those machines, [host Olisar on a server](#host-on-a-server) or [build it from source](#build--run-from-source).
 
-Your bots are online only while the app is running, so install it on a computer that's usually on. To keep a bot online with your computer off, choose **Cloud server hosting** or **Your own server** in the wizard instead ([Host on a server](#host-on-a-server)).
+Bots running on your computer stay online only while the app is open and the computer is awake. To keep a bot online while your computer is off, choose **Cloud server hosting** or **Your own server** in the wizard instead ([Host on a server](#host-on-a-server)).
 
 #### Install on macOS
 
-1. Download `Olisar-<version>-arm64.dmg` from the latest release.
-2. Open it and drag **Olisar** into **Applications**.
-3. Open Olisar from your Applications folder.
-4. When macOS asks whether you want to open an app downloaded from the internet, choose **Open**.
+1. Download `Olisar-<version>-arm64.dmg` from the [latest release](https://github.com/gcrft123/olisar/releases/latest).
+2. Double-click the `.dmg` file to open it.
+3. Drag **Olisar** into **Applications**.
+4. Open Olisar from your Applications folder.
+5. When macOS asks whether to open an app downloaded from the internet, choose **Open**.
 
-The Mac app is signed and notarized by Apple, so that one prompt is all Gatekeeper shows. Run it from Applications rather than from the disk image: Olisar updates itself by replacing the copy it runs from, which it can't do on a disk image.
+The Mac app is signed and notarized by Apple, so that single confirmation is all Gatekeeper asks for. Always run Olisar from Applications instead of from the disk image. Olisar updates itself by replacing the copy it runs from, which fails on a disk image.
 
 #### Install on Windows
 
-1. Download `Olisar.Setup.<version>.exe` from the latest release.
-2. Run it. SmartScreen shows "Windows protected your PC", because the installer isn't code-signed.
-3. Choose **More info**, then **Run anyway**.
+1. Download `Olisar.Setup.<version>.exe` from the [latest release](https://github.com/gcrft123/olisar/releases/latest).
+2. Run the installer. Windows SmartScreen shows "Windows protected your PC" because the installer isn't code-signed.
+3. Choose **More info**, then choose **Run anyway**.
 
-The installer doesn't ask any questions. It installs Olisar for your Windows account and opens it.
+The installer runs with no prompts, installs Olisar for your Windows account, and opens it automatically.
 
-#### Close the window or quit
+#### Keep Olisar running or quit
 
-Closing the window doesn't stop Olisar. The app keeps running with every bot online, and its icon stays in the menu bar on a Mac or in the notification area on Windows (it may be behind the ^ overflow arrow). To bring the window back, choose **Open Dashboard** from the icon's menu, or open Olisar again.
+Closing the Olisar window doesn't stop your bots. The app keeps running with every local bot online. Its icon stays in the macOS menu bar or the Windows notification area (check under the `^` overflow arrow if you don't see it). To reopen the window, click the icon and choose **Open Dashboard**, or launch Olisar again.
 
-To stop Olisar, choose **Quit Olisar** from the icon's menu. On a Mac, <kbd>⌘Q</kbd> quits too. Quitting takes every bot this app runs offline in Discord. The icon's menu is covered in [Hosting & your data](#hosting--your-data).
+To stop Olisar, click the icon and choose **Quit Olisar** (or press <kbd>⌘Q</kbd> on macOS). Quitting takes every local bot offline in Discord. See [Hosting & your data](#hosting--your-data) for every item in the menu.
 
-Olisar doesn't start on its own when you log in. After a restart, open it again, or add it to your login items on macOS or your startup apps on Windows.
+Olisar doesn't launch automatically when you sign in to your computer. After a restart, open Olisar again, or add it to your macOS login items or Windows startup apps.
 
 #### Updates
 
-You only install Olisar once. The app checks the releases page when it opens and every six hours after that, and installs a new release in place when you say so (see [Console settings](#console-settings)).
+You install Olisar once. The desktop app checks GitHub for new releases when it opens and every six hours after that, then updates in place when you confirm ([Console settings](#console-settings)).
 
-Releases marked **Pre-release** on that page are betas. If you install one by hand, the app follows the Beta update channel until you change it.
+Releases marked **Pre-release** on GitHub are betas. If you download and install a pre-release manually, the app stays on the Beta update channel until you switch back to Stable.
 
 ### Create your Discord application
 
-Olisar runs as your own Discord bot, so it needs a Discord application of your own, made in the [Discord Developer Portal](https://discord.com/developers/applications). You can create it before you start the [setup wizard](#first-run-setup-wizard) or while it's open. The wizard links to the portal page each step needs.
+Olisar connects to Discord as your own bot, so you create a free application in the [Discord Developer Portal](https://discord.com/developers/applications). You can create it before launching the [setup wizard](#first-run-setup-wizard) or while the wizard is open. The wizard links directly to each portal page as you go.
 
-Each bot needs its own application. To run several bots, create one for each ([Running multiple bots](#running-multiple-bots)).
+Each bot needs its own Discord application. To run more than one bot, repeat these steps for each one ([Running multiple bots](#running-multiple-bots)).
 
 #### Create the application
 
-1. In the Developer Portal, press **New Application**, give it a name, and create it.
-2. Open **Bot** and press **Reset Token**. Copy the token into the wizard's **Bot token** field.
-3. Open **OAuth2** and press **Reset Secret**. Copy the secret into the wizard's **Client secret** field.
-4. On the same **OAuth2** page, under **Redirects**, add each redirect URL the wizard shows, then press **Save Changes**.
+1. Open the [Discord Developer Portal](https://discord.com/developers/applications) in your browser and sign in with your Discord account.
+2. On the **Applications** page, press **New Application**.
+3. Type a name for your bot, agree to the terms, and press **Create**.
+4. In the left menu, open **Bot**. Here you can also change the bot's username and avatar, which appear in Discord and the Olisar console.
+5. On the **Bot** page, press **Reset Token** and confirm. Copy the *bot token* (the password Olisar uses to connect to Discord as your bot) and paste it into the wizard's **Bot token** field.
+6. In the left menu, open **OAuth2**.
+7. On the **OAuth2** page, press **Reset Secret** and confirm. Copy the *client secret* (the password Olisar uses to verify Discord sign-ins for the console) and paste it into the wizard's **Client secret** field.
+8. Stay on the **OAuth2** page. Under **Redirects**, paste each *redirect URL* (the web address Discord returns you to after signing in) shown in the wizard, then press **Save Changes**.
 
-The bot's username and avatar are set on the **Bot** page. That's the name members see in Discord, and the console calls the bot by it too.
+If you choose **Cloud server hosting** or **Your own server** in the wizard, skip step 8 for now. The server panel gives you the redirect URL after deployment.
 
-#### What Olisar sets for you
+#### What Olisar configures automatically
 
-When you paste the bot token, Olisar reads your application and changes what it can.
+When you paste the bot token, Olisar reads your Discord application and sets up what Discord allows it to change. *Intents* are Discord switches that let a bot read message text and member lists.
 
 | Setting | What Olisar does |
 | --- | --- |
-| **Message Content Intent** and **Server Members Intent** | Turns them on. Discord lets an application do this itself while it's in fewer than 100 servers. Past that, the wizard asks you to turn them on under **Bot > Privileged Gateway Intents** and waits until they're on. |
+| **Message Content Intent** and **Server Members Intent** | Turns both on automatically while the bot is in fewer than 100 servers. At 100 or more servers, turn them on manually under **Bot > Privileged Gateway Intents**. |
 | **Presence Intent** | Leaves it alone. Olisar doesn't need it. |
-| Client ID | Reads it from the token, so you don't copy it. |
-| Invite link | Builds the wizard's **Add to Discord** link, with only the permissions listed below. |
-| **Add App** on the bot's Discord profile | If it would add only the bot's commands, Olisar makes it add the bot too, with the same permissions. A custom install link is left as it is. |
+| Client ID | Reads it from the bot token, so you don't need to copy it. |
+| Invite link | Builds the wizard's **Add to Discord** link with only the permissions listed below. |
+| **Add App** on the bot's profile | Updates the default install link to add the bot along with its commands. Leaves any custom install link alone. |
 
-#### What you set yourself
+#### Settings you control
 
-| Setting | Where | What to do |
+| Setting | Portal page | What to set |
 | --- | --- | --- |
-| Redirect URLs | **OAuth2 > Redirects** | Add each one the wizard shows and press **Save Changes**. Discord doesn't let an application register its own, so the wizard waits until Discord lists them. |
-| **Requires OAuth2 Code Grant** | **Bot** | Leave it off. With it on, the invite link doesn't work, and the wizard says so. |
-| **Public Bot** | **Bot** | On (Discord's default), anyone with the invite link can add the bot to their server, and Olisar waits for your approval before it works there ([Servers](#servers)). Off, only you can add it. |
+| Redirect URLs | **OAuth2 > Redirects** | Paste every URL Olisar shows and press **Save Changes**. Discord doesn't let apps register their own redirect URLs. |
+| **Requires OAuth2 Code Grant** | **Bot** | Leave this off. If it's on, the invite link fails and the wizard warns you. |
+| **Public Bot** | **Bot** | On (Discord's default) lets anyone with the invite link add your bot, and Olisar waits for your approval before answering there ([Servers](#servers)). Off restricts invites to you. |
 
 #### Permissions the invite asks for
 
-The **Add to Discord** link adds the bot with the `bot` and `applications.commands` scopes (the second one is for slash commands) and these permissions:
+The **Add to Discord** link requests the `bot` and `applications.commands` scopes (the second adds slash commands) plus seven permissions:
 
 | Permission | What Olisar uses it for |
 | --- | --- |
-| **View Channels** | Seeing the channels it's allowed in |
-| **Send Messages** | Replying |
+| **View Channels** | Viewing channels it's allowed in |
+| **Send Messages** | Posting replies |
 | **Send Messages in Threads** | Replying in threads and forum posts |
-| **Read Message History** | Reading the conversation it's replying to |
-| **Embed Links** | Posting embeds, such as extension replies |
+| **Read Message History** | Reading recent messages for context |
+| **Embed Links** | Posting embeds, such as extension cards |
 | **Attach Files** | Posting generated images |
-| **Add Reactions** | Reacting to messages |
+| **Add Reactions** | Reacting to messages with emoji |
 
-It asks for nothing else: no roles, moderation, webhooks, pins or voice. It also leaves out **Mention Everyone**, so Olisar can't ping @everyone or @here in a server until that server's admins give its role that permission and allow those pings in [Behavior](#behavior).
+Olisar doesn't ask for roles, moderation permissions, webhooks, pins or voice. It also omits **Mention Everyone**, so Olisar can't ping `@everyone` or `@here` unless server admins grant that permission to its role and allow those pings in [Behavior](#behavior).
 
 #### Who owns the application
 
-The Discord account that owns the application is Olisar's *operator*. The operator can manage every server the bot is in, and only the operator can change install-wide settings such as the API keys ([Hosting & your data](#hosting--your-data)).
+The Discord account that owns the application is Olisar's *operator*. The operator can manage every server the bot joins and change install-wide settings like API keys ([Hosting & your data](#hosting--your-data)).
 
-If you create the application under a Discord developer team, the team's owner and every member who has accepted the invite count as operators, except members with the Read-only role.
+If you create the application under a Discord developer team, the team owner and every team member who has accepted their invite count as operators, except members with the Read-only role.
 
 ### First-run setup wizard
 
-The setup wizard connects Olisar to your Discord application and your server. It opens the first time you start the [desktop app](#install-the-desktop-app), and again for each bot you add ([Running multiple bots](#running-multiple-bots)).
+The setup wizard connects Olisar to your Discord application, your server and your Gemini API key. It opens automatically the first time you start the [desktop app](#install-the-desktop-app), and again whenever you add another bot ([Running multiple bots](#running-multiple-bots)).
 
-Before you start, create your application in the Discord Developer Portal and keep it open in your browser ([Create your Discord application](#create-your-discord-application)). The wizard checks each value as you paste it, so there's no **Test** button: a line under the field confirms it once Discord or Google accepts it. If a step isn't finished, **Continue** says what's missing.
+Create your application in the [Discord Developer Portal](https://discord.com/developers/applications) and keep that tab open while you work through the wizard ([Create your Discord application](#create-your-discord-application)). As you paste each credential, the wizard checks it automatically and shows a status line under the field. If anything is missing, **Continue** tells you what to finish. **Back** returns to the previous step without clearing your entries.
 
 #### Choose where Olisar runs
 
-The first step asks where the bot runs. Your choice decides which steps follow, and changing it later means moving the bot from **Settings > Bots**.
+The first screen asks where the bot should run. Pick the option that matches how you want to host it. Changing your mind later means moving the bot under **Settings > Bots**.
 
-| Choice | Where the bot runs | How the wizard changes |
+| Choice | Where the bot runs | What changes in the wizard |
 | --- | --- | --- |
-| **Local unshared hosting** | On this computer. The console opens only here ([Hosting & your data](#hosting--your-data)). | The basic steps below |
-| **Local shared hosting** | On this computer, with the console at an `https://…ts.net` address so other admins can sign in from anywhere ([Remote access](#remote-access)) | Adds a remote access step and a second redirect URL |
-| **Cloud server hosting** | On a Linux cloud server, online with this computer off ([Host on a server](#host-on-a-server)) | No redirect URL, a required Gemini key, and a deploy step at the end |
-| **Your own server** | On a Linux, macOS or Windows computer you own, such as a home server ([Host on a server](#host-on-a-server)) | No redirect URL, a required Gemini key, and a deploy step at the end |
+| **Local unshared hosting** | On this computer. Console opens only here ([Hosting & your data](#hosting--your-data)). | Shortest path, with one local redirect URL |
+| **Local shared hosting** | On this computer, with a free `https://…ts.net` web link so other admins can sign in ([Remote access](#remote-access)) | Adds a Tailscale step and a second redirect URL |
+| **Cloud server hosting** | On a Linux cloud VM, staying online while this computer is off ([Set up a cloud server](#set-up-a-cloud-server)) | Requires a Gemini key, skips redirect URLs until after deploy, and adds a deploy step |
+| **Your own server** | On a Linux, macOS or Windows computer you own ([Set up your own server](#set-up-your-own-server)) | Requires a Gemini key, skips redirect URLs until after deploy, and adds a deploy step |
 
-#### Go through the steps
+If another machine already runs Olisar and you want to connect the desktop app to it, press **Connect to existing server** on this first screen instead ([Host on a server](#host-on-a-server)).
 
-1. Pick where Olisar runs and press **Continue**.
-2. On the portal's **Bot** page, press **Reset Token**, and paste the token into **Bot token**. The wizard shows "Connected as" and the bot's name, then turns on the intents the bot needs.
-3. For **Local shared hosting** only: paste a reusable **Tailscale auth key**, change the **Device name** if you like, and press **Enable remote access**. The step shows **Live** and the console's web address once it's up.
-4. On the portal's **OAuth2** page, press **Reset Secret**, and paste the secret into **Client secret**. The wizard shows "Secret matches".
-5. Except for **Cloud server hosting** and **Your own server**: on the same **OAuth2** page, add the redirect URL the wizard shows (two, for **Local shared hosting**) under **Redirects**, and press **Save Changes** in the portal.
-6. Press **Add to Discord**, pick your server, and authorize the bot. The wizard shows "In" and the server's name once the bot joins.
-7. Paste a **Gemini API key** from [Google AI Studio](https://aistudio.google.com/apikey). The wizard shows "Key works · free tier" or "Key works · billing on". On a free key it adds that Google may use what members send to improve its products (except in the EEA, UK and Switzerland), and that turning on billing stops that ([Privacy & data](#privacy--data)).
-8. Press **Finish & start the bot**. For **Cloud server hosting** and **Your own server**, fill in the deploy step and press **Deploy to server** instead.
+#### Step-by-step setup
 
-**Back** returns to the previous step and keeps what you've entered. If the bot token step warns about **Public Bot** or **Requires OAuth2 Code Grant**, see [Create your Discord application](#create-your-discord-application).
+1. In the Olisar wizard, pick one of the four hosting choices and press **Continue**.
+2. In your browser, open your application's **Bot** page in the [Discord Developer Portal](https://discord.com/developers/applications). Press **Reset Token** and copy the *bot token* (the password that lets Olisar log in as your bot).
+3. Back in Olisar, paste the token into **Bot token**. Wait for "Connected as" and your bot's name. Olisar also turns on the *intents* (Discord switches that allow reading message text and member lists) automatically. Press **Continue**.
+4. For **Local shared hosting** only: open [Tailscale Settings > Keys](https://login.tailscale.com/admin/settings/keys), create an auth key with **Reusable** turned on, and paste it into **Tailscale auth key**. Change **Device name (optional)** if you like, press **Enable remote access**, wait for **Live** and your web address, then press **Continue**.
+5. In the Developer Portal, open your application's **OAuth2** page. Press **Reset Secret** and copy the *client secret* (the password Olisar uses to verify Discord console sign-ins).
+6. Back in Olisar, paste the secret into **Client secret** and wait for "Secret matches".
+7. For **Local unshared hosting** and **Local shared hosting** only: stay on the Developer Portal's **OAuth2** page. Under **Redirects**, paste every *redirect URL* (the address Discord sends you back to after signing in) shown in the wizard, then press **Save Changes** in the portal. Wait until each row switches from **Copy** to **Added**, then press **Continue**.
+8. In Olisar, press **Add to Discord** (or press **Copy link** to send the invite to someone with **Manage Server**). In Discord, pick your server and authorize the bot. Wait for "In" and your server's name. If the bot is already in more than one server, choose its **Main server** (its settings also apply in DMs; see [Servers](#servers)). Press **Continue**.
+9. In your browser, open [Google AI Studio](https://aistudio.google.com/apikey), create an API key, and paste it into **Gemini API key** in Olisar. Wait for "Key works · free tier" or "Key works · billing on".
+10. For local hosting, press **Finish & start the bot**. For **Cloud server hosting** or **Your own server**, press **Continue**, fill in the deploy screen below, and press **Deploy to server**.
+
+If step 3 warns about **Public Bot** or **Requires OAuth2 Code Grant**, see [Create your Discord application](#create-your-discord-application).
 
 #### Redirect URLs
 
-Discord sends you back to Olisar after you sign in, but only to an address registered on the application's **OAuth2** page. An application can't register its own, so this is the one step you do by hand. Each URL switches from **Copy** to **Added** once Discord lists it, and **Continue** stays unavailable until every one has.
+Discord sends you back to Olisar after you sign in, and only to addresses listed on your application's **OAuth2** page. Discord doesn't let apps register redirect URLs automatically, so you paste them by hand. **Continue** stays disabled until every listed URL switches from **Copy** to **Added**.
 
-| Choice | Redirect URLs |
+| Hosting choice | Redirect URLs |
 | --- | --- |
 | **Local unshared hosting** | `http://127.0.0.1:8723/auth/callback` |
-| **Local shared hosting** | That one, plus the `https://…ts.net/auth/callback` address from the remote access step |
-| **Cloud server hosting** and **Your own server** | None in the wizard. The server's control panel shows its own after the deploy. |
+| **Local shared hosting** | `http://127.0.0.1:8723/auth/callback`, plus your `https://…ts.net/auth/callback` address from the remote access step |
+| **Cloud server hosting** and **Your own server** | None during the wizard. The server panel shows the server's redirect URL after deployment. |
 
-If a URL doesn't switch to **Added**, check that you pasted it exactly and pressed **Save Changes**.
+If a URL doesn't switch to **Added**, check that you pasted it without extra spaces and pressed **Save Changes** in the Developer Portal.
 
-#### Add the bot and your keys
+#### Gemini and image keys
 
-Adding a bot to a server takes **Manage Server** there. **Copy link**, next to **Add to Discord**, copies the same invite so you can send it to whoever manages the server. If the bot is already in more than one server, pick its **Main server**; that server's persona and settings also apply in DMs. [Servers](#servers) covers adding and approving more servers.
+Olisar can't answer messages without a Gemini API key. With local hosting you can leave **Gemini API key** blank and add it later under **API keys** ([API keys](#api-keys)). **Cloud server hosting** and **Your own server** require a key in the wizard because the server can't start without one.
 
-Olisar can't reply without a Gemini key. With either local choice you can leave the field empty and add the key later on [API keys](#api-keys). **Cloud server hosting** and **Your own server** require it, because the server can't start without one. A free key is enough, and you can turn on billing later ([Models](#models)). The Cloudflare keys for image generation aren't part of the wizard; you add them on API keys too.
+A free Gemini key is enough to start, and you can turn on billing later ([Models](#models)). When the wizard detects a free-tier key, it notes that Google may use what members send to improve its products (except in the EEA, UK and Switzerland). Turning on billing stops that ([Privacy & data](#privacy--data)). Cloudflare keys for image generation aren't part of the wizard; add them later under **API keys**.
 
 #### Deploy to a server
 
-With **Cloud server hosting**, give your cloud provider the SSH public key the deploy step shows when you create the VM, then enter the server's **VM public IP address** and a **Tailscale auth key**, and press **Deploy to server**. With **Your own server**, enter the server's **Address**, **User** and **Port**, choose **Password** or **SSH key** under **How Olisar signs in**, press **Check connection** to verify the machine, paste a **Tailscale auth key**, and press **Deploy to server**. Keep the window open while Olisar installs and starts the bot; it gets up to 7 minutes to start.
+If you picked **Cloud server hosting**, copy the **SSH public key** shown in the wizard and add it when creating your VM. Paste the server's **VM public IP address** (open **User and port** if your VM doesn't use `ubuntu` on port `22`), paste a reusable **Tailscale auth key**, and press **Deploy to server**. See [Set up a cloud server](#set-up-a-cloud-server) for creating a free Oracle Cloud VM.
 
-If another of your bots already runs on a server, the step offers that server next to **A new server** (for cloud servers) or **A different server** (for your own server). Pick it and there's nothing to set up, though this bot still needs its own Tailscale auth key. To adopt a server where Olisar already runs, press **Connect to existing server** on the first step instead. [Host on a server](#host-on-a-server) covers both, and creating a free server on Oracle Cloud.
+If you picked **Your own server**, enter **Address**, **User** and **Port**. Under **How Olisar signs in**, choose **Password** or **SSH key**, press **Check connection** to inspect the machine, paste a **Tailscale auth key**, and press **Deploy to server**. See [Set up your own server](#set-up-your-own-server) for turning on SSH and what Olisar installs.
+
+Keep the Olisar window open while it installs and starts the bot. A server bot has up to 7 minutes to come up.
+
+If another one of your bots already runs on a server, the deploy step offers that server alongside **A new server** (for cloud servers) or **A different server** (for your own server). Pick the existing server to deploy beside your other bot with no extra SSH setup; you still need a new Tailscale auth key for this bot.
 
 #### After you finish
 
-With either local choice, the bot starts and the window changes to the sign-in screen. Press **Continue with Discord**; in the desktop app, Discord's sign-in opens in your web browser, and the app signs you in once you approve it there. Use the account that owns the application, or any account with **Manage Server** on a server the bot is in.
+With local hosting, the bot starts and the window switches to the sign-in screen. Press **Continue with Discord**. Your browser opens Discord's sign-in page; approve it there and return to the app. Sign in with the account that owns the Discord application, or any account with **Manage Server** on a server the bot is in.
 
-The console opens with a **Get started** list in the sidebar, under the server switcher. Each item ticks itself off when it's done, and the list goes away once the required ones are.
+Once signed in, the console opens with a **Get started** checklist under the server switcher. Each item checks itself off once complete, and the list disappears when the required items are done.
 
-| Item | Why it's there |
+| Checklist item | What to do |
 | --- | --- |
-| **Choose reply channels** | Every channel starts off, so Olisar ignores the server until you set a channel to reply ([Channels](#channels)) |
-| **Add a Gemini key** | Shown until a Gemini key is saved |
-| **Turn on images** | Optional. Done once Gemini makes images on a key with billing on, or once Cloudflare keys are saved ([Images](#images)) |
+| **Choose reply channels** | Every channel starts as `off`. Pick at least one channel to reply in ([Channels](#channels)). |
+| **Add a Gemini key** | Shown until a Gemini key is saved under **API keys**. |
+| **Turn on images** | Optional. Completed once Gemini makes images on a billed key or Cloudflare keys are saved ([Images](#images)). |
 
-With **Cloud server hosting** or **Your own server**, the window becomes the server's control panel, **Your Olisar server**. Add the **Redirect URL** it shows to **OAuth2 > Redirects** in the portal, then press **Open console**.
+With **Cloud server hosting** or **Your own server**, the window becomes the server panel, **Your Olisar server**. Copy the **Redirect URL** it displays, add it under **OAuth2 > Redirects** in the Developer Portal, press **Save Changes**, and then press **Open console**.
 
 #### Troubleshooting
 
-#### "Discord didn't accept that token"
+##### "Discord didn't accept that token"
 
-The token was mistyped, or it was reset again after you copied it. Press **Reset Token** on the **Bot** page and paste the new token.
+The token has a typo, or you pressed **Reset Token** again after copying it. In the Developer Portal, open **Bot**, press **Reset Token**, copy the new token, and paste it again.
 
-#### The wizard asks you to turn on intents
+##### The wizard asks you to turn on intents
 
-Discord didn't let Olisar turn on **Message Content Intent** and **Server Members Intent** itself, which happens once an application is in 100 or more servers. Turn them on under **Privileged Gateway Intents** on the **Bot** page. The wizard notices within a few seconds.
+Discord didn't let Olisar turn on **Message Content Intent** and **Server Members Intent** automatically, which happens once an application is in 100 or more servers. In the Developer Portal, open **Bot**, scroll to **Privileged Gateway Intents**, and turn both switches on. The wizard detects them within a few seconds.
 
-#### Sign-in fails after setup
+##### Sign-in fails after setup
 
-Discord only accepts a redirect URL that's registered exactly. The desktop app serves its console on port 8723, but if another program is using that port when Olisar opens, Olisar picks a different port, and the local redirect URL changes with it. Quit the program using port 8723 and reopen Olisar.
+Discord rejects sign-ins unless the redirect URL matches the exact port. The desktop app listens on port 8723 by default, but if another app is using port 8723 when Olisar starts, Olisar picks another port and the local redirect URL changes. Quit the program using port 8723 and reopen Olisar.
 
 ### Build & run from source
 
-This page is for developers working on Olisar itself. It covers running the backend and console from a checkout, working on the console with hot reload, running the tests, and building the desktop installers.
+This page is for developers working on Olisar itself. It covers setting up a checkout, running the backend and console with hot reload, running tests, and building desktop installers.
 
 #### Requirements
 
 | Tool | Version | Used for |
 | --- | --- | --- |
-| [uv](https://docs.astral.sh/uv/) | Recent | The Python environment and dependencies |
-| Python | 3.13 on macOS, 3.12 on Windows | The backend. Let uv install it (see below). |
-| Node.js | 22.12 or newer | The console, and Electron for the desktop app |
-| Go | The version in `desktop/funnel-sidecar/go.mod` | Only for the remote access helper in a desktop build. Built with Go 1.27, the helper can't join a tailnet; set `GOTOOLCHAIN=go1.26.4` if that's what you have installed |
+| [uv](https://docs.astral.sh/uv/) | Recent | Python environment and dependencies |
+| Python | 3.13 on macOS, 3.12 on Windows | Backend runtime (let `uv` install it below) |
+| Node.js | 22.12 or newer | Console build and Electron desktop app |
+| Go | Version in `desktop/funnel-sidecar/go.mod` | Remote access helper in desktop builds. Set `GOTOOLCHAIN=go1.26.4` if you have Go 1.27 installed, since builds on 1.27 fail to join a tailnet |
 
-`quickjs`, which runs extensions, has no prebuilt package for Python 3.13. On macOS, uv compiles it from source, which needs the Xcode Command Line Tools (`xcode-select --install`). On Windows it doesn't compile, so use Python 3.12 there. Run the commands on this page in a bash shell; on Windows, Git Bash works.
+`quickjs`, which runs extensions, has no prebuilt wheel for Python 3.13. On macOS, `uv` compiles it from source using the Xcode Command Line Tools (`xcode-select --install`). On Windows it doesn't compile, so use Python 3.12. Run all commands below in a bash shell (Git Bash works on Windows).
 
 #### Set up a checkout
 
-From the repo root, create the environment on uv's own build of Python, install the dependencies with every extra, and build the console once:
+From the repo root, create a managed Python environment, install all dependencies and extras, and build the console:
 
 ```bash
 uv venv --managed-python --python 3.13   # --python 3.12 on Windows
@@ -605,13 +673,13 @@ uv sync --all-extras
 cd web && npm install && npm run build && cd ..
 ```
 
-Plain `uv sync` leaves out the extras and removes them if they're installed. The `knowledge` extra holds the website crawler and the PDF and DOCX readers, which the bot needs; `dev` holds PyInstaller, Ruff and Alembic. `npm run build` runs the design lint and a type check, then writes the console to `web/dist`, which the backend serves.
+Plain `uv sync` omits extras and uninstalls them if present. The `knowledge` extra provides the web crawler and PDF/DOCX readers the bot requires; `dev` provides PyInstaller, Ruff and Alembic. `npm run build` runs the design lint and type check, then outputs the console bundle to `web/dist`, which the backend serves.
 
 #### SQLite extensions on macOS
 
-Olisar loads `sqlite-vec` into every database connection through SQLite's extension API. On a Python built without that API, the backend fails on its first database access, and `desktop/backend.spec` refuses to build a bundle. Apple's system Python and the python.org installer for macOS both ship with it turned off. uv's own builds of CPython have it on, and CI builds the macOS release on one, which is why the first command above asks for one.
+Olisar loads `sqlite-vec` into every database connection through SQLite's extension API. On a Python build without that API, the backend fails on its first database query, and `desktop/backend.spec` refuses to bundle. Apple's system Python and the python.org macOS installer both disable it. Managed CPython builds from `uv` enable it, which matches CI release builds.
 
-To check an environment, run this. It has to print `True`:
+Verify your environment with this command; it must print `True`:
 
 ```bash
 uv run python -c "import sqlite3; print(hasattr(sqlite3.connect(':memory:'), 'enable_load_extension'))"
@@ -623,24 +691,24 @@ uv run python -c "import sqlite3; print(hasattr(sqlite3.connect(':memory:'), 'en
 uv run python -m olisar.runtime
 ```
 
-This runs one bot, serving the console at `http://127.0.0.1:8000`. On startup it prints a link of the form `http://127.0.0.1:8000/auth/local?token=…`. Open that link rather than the bare address. The setup wizard, remote access and the other controls that only work on the machine Olisar runs on need this launch's local token (the desktop app sends it for you), and the link hands it to your browser as a cookie. The token is also written to `local-token` in the data folder.
+This runs one bot and serves the console at `http://127.0.0.1:8000`. At startup it prints a link shaped like `http://127.0.0.1:8000/auth/local?token=…`. Open that link instead of the bare URL. Local-only controls such as the setup wizard and remote access require this launch's local token (the desktop app supplies it automatically), and opening the link stores it as a browser cookie. The token is also saved to `local-token` in the data folder.
 
 | Option | Default | What it does |
 | --- | --- | --- |
-| `--port N` | `8000`, or `OLISAR_PORT` | The port to serve the console on |
-| `--host H` | `127.0.0.1`, or `OLISAR_HOST` | The address to listen on |
-| `--gateway` | Off | Runs every bot on the install, each in its own process, behind one console with the bot switcher. This is how the desktop app runs. Without it, one bot runs, as in the server's Docker image. |
+| `--port N` | `8000`, or `OLISAR_PORT` | Port to serve the console on |
+| `--host H` | `127.0.0.1`, or `OLISAR_HOST` | Address to listen on |
+| `--gateway` | Off | Runs every bot on the install in separate worker processes behind one console with the bot switcher, matching the desktop app. Without it, a single bot runs, matching the server Docker image. |
 
 | Environment variable | What it does |
 | --- | --- |
-| `OLISAR_DATA_DIR` | Where the database, uploads and bots live. Defaults to `data/` in the checkout. |
-| `OLISAR_LOCAL_TOKEN` | Uses this value as the local token instead of making one, and skips printing the link |
+| `OLISAR_DATA_DIR` | Folder for the database, uploads and bot profiles. Defaults to `data/` in the checkout. |
+| `OLISAR_LOCAL_TOKEN` | Uses a fixed local token instead of generating one, and skips printing the login link |
 
-Run it from the repo root. A `.env` file there (see `.env.example`) is read at startup, and the setup wizard fills its fields from it while the install isn't set up yet.
+Run the command from the repo root. A `.env` file there (see `.env.example`) is loaded at startup, and the setup wizard prefills its fields from it while unconfigured.
 
 #### Work on the console with hot reload
 
-Run the backend with a local token you choose, and the Vite dev server in a second terminal. Vite proxies `/api` and `/auth` to port 8000.
+Start the backend with a fixed local token in one terminal, and the Vite dev server in a second terminal. Vite proxies `/api` and `/auth` to port 8000.
 
 ```bash
 OLISAR_LOCAL_TOKEN=dev uv run python -m olisar.runtime
@@ -650,29 +718,29 @@ OLISAR_LOCAL_TOKEN=dev uv run python -m olisar.runtime
 cd web && npm run dev
 ```
 
-Then open `http://localhost:5173/auth/local?token=dev`. Signing in through Vite redirects to `http://localhost:5173/auth/callback`, so register that URL in the Discord application too.
+Open `http://localhost:5173/auth/local?token=dev`. Signing in through Vite redirects to `http://localhost:5173/auth/callback`, so add that URL to your Discord application under **OAuth2 > Redirects**.
 
 #### Run the tests
 
-There's no `tests/__init__.py`, so `unittest discover` doesn't find the tests. Name the modules instead:
+There's no `tests/__init__.py`, so `unittest discover` won't find tests. Pass the module names directly:
 
 ```bash
 uv run python -m unittest $(ls tests/test_*.py | sed 's#/#.#; s#\.py$##')
 ```
 
-To run them in four processes at once, which takes about a third as long, use `xargs`. Each process prints its own result, and the command exits with an error if any test failed:
+To run tests across four processes (about three times faster), use `xargs`. Each process prints its summary, and the command exits non-zero if any test fails:
 
 ```bash
 ls tests/test_*.py | sed 's#/#.#; s#\.py$##' | xargs -n 12 -P 4 uv run python -m unittest
 ```
 
-One file runs on its own with `uv run python -m unittest tests.test_gateway -v`. Some tests exercise failure paths and print tracebacks as they pass; the `OK` or `FAILED` line at the end is what counts.
+Run a single test file with `uv run python -m unittest tests.test_gateway -v`. Some tests cover error paths and print tracebacks while passing; check the final `OK` or `FAILED` line.
 
-A new test that needs a database should call `create_schema()` or `create_tables(engine)` from `tests/schema.py`. The first call in a run builds the tables, and later calls copy that file, which takes about a millisecond.
+New tests that need a database should call `create_schema()` or `create_tables(engine)` from `tests/schema.py`. The first call builds the tables, and later calls copy that file in about a millisecond.
 
 #### Build the desktop installer
 
-Build each part in order, from the repo root. The macOS commands are shown; the Windows equivalents follow.
+Run these steps in order from the repo root. The commands below target macOS; Windows differences follow.
 
 1. Build the console:
 
@@ -680,334 +748,309 @@ Build each part in order, from the repo root. The macOS commands are shown; the 
 cd web && npm install && npm run build && cd ..
 ```
 
-2. Bundle the backend with PyInstaller. It writes `dist/olisar-backend/`:
+2. Bundle the backend with PyInstaller into `dist/olisar-backend/`:
 
 ```bash
 uv run pyinstaller desktop/backend.spec --noconfirm --clean
 ```
 
-3. Optionally, build the remote access helper. Without it the app runs, but remote access reports that the helper is missing:
+3. Optionally build the remote access helper. Without it the app still runs, but remote access reports that the helper is missing:
 
 ```bash
 cd desktop/funnel-sidecar && GOOS=darwin GOARCH=arm64 go build -ldflags="-s -w" -o ../resources/olisar-funnel . && cd ../..
 ```
 
-4. Build the installer. It writes to `desktop/out/`:
+4. Build the installer into `desktop/out/`:
 
 ```bash
 cd desktop && npm install && npm run dist:mac
 ```
 
-On Windows, build the helper with `go build -ldflags="-s -w -H windowsgui" -o ../resources/olisar-funnel.exe .` in `desktop/funnel-sidecar`, and the installer with `npm run dist:win`. `npm run dist:mac` signs the app if a Developer ID Application certificate is in your keychain; without one it logs a warning and builds an unsigned `.dmg`. Signing, notarizing and publishing a release are covered in `RELEASING.md`.
+On Windows, build the helper inside `desktop/funnel-sidecar` with `go build -ldflags="-s -w -H windowsgui" -o ../resources/olisar-funnel.exe .`, and build the installer with `npm run dist:win`. `npm run dist:mac` signs the app when a Developer ID Application certificate is in your keychain; otherwise it warns and outputs an unsigned `.dmg`. See `RELEASING.md` for signing, notarizing and publishing releases.
 
 #### Run the desktop app without packaging
 
-After step 2 above, start the Electron shell from the checkout. It runs the backend bundle in `dist/olisar-backend/` and reads `.env` from the repo root.
+After step 2 above, launch the Electron shell from the checkout. It runs the bundle in `dist/olisar-backend/` and reads `.env` from the repo root:
 
 ```bash
 cd desktop && npm install && npm start
 ```
 
 > [!WARNING]
-> **It uses the installed app's data**
-> An unpackaged run uses the same data folder as the installed Olisar (`~/Library/Application Support/Olisar` or `%APPDATA%\Olisar`), so it runs your real bots on their real data. It also can't run alongside the installed app: while that's open, `npm start` only brings its window forward. Quit the installed app first.
+> **Unpackaged runs use the installed app's data**
+> An unpackaged run shares the installed app's data folder (`~/Library/Application Support/Olisar` on macOS or `%APPDATA%\Olisar` on Windows), so it runs your real bots against real data. It also can't run alongside the installed app: if Olisar is already open, `npm start` focuses that window instead. Quit the installed app first.
 
 ## Hosting & access
 
 ### Running multiple bots
 
-One install of the desktop app can run several bots at the same time. Each bot is a separate Discord application, with its own name, avatar, token, servers, settings and memory. That's different from one bot being in several Discord servers, which [Servers](#servers) covers.
+One install of the desktop app can run several bots at the same time. Each bot is a separate Discord application with its own name, avatar, token, servers, settings and memory. To put one bot into several Discord servers instead, see [Servers](#servers).
 
-You manage bots from the desktop app on the computer it runs on. A console opened over a [web link](#remote-access), and the console of a bot hosted on a [server](#host-on-a-server), don't show any of the controls on this page.
-
-#### How bots run side by side
-
-Every bot on the install is online at once, each in its own process. If one bot crashes or is busy, the others keep running, and no bot can read another's settings or keys. The console shows one bot at a time. Switching bots changes what you're looking at; it doesn't stop or restart anything.
-
-| Each bot has its own | Shared by every bot on the install |
-| --- | --- |
-| Discord application, token and client secret | The desktop app and its version |
-| Servers it's in, and each server's persona, behavior, channels and access rules | The [update channel](#console-settings) |
-| Memory, member profiles, knowledge base and glossary | The data folder, where each bot you add gets a subfolder (see [Hosting & your data](#hosting--your-data)) |
-| [API keys](#api-keys) for Gemini, Cloudflare and UEX | The local sign-in address the setup wizard shows |
-| [Tool PIN](#console-settings) and console sign-ins | |
-| [Web link](#remote-access) and Tailscale device name | |
-| Where it runs: this computer or a server | |
-
-Two bots can use the same Gemini key, but Google's daily limits are counted per Google Cloud project, so they share one allowance. With billing on they share one bill, and each bot's budget counts only what that bot spends. See [Usage & rate limits](#usage--rate-limits).
+Bot management controls appear only in the desktop app on the computer running Olisar. A console opened over a [web link](#remote-access), or on a [server](#host-on-a-server), doesn't show them.
 
 #### Add a bot
 
 Each bot needs its own application in the [Discord Developer Portal](https://discord.com/developers/applications). One Discord account can create several applications, so you don't need a second account. See [Create your Discord application](#create-your-discord-application).
 
 1. Open **Settings > Bots** and press **Add a bot**. With two or more bots, you can also open the bot switcher at the top of the sidebar and choose **Add a bot**.
-2. Type a name for the bot and press **Add bot**. The name is only a label in Olisar; it doesn't change anything in Discord.
-3. The console switches to the new bot and opens its [setup wizard](#first-run-setup-wizard). Go through it with the new application's token and client secret.
+2. Enter a name and press **Add bot**. This name is only a label inside Olisar and doesn't change the bot's name in Discord.
+3. Finish the [setup wizard](#first-run-setup-wizard) with the new application's token and client secret.
 
-On the wizard's sign-in step, register the redirect URL it shows. On this computer it's the same address for every bot. The wizard also suggests a Tailscale device name based on the bot's name, so each bot's web link gets its own address.
+On the wizard's sign-in step, register the redirect URL it displays. On this computer, every bot uses the same local address. The wizard also suggests a Tailscale device name based on the bot's name so each web link gets its own address.
 
 > [!WARNING]
 > **Give each bot its own Discord application**
-> Don't set up two bots with the same token, and don't run the same bot here and on a server at once. Olisar doesn't check for this, and both copies would connect to Discord at the same time, each with its own memory and settings.
+> Never reuse the same bot token across two bots, and never run the same bot on this computer and on a server at once. Olisar doesn't check for this. Both copies would connect to Discord at the same time with separate memory and settings.
 
 
 #### Switch between bots
 
-With two or more bots, the top of the sidebar shows the bot you're looking at and its status. Open it to pick another bot, add one, or choose **Manage bots** to open **Settings > Bots**. The setup, sign-in and server panel screens show the same menu in their top-left corner, so a bot you haven't finished setting up never strands you.
+Once you have two or more bots, the bot switcher appears at the top of the sidebar showing the current bot and its status. Open it to pick another bot, choose **Add a bot**, or choose **Manage bots** to open **Settings > Bots**. The setup, sign-in and server panel screens show the same switcher in the top-left corner so an unfinished bot never traps you.
 
-Each bot keeps its own sign-in. The first time you open a bot, you sign in to it with Discord; after that, switching back doesn't ask again.
+Switching changes which bot is on screen; it doesn't stop or restart any bot. Each bot keeps its own Discord sign-in, so after signing in to a bot once you can switch back without signing in again.
 
-The bot on screen is one choice for every console open on this computer. If you switch in the app window, a browser tab that was showing another bot reloads onto the new one. Admins who reach a bot over its web link always land on that bot, whichever one you're looking at.
+The selected bot applies to every console open on this computer. Switching in the app window reloads any local browser tab onto the new bot. Admins opening a bot's web link always reach that bot, whichever one you have open.
 
-When the app starts, it opens on the bot marked **Open on launch**.
+When the app starts, it opens the bot marked **Open on launch**.
 
 #### Manage bots
 
-**Settings > Bots** lists every bot with these controls. They stay in the same place on every row, and a control that doesn't apply to a bot is greyed out.
+**Settings > Bots** lists every bot with the same controls in the same order on every row. Controls that don't apply to a bot are greyed out.
 
 | Control | What it does |
 | --- | --- |
-| **Open** | Shows this bot in the console. Not available for the bot you're already on, which is marked **Current**. |
-| **Retry** | Takes the place of **Open** for a bot that couldn't start, and starts it again now. |
-| Star (**Open on launch**) | Makes this the bot the app opens on when it starts. A filled star marks the current choice. |
-| Pencil (**Rename**) | Changes the bot's name in Olisar. Its name in Discord stays the same. |
-| **Move / change hosting** | Moves the bot between this computer and a server, or to another server. See [Host on a server](#host-on-a-server). Only for a bot that's running and set up. |
-| Eraser (**Reset configuration**) | Clears the bot's Discord credentials, API keys, hosting and remote access, and takes it offline, so you can set it up again. Its persona, memory, knowledge and settings stay. |
-| **Delete** | Stops the bot and permanently deletes everything this app stores for it, including its token, settings and memory. |
+| **Open** | Shows this bot in the console. Unavailable on the bot you're already viewing, marked **Current** |
+| **Retry** | Replaces **Open** when a bot couldn't start, and starts it again right away |
+| Star (**Open on launch**) | Picks which bot opens when the app starts. A filled star marks the current default |
+| Pencil (**Rename**) | Changes the bot's label in Olisar without changing its Discord name |
+| **Move / change hosting** | Moves a running, configured bot between this computer and a server, or to another server. See [Host on a server](#host-on-a-server) |
+| Eraser (**Reset configuration**) | Clears Discord credentials, API keys, hosting and remote access, and takes the bot offline so you can set it up again. Keeps persona, memory, knowledge and settings |
+| **Delete** | Stops the bot and permanently erases everything this app stores for it, including its token, settings and memory |
 
-Reset and Delete both ask you to type the bot's name to confirm, and neither can be undone. You can't delete the bot you're looking at or your only bot. For a bot that runs on a server, Reset and Delete only affect this app: the server keeps running until you stop it there.
+> [!WARNING]
+> **Reset and Delete can't be undone**
+> Both ask you to type the bot's name to confirm. You can't delete the bot you're viewing or your only bot. For a bot running on a server, Reset and Delete affect only this desktop app; the server keeps running until you stop or remove it there.
+
+
+#### How bots run side by side
+
+Every bot runs online at once in its own process. If one bot crashes or is busy, the others keep working, and no bot can read another's settings or keys.
+
+| Each bot has its own | Shared by every bot on the install |
+| --- | --- |
+| Discord application, token and client secret | Desktop app and its version |
+| Servers it's in, plus each server's persona, behavior, channels and access rules | [Update channel](#console-settings) |
+| Memory, member profiles, knowledge base and glossary | Data folder, with a subfolder for each added bot (see [Hosting & your data](#hosting--your-data)) |
+| [API keys](#api-keys) for Gemini, Cloudflare and UEX | Local sign-in address shown in the setup wizard |
+| [Tool PIN](#console-settings) and console sign-ins | |
+| [Web link](#remote-access) and Tailscale device name | |
+| Hosting location: this computer or a server | |
+
+Two bots can share one Gemini API key, but Google counts daily limits per Google Cloud project, so they share one allowance. With billing on, they share one bill, while each bot's monthly budget tracks only what that bot spends. See [Usage & rate limits](#usage--rate-limits).
 
 #### Bot status
 
-The switcher and **Settings > Bots** show where each bot stands. A healthy bot shows no status in the list.
+The switcher and **Settings > Bots** show a status badge when a bot needs attention. A healthy bot shows no status in the list.
 
 | Status | Means |
 | --- | --- |
 | Online | Connected to Discord |
 | Connecting… | Started and signing in to Discord |
-| Starting… | Its process is starting up |
-| Not set up | Its setup wizard hasn't been finished |
-| On a server | It runs on a server. Hover its name to see which one. |
+| Starting… | Process is starting up |
+| Not set up | Setup wizard isn't finished |
+| On a server | Runs on a server. Hover its name to see which one |
 | Offline | Powered off from the console |
-| Can't connect | Discord refused it, usually because an intent is off or the token was reset. See [Troubleshooting](#troubleshooting). |
-| Couldn't start | Its process failed to start three times in a row |
+| Can't connect | Discord refused it, usually because an intent is off or the token was reset. See [Troubleshooting](#troubleshooting) |
+| Couldn't start | Process failed to start 3 times in a row |
 
-#### A bot couldn't start
+##### A bot couldn't start
 
-Olisar restarts a bot whose process exits: right away if it had been running for five minutes, otherwise after a wait that grows with each failure. After three failed starts in a row, the bot shows **Couldn't start**, and opening it shows the last lines it printed with a **Try again** button. Your other bots keep running. If it keeps failing, send those lines with a bug report from **Settings > Feedback**.
+If a bot's process exits after running for at least 5 minutes, Olisar restarts it right away. If it exits sooner, Olisar waits longer after each crash. After 3 failed starts in a row, the status changes to **Couldn't start**. Opening the bot shows its last output lines and a **Try again** button while your other bots keep running. If it keeps failing, send those lines in a bug report from **Settings > Feedback**.
 
 ### Hosting & your data
 
-Olisar runs on a computer you control: the Mac or PC running the desktop app, a Linux cloud server, or a machine you own. Whichever you pick, that machine runs the bot, serves the console and keeps all of its data. There's no Olisar cloud service holding your bot.
+Olisar runs on a computer you control, not on an Olisar cloud service. Whichever machine you pick runs the bot, serves its console and stores all of its data.
 
-#### Where Olisar runs
+#### Choose where Olisar runs
 
-You pick one of four ways in the first step of the [setup wizard](#first-run-setup-wizard). Each bot on an install makes its own choice.
+You choose one of four options on the first step of the [setup wizard](#first-run-setup-wizard). Each bot makes its own choice.
 
-| | On this computer | Shared over Tailscale | On a cloud server | On your own server |
+| Wizard option | Runs on | Online with this computer off | Remote console | What else you need |
 | --- | --- | --- | --- | --- |
-| Wizard option | **Local unshared hosting** | **Local shared hosting** | **Cloud server hosting** | **Your own server** |
-| Where the bot runs | This computer | This computer | A Linux cloud VM | A Linux, macOS or Windows machine you own |
-| Online while this computer is off or asleep | No | No | Yes | Yes, while that machine stays on |
-| Where admins open the console | Only on this computer | Anywhere, at a `…ts.net` web link | Anywhere, at the server's `…ts.net` web link | Anywhere, at the server's `…ts.net` web link |
-| What you need besides the app | Nothing | A free Tailscale account | A Linux VM (free on Oracle Cloud) and a free Tailscale account | An always-on machine reachable over SSH and a free Tailscale account |
-| [Member portal](#member-portal) and **Report this** links | Not available | Available | Available | Available |
+| **Local unshared hosting** | This computer | No | No (this computer only) | Nothing |
+| **Local shared hosting** | This computer | No | Yes, at a `…ts.net` web link | A free Tailscale account |
+| **Cloud server hosting** | A Linux cloud virtual machine (VM) | Yes | Yes, at a `…ts.net` web link | A Linux VM (free on Oracle Cloud) and a free Tailscale account |
+| **Your own server** | A Linux, macOS or Windows machine you own | Yes, while that machine stays on | Yes, at a `…ts.net` web link | An always-on machine reachable over SSH and a free Tailscale account |
 
-You can change your mind later. Turn the web link on or off for a bot on this computer under **Settings > Remote access** (see [Remote access](#remote-access)), and move a bot between this computer and a server with **Move / change hosting** under **Settings > Bots** (see [Host on a server](#host-on-a-server)).
+The [member portal](#member-portal) and the **Report this** button on blank replies need a web link, so **Local unshared hosting** has neither.
 
-#### The menu-bar app
-
-On a Mac, Olisar lives in the menu bar; on Windows, in the system tray. Closing the console window doesn't stop anything: every bot keeps running, and the icon stays. Its menu has these items.
-
-| Item | What it does |
-| --- | --- |
-| **Open Dashboard** | Opens the console window |
-| Backend status | Shows **Backend: online** once Olisar is running |
-| **Remote:** and the address | Shows the web link while remote access is on |
-| **Enable remote access** / **Disable remote access** | Turns the web link on or off for the bot on screen. Appears once remote access has been set up. |
-| **Refresh status** | Reads the status lines again |
-| **Install update & restart**, **Download update** or **Check for Updates…** | Installs or downloads a newer version, or checks for one. See [Console settings](#console-settings). |
-| **Quit Olisar** | Stops every bot on this computer and closes the app |
-
-Bots on this computer are online only while Olisar is running and the computer is awake. Olisar doesn't keep the computer awake and doesn't open itself at login, so set the computer not to sleep and open Olisar again after a restart. Bots hosted on a server don't depend on this computer at all.
-
-To hide the icon, turn off **Show in the menu bar** under **Settings > Desktop app**. Opening Olisar again brings the window back.
-
-#### Where your data lives
-
-Everything a bot knows is stored in its database: its Discord token and API keys, every server's settings, memory, member profiles, the search index and the knowledge base. Uploaded knowledge-base files sit next to it.
-
-| Where Olisar runs | Data folder |
-| --- | --- |
-| Desktop app on macOS | `~/Library/Application Support/Olisar` |
-| Desktop app on Windows | `%APPDATA%\Olisar` |
-| Linux server (cloud or your own) | A Docker volume on the server, one per bot. The bot's credentials are in the `.env` file in its folder, `~/olisar` for the first bot. |
-| macOS own server | `~/olisar/data` (or `~/olisar-<id>/data` for further bots). Credentials are in `.env` and logs are in `logs` inside the bot's folder. |
-| Windows own server | `%USERPROFILE%\olisar\data` (or `%USERPROFILE%\olisar-<id>\data` for further bots). Credentials are in `.env` and logs are in `logs` inside the bot's folder. |
-
-In the desktop app's folder, the first bot's database is `olisar.db`, and each bot you add gets a folder of its own under `profiles`. Before a new version changes a database, Olisar copies it to `olisar.db.pre-<version>` beside it and keeps the two most recent copies. Moving a bot leaves its old copy behind as a backup too.
-
-To back up a bot on your computer, quit Olisar from the menu-bar icon first, then copy the whole folder.
-
-> [!WARNING]
-> **The data folder holds your secrets**
-> Bot tokens and API keys are stored in the folder unencrypted, so anyone with a copy can run your bots. Keep backups somewhere private.
-
-
-What Olisar stores about members, and what it sends to Google to reply, is on [Privacy & data](#privacy--data).
-
-#### The operator and admins
-
-The *operator* is the person who runs Olisar, recognized by owning the bot's Discord application. Everyone else who manages it is an *admin*: anyone with **Manage Server** on a server Olisar is in. Admins don't install anything; they sign in to the console with their own Discord account.
-
-| | Operator | Admin |
-| --- | --- | --- |
-| Who | The owner of the bot's Discord application, or a member of its Developer Portal team (except read-only members). On a server, also any Discord user ID listed in `ADMIN_ALLOWLIST` in its `.env` file. | Anyone with **Manage Server** on a server Olisar is in, once the operator has [approved](#servers) that server |
-| Servers they see | Every server the bot is in | Only the servers where they have **Manage Server** |
-| Only they can | Approve new servers, use the API keys tab, power the bot off and on from the sidebar drawer, set the [tool PIN](#console-settings), read **Logs** and **Activity**, change the update channel, and write or import [extensions](#extensions) | |
-
-The sidebar drawer shows which you are: **Allowlisted admin** for the operator, **Manage-server admin** for everyone else.
-
-Olisar checks this again while you work. Losing **Manage Server** in Discord removes that server from your console on your next action, and losing it everywhere signs you out. An operator removed from the application's team loses operator access within five minutes. While the bot is powered off, Olisar can't check, so other admins have to sign in again every five minutes. A sign-in otherwise lasts 14 days.
+You can switch later. Turn the web link on or off for a bot on this computer under **Settings > Remote access** (see [Remote access](#remote-access)). Move a bot between this computer and a server with **Move / change hosting** under **Settings > Bots** (see [Host on a server](#host-on-a-server)).
 
 #### Sign in to the console
 
-On the computer running the desktop app, open the window and press **Continue with Discord**. Your browser opens on Discord's sign-in page; finish there, then come back to the app.
+On the computer running the desktop app, open the Olisar window and press **Continue with Discord**. Your browser opens Discord's sign-in page. Finish there, then return to the app.
 
-From anywhere else, open the bot's web link, either from [remote access](#remote-access) or from a [server](#host-on-a-server), and press **Continue with Discord**. An account that isn't the operator or an admin sees **Access denied**, unless the [member portal](#member-portal) is open on one of its servers, in which case it lands there instead.
+From any other device, open the bot's web link (from [remote access](#remote-access) or a [server](#host-on-a-server)) and press **Continue with Discord**. Anyone who isn't the operator or an admin gets **Access denied**, unless the [member portal](#member-portal) is open on one of their servers, in which case the portal opens instead.
+
+#### The operator and admins
+
+The *operator* is the person who runs Olisar, identified by owning the bot's Discord application. Everyone else who manages it is an *admin*. Admins don't install anything; they sign in to the console with Discord.
+
+| | Operator | Admin |
+| --- | --- | --- |
+| Who | Owner of the bot's Discord application, or a non-read-only member of its Developer Portal team. On a server, also any Discord user ID listed in `ADMIN_ALLOWLIST` in `.env` | Anyone with **Manage Server** on a server Olisar is in, once the operator has [approved](#servers) that server |
+| Servers shown | Every server the bot is in | Only approved servers where they have **Manage Server** |
+| Exclusive actions | Approve new servers, use API keys, power the bot off and on in the sidebar drawer, set the [tool PIN](#console-settings), read **Logs** and **Activity**, change the update channel, and write or import [extensions](#extensions) | None |
+
+The drawer at the bottom of the sidebar shows your role: **Allowlisted admin** for the operator, or **Manage-server admin** for other admins.
+
+Olisar re-checks permissions while you work. Losing **Manage Server** in Discord removes that server on your next action, and losing it everywhere signs you out. Leaving the application's Developer Portal team removes operator access within 5 minutes.
+
+A normal sign-in lasts 14 days. While the bot is powered off, Olisar can't verify Discord permissions, so admins other than the operator must sign in again every 5 minutes.
+
+#### The menu-bar app
+
+On macOS, Olisar runs in the menu bar; on Windows, in the system tray. Closing the console window leaves every bot running and keeps the icon visible.
+
+| Menu item | What it does |
+| --- | --- |
+| **Open Dashboard** | Opens the console window |
+| **Backend: online** | Shows that Olisar's backend is running |
+| **Remote:** and the address | Shows the web link while remote access is on |
+| **Enable remote access** / **Disable remote access** | Turns the web link on or off for the bot on screen. Shown after remote access is set up |
+| **Refresh status** | Checks the status lines again |
+| **Install update & restart**, **Download update** or **Check for Updates…** | Installs or downloads a newer release, or checks for one. See [Console settings](#console-settings) |
+| **Quit Olisar** | Stops every bot on this computer and closes the app |
+
+Bots on this computer stay online only while Olisar is running and the computer is awake. Olisar doesn't keep this computer awake and doesn't open at login, so set the computer not to sleep and reopen Olisar after restarts. Bots hosted on a server don't depend on this computer.
+
+To hide the icon, turn off **Show in the menu bar** under **Settings > Desktop app**. Opening Olisar again brings the window back.
+
+#### Where your data is stored
+
+Everything a bot knows is stored in its database: its Discord token, API keys, every server's settings, memory, member profiles, search index and knowledge base. Uploaded knowledge-base files sit next to the database.
+
+| Where Olisar runs | Data location |
+| --- | --- |
+| Desktop app on macOS | `~/Library/Application Support/Olisar` |
+| Desktop app on Windows | `%APPDATA%\Olisar` |
+| Linux server (cloud or your own) | A Docker volume per bot. Credentials are in `.env` inside the bot's folder (`~/olisar` for the first bot) |
+| macOS own server | `~/olisar/data` (or `~/olisar-<id>/data` for extra bots). Credentials are in `.env` and logs are in `logs` |
+| Windows own server | `%USERPROFILE%\olisar\data` (or `%USERPROFILE%\olisar-<id>\data` for extra bots). Credentials are in `.env` and logs are in `logs` |
+
+In the desktop app's folder, the first bot's database is `olisar.db`, and each extra bot gets its own subfolder under `profiles`. Before a new version updates a database, Olisar copies it to `olisar.db.pre-<version>` beside it and keeps the two newest copies. Moving a bot also leaves its old copy behind as a backup.
+
+To back up a bot on your computer, choose **Quit Olisar** from the menu-bar icon first, then copy the whole data folder.
+
+> [!WARNING]
+> **The data folder holds your secrets**
+> Bot tokens and API keys are stored unencrypted in this folder. Anyone with a copy can run your bots, so keep backups somewhere private.
+
+
+For what Olisar stores about members and sends to Google, see [Privacy & data](#privacy--data).
 
 ### Host on a server
 
-Hosting a bot on a server keeps it online around the clock, even when your computer is off. You can run Olisar on a cloud server (a Linux VM from a provider such as Oracle Cloud) or on a machine you own, such as a home server or another computer that stays on. The server runs the same Olisar as the desktop app, and its console gets a public `https://…ts.net` address that you and your admins sign in to with Discord.
+Hosting Olisar on a server keeps your bot online around the clock, even when your computer is off. The server runs the same Olisar as the desktop app and serves its console at a public `https://…ts.net` address that you and your admins sign in to with Discord.
 
-The desktop app installs and manages Olisar over SSH. On Linux, you can also set it up from a terminal on the server without the desktop app.
+The desktop app installs and manages the server over *SSH* (a secure remote connection). On Linux, you can also set up a server from a terminal without the desktop app.
 
-#### Requirements
+#### Choose a cloud server or your own server
 
-Every server needs these accounts and keys:
+| Option | Pick this if | Setup guide |
+| --- | --- | --- |
+| Cloud server | You want a Linux virtual machine (VM) from a provider such as Oracle Cloud (which has a free tier) and don't leave a home computer on all day | [Set up a cloud server](#set-up-a-cloud-server) |
+| Your own server | You have a Linux, macOS or Windows machine that stays on, such as a home server or spare PC, and want data on your own hardware | [Set up your own server](#set-up-your-own-server) |
+
+#### Accounts and keys every server needs
+
+Before following either setup guide, gather these three items:
 
 - Your Discord application's bot token and client secret. See [Create your Discord application](#create-your-discord-application).
 - A Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey). A server can't start without one.
-- A free [Tailscale account](https://login.tailscale.com/start) and a reusable auth key from [Settings > Keys](https://login.tailscale.com/admin/settings/keys). Tailscale gives the console its `https://…ts.net` address, with no domain, public IP or open router ports needed. The first time, Tailscale may ask you to turn on Funnel for your tailnet; see [Remote access](#remote-access).
-
-The machine itself depends on where you host:
-
-| Server kind | Requirements |
-| --- | --- |
-| Cloud server | A 64-bit Linux VM (Intel, AMD or Arm) with a public IP reachable over SSH, and a login user (usually `ubuntu`) that can run `sudo` without a password. [Oracle Cloud's Always Free](https://www.oracle.com/cloud/free/) Arm VM costs nothing. |
-| Your own server (Linux) | A 64-bit Intel, AMD or Arm machine that stays on, reachable over SSH from the computer running the desktop app, with `bash`, at least 2 GB free where Docker stores its data (1 GB if another Olisar bot already runs there), and an account that can use Docker or `sudo`. 32-bit systems (including 32-bit Raspberry Pi OS) and Podman posing as `docker` (`podman-docker`) aren't supported. |
-| Your own server (macOS) | macOS 13 or later (Apple silicon or Intel), **Remote Login** turned on under **System Settings > General > Sharing**, at least 2 GB free (1 GB if an Olisar bot already runs there), and an administrator account's password once, the first time a bot is put in that account. Later bots and updates in that account don't need it. Doesn't use Docker. |
-| Your own server (Windows) | 64-bit Windows 10 version 1809 or later, or Windows Server 2019 or later (Windows 11 on Arm), the **OpenSSH Server** optional feature installed and running, at least 2 GB free (1 GB if an Olisar bot already runs there), and an administrator account the first time. Doesn't use Docker or WSL. |
-
-#### Host on your own server
-
-1. In the [setup wizard](#first-run-setup-wizard), choose **Your own server** and go through the steps. For another bot on an install that already has one, add it first under **Settings > Bots** (see [Running multiple bots](#running-multiple-bots)).
-2. On a Mac or Windows PC, turn on SSH first (the deploy step includes a short reminder under **On a Mac or Windows PC, turn on SSH first**).
-3. Enter the server's **Address**, **User** and **Port** (default `22`). You can also paste `user@host:port` or `ssh://user@host:port` into **Address**, and Olisar splits it across the three fields.
-4. Under **How Olisar signs in**, choose **Password** and enter the account's password (used once to add Olisar's SSH key and set up the server, and not saved), or choose **SSH key**, pick **Mac or Linux** or **Windows** under **Server's system**, and run the shown command in a terminal on this computer (or press **Copy only the key** and add it yourself).
-5. Press **Check connection** to verify SSH access, inspect the machine and see what Olisar will change.
-6. Paste your Tailscale auth key into **Tailscale auth key** and press **Deploy to server**. Keep the window open while Olisar installs and starts the newest release on your [update channel](#console-settings); a bot gets up to 7 minutes to start before a deploy counts as failed.
-7. When the deploy finishes, the window becomes the server panel. Add the **Redirect URL** it shows under **Redirects** on your application's **OAuth2** page in the [Discord Developer Portal](https://discord.com/developers/applications) and press **Save Changes**. The panel ticks it off once Discord lists it.
-8. Press **Open console** and sign in with Discord.
-
-#### Server address and local network access
-
-**Address** accepts a LAN IP (such as `192.168.1.20`), a `.local` name, a domain name, or a Tailscale address (`100.x.y.z` or `*.ts.net`).
-
-A LAN IP or `.local` name only works while the computer running the desktop app is on the same network. Away from that network, the server panel shows **Unreachable** while the bot keeps running on the server. Using the server's Tailscale address keeps the panel connected from any network.
-
-On macOS, the first time Olisar connects to a LAN address, macOS asks whether Olisar may find devices on local networks. Allow it. If you declined, turn Olisar on under **System Settings > Privacy & Security > Local Network**.
-
-#### Check connection and what Olisar changes
-
-Pressing **Check connection** signs in over SSH and reports **Connected** with the server's OS, architecture, Docker version (on Linux) and free space, plus a line stating what deploying will change on the machine. On a laptop it also notes that closing the lid still puts the machine to sleep, and on a Mac with FileVault on it notes that the bot waits for someone to unlock the Mac after a restart. If you entered a password and Olisar's SSH key isn't on the server yet, checking adds the key so later checks and deploys don't ask for the password again. Nothing else changes until you press **Deploy to server**.
-
-On Linux, deploying makes these changes:
-
-- Adds Olisar's SSH public key (comment `olisar-app`) to `~/.ssh/authorized_keys`.
-- Installs Docker with Docker's official script (`https://get.docker.com`) if Docker is absent, installs the Docker Compose plugin if it's missing, and enables and starts the Docker service. On Linux distributions the script doesn't support, Olisar stops and tells you to install Docker yourself, showing the command when it knows your package manager.
-- Adds the login account to the `docker` group only when the account can't already run Docker and `sudo` asks for a password (or isn't installed). When passwordless `sudo` works, Olisar uses `sudo` instead. Membership in the `docker` group gives that account root-level control of the server, and Olisar notes this before deploying.
-- Stores all bot files in `~/olisar` (or `~/olisar-<id>` if another bot or an unrelated `~/olisar` folder already exists) and keeps its data in a Docker volume. Other containers, images and volumes on the machine aren't touched.
-
-To set up a Linux server without giving Olisar your `sudo` password, choose **SSH key** under **How Olisar signs in**, run the shown command to add the key, and press **Check connection**. Olisar shows the exact setup command under **Or run on the server**; run it on the server yourself, then press **Check connection** again.
-
-On macOS and Windows, deploying runs Olisar directly without Docker or WSL and makes these changes:
-
-- Adds Olisar's SSH public key (comment `olisar-app`). On macOS it goes into `~/.ssh/authorized_keys`. On Windows it goes into `C:\ProgramData\ssh\administrators_authorized_keys` for an administrator account (Windows reads one file for every administrator, so the key works for each administrator account on that PC) or `%USERPROFILE%\.ssh\authorized_keys` otherwise.
-- Downloads Olisar's release from GitHub into the bot's folder (`~/olisar` on macOS, `%USERPROFILE%\olisar` on Windows, or `olisar-<id>` for further bots), keeping the current release and the one before it. Data stays in `data`, credentials in `.env`, and logs in `logs` inside that folder.
-- Adds one startup service per account that starts every Olisar bot in that account when the computer starts, before anyone signs in, and restarts a bot that quits. On macOS it installs `/Library/LaunchDaemons/com.olisar.server.<user>.plist`, which runs `~/.olisar-server/supervise.sh` (macOS may list it under **System Settings > General > Login Items & Extensions**; leave it on). On Windows it creates a scheduled task named `Olisar server (<user>)`, which runs `%USERPROFILE%\.olisar-server\supervise.ps1`. The bot itself runs as that account without administrator rights.
-- Keeps the computer from going to sleep while a bot is on. Closing a laptop's lid still puts it to sleep, and the bot stops until it's opened. With FileVault on, a Mac that restarts waits for someone to unlock it, and the bot starts after that.
-- Opens no ports. The console listens on that computer only and is reached through Tailscale.
-
-#### Host on a cloud server
-
-1. In the [setup wizard](#first-run-setup-wizard), choose **Cloud server hosting** and go through the steps. For another bot on an install that already has one, add it first under **Settings > Bots** (see [Running multiple bots](#running-multiple-bots)).
-2. On the deploy step, copy the SSH public key it shows. The matching private key never leaves your computer.
-3. Create the VM and give it that key, following the Oracle Cloud steps below or another provider's SSH keys box.
-4. Paste the VM's public IP into **VM public IP address**. If the VM uses a user other than `ubuntu` or a port other than `22`, open **User and port** to change them.
-5. Paste your Tailscale auth key into **Tailscale auth key** and press **Deploy to server**. Keep the window open for a few minutes while Olisar installs Docker if needed, writes the bot's configuration, and starts the newest release on your [update channel](#console-settings).
-6. When the deploy finishes, the window becomes the server panel. Add the **Redirect URL** it shows under **Redirects** on your application's **OAuth2** page in the [Discord Developer Portal](https://discord.com/developers/applications) and press **Save Changes**. The panel ticks it off once Discord lists it.
-7. Press **Open console** and sign in with Discord.
-
-If a deploy fails, the step shows the error and the install log, with a button to send both to the Olisar team.
-
-#### Create a free VM on Oracle Cloud
-
-Oracle Cloud's Always Free tier includes an Arm VM (the `VM.Standard.A1.Flex` shape) that runs Olisar at no cost. Signing up asks for two things worth knowing first:
-
-- A credit or debit card, to verify your identity. Oracle doesn't charge it for Always Free resources unless you upgrade your account, though it may place a small temporary hold.
-- A home region. You pick it at sign-up and can't change it later, and Always Free servers can only be created there, so choose one near you.
-
-Then create the VM:
-
-1. Sign up at [oracle.com/cloud/free](https://www.oracle.com/cloud/free/) and sign in to the Oracle Cloud console.
-2. Open the navigation menu, go to **Compute > Instances**, and press **Create instance**.
-3. Under **Image and shape**, change the image to **Canonical Ubuntu** and the shape to **VM.Standard.A1.Flex** (under **Ampere**). Keep 1 OCPU and 6 GB of memory, which stays inside the Always Free allowance.
-4. Under **Networking**, keep a public subnet and set **Assign a public IPv4 address** to **Yes**.
-5. Under **Add SSH keys**, choose **Paste public keys** and paste the key from Olisar's deploy step.
-6. Press **Create**.
-7. When the instance is running, copy its **Public IP address** from the instance's details page.
-
-If Oracle says it's out of host capacity, it has no free Arm servers left in that availability domain for now. Pick a different availability domain, or wait a while and try again.
-
-> [!NOTE]
-> **Oracle can reclaim idle free servers**
-> Oracle may reclaim an Always Free instance whose CPU, network and memory use all stay under 20% for 7 days. A quiet bot can look idle by that measure. See Oracle's [Always Free resources](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm) page for the current rules.
-
-
-#### Use another cloud provider
-
-Any cloud provider works if the VM meets the cloud server requirements above. Paste the key from the deploy step into the provider's SSH keys box when creating the VM, or add it on its own line to `~/.ssh/authorized_keys` on an existing VM. If the VM uses a login user other than `ubuntu` or a port other than `22`, open **User and port** before deploying.
+- A free [Tailscale account](https://login.tailscale.com/start) and a reusable auth key from [Settings > Keys](https://login.tailscale.com/admin/settings/keys). Tailscale gives the console its `https://…ts.net` address with no domain, public IP or open router ports. Tailscale may ask you to turn on Funnel for your tailnet the first time (see [Remote access](#remote-access)).
 
 #### The server panel
 
-Once a bot runs on a server, opening it in the desktop app shows its server panel, **Your Olisar server**, instead of the console. It reads the server's state over SSH every 15 seconds. You don't need to keep the desktop app open: the bot runs on the server either way. Open the app now and then so it can update the server.
+Once a bot runs on a server, opening it in the desktop app shows **Your Olisar server** instead of the console. The panel checks the server over SSH every 15 seconds. You don't need to keep the desktop app open, though opening it now and then lets it update your server.
 
 | Status | Means |
 | --- | --- |
 | Running | The server is up and passing its health check |
-| Starting… | The server is starting |
+| Starting… | The server is starting up |
 | Updating… | The app is moving the server to a new release |
-| Powered down | The bot was powered off from its console, but the server is up. Press **Turn on**. |
-| Stopped | The server was stopped. Press **Start server**. |
-| Unhealthy | The server is running but failing its health check. Check **Settings > Logs**. |
-| Unreachable | The app can't reach the server over SSH. On a LAN address, this can mean your computer is on another network while the bot is still running. The panel keeps trying; if the address changed, use **Reconnect**. |
+| Powered down | The bot was powered off from its console, while the server is still up. Press **Turn on** |
+| Stopped | The server was stopped. Press **Start server** |
+| Unhealthy | The server is running but failing its health check. Check **Settings > Logs** |
+| Unreachable | The app can't reach the server over SSH. On a local network address, your computer may be on another network while the bot keeps running. Use **Reconnect** if the address changed |
 
-Below the status are the console's address, **Server** (the address, with port if it isn't 22), the version it runs and its uptime. **Open console** opens the console in your browser, and **Stop server** or **Start server** stops or starts the bot on the server. The **More** menu holds **Reconnect**.
+Below the status are the console's address, **Server** (the address, plus port if it isn't `22`), the running version and uptime. **Open console** opens the console in your browser, **Stop server** or **Start server** stops or starts the bot on the server, and the **More** menu holds **Reconnect**.
 
-When the server is running and Discord lists its redirect, the panel shrinks into the top-left corner, and the window fills with what the bot has been doing: who it answered, who joined, what it learned and the sources it read. Select one to read it in full. Anything that needs your attention brings the full panel back, including these.
+Once the server is running and Discord lists its redirect URL, the panel shrinks into the top-left corner. The window then shows recent bot activity, including who it answered, who joined, what it learned and the sources it read. Select any item to read it in full.
+
+Anything that needs attention brings the full panel back:
 
 | The panel says | What to do |
 | --- | --- |
-| Discord refuses the bot because an intent is off | Press **Turn on and restart**. If Discord won't let Olisar turn it on itself, the panel links to the switch in the Developer Portal. |
-| Your console can't be reached | Tailscale refused the auth key, most often because it expired or was already used. Paste a new key and press **Use key**. |
-| **Redirect URL** | Discord doesn't list the console's sign-in address yet. Register it under **OAuth2 > Redirects** in the Developer Portal. |
+| Discord refuses the bot because an intent is off | Press **Turn on and restart**. If Discord won't let Olisar turn it on, follow the link to the Developer Portal |
+| Your console can't be reached | Tailscale refused the auth key, usually because it expired or was already used. Paste a new key and press **Use key** |
+| **Redirect URL** | Discord doesn't list the console's sign-in address yet. Add it under **OAuth2 > Redirects** in the Developer Portal |
 
-**Settings** from the panel includes **Logs**, which shows the server's logs, and **Remote access**, where you can rename the server's Tailscale device to change its address (see [Remote access](#remote-access)).
+**Settings** on the panel includes **Logs** (the server's logs) and **Remote access**, where you can rename the server's Tailscale device to change its address (see [Remote access](#remote-access)).
+
+#### Updates
+
+The desktop app keeps each server on the same release as the app. Whenever the app starts on a newer version than a server, it updates the server to the newest release on your [update channel](#console-settings). Both the server panel and the sidebar drawer in the server's console show **Updating…**, and the console is briefly unreachable while restarting.
+
+A bot has up to 7 minutes to pass its health check. If the new release doesn't come up in time, the server rolls back to the previous version and the panel shows a **Report it** link. Your data is kept either way. A stopped server receives the update while staying stopped, and runs the new version the next time you press **Start server**.
+
+Servers follow the desktop app's channel, so on **Beta** they run beta builds too. Switching back to **Stable** never downgrades a server; it stays on its beta until a newer stable release ships.
+
+There's no update button in the panel, and a server's own console can't install updates. To update a Linux server without the desktop app, run this in the bot's folder (`~/olisar` or `~/olisar-<id>`):
+
+```bash
+cd ~/olisar && ./olisar-update.sh
+```
+
+This installs the newest stable release, checks that it starts healthy, rolls back if it doesn't, and never downgrades. Add `--tag` (for example, `--tag v2.1.beta-1`) to install a specific release, and `--force` to allow an older one. On a server with several bots, run it inside each bot's folder.
+
+#### Connect the desktop app to an existing server
+
+Connecting adopts a server that already runs Olisar without reinstalling anything or changing its persona, memory or settings. Use this after reinstalling the desktop app, switching computers, setting up from a terminal, or changing the server's address.
+
+1. Press **Connect to existing server** on the first step of the setup wizard. For a bot that's already set up, choose **Reconnect** in the server panel's **More** menu instead.
+2. Enter the server's **Address**, **User** and **Port**.
+3. If this app hasn't connected before, open **How Olisar signs in** to enter the **Password** once or add the app's **SSH key**. On **Reconnect**, this section stays folded until you open it or the server asks for a password. Press **Check connection** first if you want to test access.
+4. Press **Connect** (or **Reconnect**).
+5. If the server runs more than one bot, choose the right one under **Which bot is this?** and press **Connect** (or **Reconnect**) again.
+
+#### Move a bot to or from a server
+
+1. Open **Settings > Bots** and press **Move / change hosting** on the bot's row.
+2. Under **Move to**, choose **This computer**, a server another bot runs on, **A cloud server** or **Your own server**.
+3. Enter the server's details (**VM public IP address** and **User and port** for **A cloud server**, or **Address**, **User**, **Port** and **How Olisar signs in** for **Your own server**).
+4. Press **Move bot** and keep the window open for a few minutes.
+
+The bot's persona, memory, knowledge and uploaded files move with it. The old copy stays behind as a backup. A bot moved off your computer leaves its old database in the data folder, and a server you move off is stopped rather than deleted.
+
+A bot moved to your computer starts with remote access off; turn it on under **Settings > Remote access**. A bot moved to a server that never had remote access has no Tailscale key yet, so the server panel asks for one.
+
+> [!WARNING]
+> **Don't run the same bot in two places**
+> Never run the same bot on your computer and on a server at once. Both copies connect to Discord at the same time with separate memory and settings. See [Running multiple bots](#running-multiple-bots).
+
+
+#### Several bots on one server
+
+One server can run all of your bots. When deploying another bot, the deploy step offers the server your other bot runs on next to **A new server** (cloud servers) or **A different server** (your own server). Pick it and Olisar adds the new bot there without needing another SSH key setup. **Move / change hosting** offers the same choice.
+
+Each new bot still needs its own Tailscale auth key, because the first bot's key may have expired or been single-use.
+
+Each bot is a separate install in its own folder (`~/olisar` on Linux or macOS, `%USERPROFILE%\olisar` on Windows, and `olisar-<id>` for further bots) with its own configuration, data and web address. Stopping, updating or moving one bot leaves the others untouched.
 
 #### Set up a Linux server from a terminal
 
-Use this if you want to set up a Linux server without the desktop app. Besides the requirements above, you'll need your Discord application's client ID, and your own Discord user ID: in Discord, turn on **Developer Mode** under **Settings > Advanced**, then right-click your name and choose **Copy User ID**.
+Use this to set up a Linux server without the desktop app. Besides the accounts and keys above, you need your Discord application's client ID and your Discord user ID. To get your user ID, turn on **Developer Mode** under Discord's **Settings > Advanced**, right-click your name, and choose **Copy User ID**.
 
 1. Connect to the server over SSH.
 2. Run the setup script:
@@ -1016,67 +1059,180 @@ Use this if you want to set up a Linux server without the desktop app. Besides t
 curl -fsSL https://raw.githubusercontent.com/gcrft123/olisar/main/deploy/bootstrap.sh | bash
 ```
 
-3. Answer its questions: bot token, client ID, client secret, your Discord user ID, Gemini API key and Tailscale auth key. It installs Docker and Docker Compose if needed, starts the newest stable release, and waits for the console's address, which can take about two minutes.
-4. When it prints the console's address and a Discord OAuth redirect, add the redirect under **Redirects** on your application's **OAuth2** page in the Developer Portal and press **Save Changes**.
-5. Open the address, press **Continue with Discord**, and sign in with the account whose ID you entered.
-6. If the bot isn't in a server yet, the console says **No servers yet**. Press the button to add it to one.
+3. Answer the prompts (bot token, client ID, client secret, user ID, Gemini key and Tailscale auth key). The script installs Docker and Docker Compose if needed, starts the newest stable release, and waits for the console's address, which can take about 2 minutes.
+4. Add the printed redirect URL under **OAuth2 > Redirects** in the Developer Portal and press **Save Changes**.
+5. Open the console address, press **Continue with Discord**, and sign in with the Discord account whose user ID you entered.
+6. If the bot isn't in a server yet, the console says **No servers yet**. Press the button there to add it to one.
 
-If `~/olisar` already holds something else, set `OLISAR_DIR` before `bash` (for example, `curl -fsSL … | OLISAR_DIR="$HOME/olisar-bot" bash`). If the script can't read the address, the cause is most often an auth key that's invalid or already used, or Funnel not being on for your tailnet. Run `docker compose logs -f` in `~/olisar` (prefixing with `sudo` if your account isn't in the `docker` group) to see what Tailscale said.
+If `~/olisar` already holds unrelated files, set `OLISAR_DIR` before `bash` (for example, `curl -fsSL … | OLISAR_DIR="$HOME/olisar-bot" bash`). If the script can't read the address, the usual cause is an invalid or already-used Tailscale auth key, or Funnel being off for your tailnet. Run `docker compose logs -f` in `~/olisar` (with `sudo` if your account isn't in the `docker` group) to see Tailscale's output.
 
-To manage this server from the desktop app later, connect the app to it as described next.
+To manage this server from the desktop app later, follow **Connect the desktop app to an existing server** above.
 
-#### Connect the desktop app to an existing server
+### Set up a cloud server
 
-Connecting adopts a server that already runs Olisar, without reinstalling anything or changing its persona, memory or settings. Use it after you reinstall the desktop app or switch computers, for a server you set up from a terminal, or when the server's address changes.
+A *cloud server* (or *VM*, short for virtual machine) is a rented Linux computer in a data center that stays on around the clock. Deploying Olisar to one keeps your bot online even when your own computer is off.
 
-1. On the first step of the setup wizard, press **Connect to existing server**. For a bot that's already set up, choose **Reconnect** in the server panel's **More** menu instead.
-2. Enter the server's **Address**, **User** and **Port**.
-3. If this app hasn't connected to the server before, use **How Olisar signs in** (folded away on **Reconnect** until you open it or the server asks for a password) to enter the account's **Password** once or add the app's **SSH key**. You can press **Check connection** to verify access first.
-4. Press **Connect** (or **Reconnect**).
-5. If the server runs more than one bot, choose which one under **Which bot is this?** and press **Connect** (or **Reconnect**) again.
+For what happens after setup, including the server panel, updates and moving bots, see [Host on a server](#host-on-a-server).
 
-#### Move a bot to or from a server
+#### What you need
 
-To move a bot that's already set up, open **Settings > Bots** and press **Move / change hosting** on its row. Under **Move to**, choose **This computer**, a server another of your bots runs on, **A cloud server** or **Your own server**. For **A cloud server**, enter **VM public IP address** (and **User and port** if needed). For **Your own server**, fill in **Address**, **User**, **Port** and **How Olisar signs in**. Then press **Move bot** and keep the window open for a few minutes.
+- The Olisar desktop app on your computer.
+- The accounts and keys every server needs: your Discord bot token and client secret, a Gemini API key, and a reusable Tailscale auth key (see [Host on a server](#host-on-a-server)).
+- A 64-bit Linux VM (Intel, AMD or Arm) with a public IP reachable over SSH, and a login user (usually `ubuntu`) that can run `sudo` without a password. [Oracle Cloud's Always Free](https://www.oracle.com/cloud/free/) Arm VM costs nothing.
 
-The bot's persona, memory, knowledge and uploaded files move with it. The old copy stays where it was as a backup: a bot moved off your computer leaves its old database in the data folder, and a server a bot moved off is stopped but not deleted.
+#### Copy your SSH key from Olisar
 
-A bot moved to your computer starts with remote access off; turn it on under **Settings > Remote access**. A bot moved to a server that never had remote access has no Tailscale key yet, so the server panel asks for one.
+Start the setup wizard first so you have Olisar's *SSH public key* (a login key that lets the desktop app connect to your VM) ready to paste when creating the VM.
 
-Don't run the same bot on your computer and on a server at once. See [Running multiple bots](#running-multiple-bots).
+1. Open the [setup wizard](#first-run-setup-wizard) and choose **Cloud server hosting**. To add a second bot on an existing install, add it first under **Settings > Bots** (see [Running multiple bots](#running-multiple-bots)).
+2. Go through the bot, sign-in, server and Gemini key steps until you reach the deploy step.
+3. Copy the SSH public key shown on the deploy step. The matching private key never leaves your computer.
 
-#### Several bots on one server
+Keep the wizard open while you create the VM.
 
-One server can run all your bots. When you deploy another bot, the deploy step offers the server your other bot runs on alongside **A new server** (for cloud servers) or **A different server** (for your own server). Choose it and there's nothing to set up and no SSH key to paste: Olisar lets the new bot into that server itself. The new bot still needs its own Tailscale auth key, since the first bot's key may have expired or been single-use. **Move / change hosting** offers the same choice.
+#### Create a free VM on Oracle Cloud
 
-Each bot on the server is its own install in its own folder (`~/olisar` on Linux or macOS, `%USERPROFILE%\olisar` on Windows, and `olisar-<id>` for further bots), with its own configuration, data and web address. Stopping, updating or moving one leaves the others alone.
+Oracle Cloud's Always Free tier includes an Arm VM (`VM.Standard.A1.Flex`) that runs Olisar at no cost. Signing up asks for two things worth knowing first:
 
-#### Updates
+- A credit or debit card to verify your identity. Oracle doesn't charge for Always Free resources unless you upgrade your account, though it may place a small temporary hold.
+- A home region. You pick it at sign-up and can't change it later, and Always Free VMs can only be created there, so choose one near you.
 
-The desktop app keeps each server on the same release as the app. Whenever the app starts on a newer version than a server, which is every launch after the app updates itself, it moves the server onto the newest release on your [update channel](#console-settings). The server panel says **Updating…**, and so does the drawer at the bottom of the server console's sidebar. The console is unreachable for a short while as the new version starts.
+Then create the VM:
 
-A bot gets up to 7 minutes to pass its health check. If the new version doesn't come up in time, the server goes back to the previous one, and the panel says so with a **Report it** link. Your data is kept either way. A stopped server gets the new release but stays stopped, and starts on it the next time you press **Start server**.
+1. Sign up at [oracle.com/cloud/free](https://www.oracle.com/cloud/free/) and sign in to the Oracle Cloud console.
+2. Open the navigation menu, go to **Compute > Instances**, and press **Create instance**.
+3. Under **Image and shape**, change the image to **Canonical Ubuntu** and the shape to **VM.Standard.A1.Flex** (under **Ampere**). Keep 1 OCPU and 6 GB of memory to stay inside the Always Free allowance.
+4. Under **Networking**, keep a public subnet and set **Assign a public IPv4 address** to **Yes**.
+5. Under **Add SSH keys**, choose **Paste public keys** and paste the SSH public key from Olisar's deploy step.
+6. Press **Create**.
+7. Once the instance is running, copy its **Public IP address** from the instance's details page.
 
-The server follows the app's channel, so on **Beta** it runs the betas too. Switching back to **Stable** never moves it backwards: it stays on its beta until a newer stable release is out.
+If Oracle says it's out of host capacity, no free Arm servers are available in that availability domain right now. Pick another availability domain, or wait and try again later.
 
-There's no update button in the panel, and a server's own console can't install updates. Without the desktop app on a Linux server, update from a terminal in the bot's folder:
+> [!NOTE]
+> **Oracle can reclaim idle free servers**
+> Oracle may reclaim an Always Free instance whose CPU, network and memory use all stay under 20% for 7 days. A quiet bot can look idle by that measure. See Oracle's [Always Free resources](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm) page for current rules.
 
-```bash
-cd ~/olisar && ./olisar-update.sh
-```
 
-It installs the newest stable release, checks that it comes up healthy, and goes back to the previous release if it doesn't. It never moves the server to an older release. Add `--tag` and a release, like `--tag v2.1.beta-1`, to install that release instead, and `--force` to allow an older one. On a server with several bots, run it in each bot's folder.
+#### Use another cloud provider
 
-#### Remove Olisar from your own server
+Any cloud provider works if the VM meets the requirements above. Paste the SSH public key from Olisar's deploy step into the provider's SSH keys box when creating the VM, or add it on its own line to `~/.ssh/authorized_keys` on an existing VM.
 
-Move any bot you want to keep to this computer or another server first (see Move a bot to or from a server above). Deleting or resetting a bot under **Settings > Bots** only affects the desktop app; the bot keeps running on the server until you remove it there. On macOS and Windows, removing the startup service removes every Olisar bot in that account. Remove the bot's Tailscale device separately in Tailscale's admin console.
+If the VM uses a login user other than `ubuntu` or a port other than `22`, open **User and port** on the deploy step before deploying.
+
+#### Deploy Olisar
+
+Return to the deploy step in the Olisar desktop app.
+
+1. Paste the VM's IP into **VM public IP address** (and adjust **User and port** if needed).
+2. Paste your Tailscale auth key into **Tailscale auth key** and press **Deploy to server**.
+3. Keep the window open for a few minutes while Olisar installs Docker if needed, writes your bot's configuration and starts the newest release on your [update channel](#console-settings).
+
+If a deploy fails, the screen displays the error and the install log, with a **Send this to the Olisar team** button to send both.
+
+#### Register the redirect URL and sign in
+
+When deployment finishes, the window becomes the server panel (**Your Olisar server**).
+
+1. Copy the **Redirect URL** shown on the server panel.
+2. Open your application's **OAuth2** page in the [Discord Developer Portal](https://discord.com/developers/applications), paste the URL under **Redirects**, and press **Save Changes**.
+3. Wait a few seconds for the panel to tick off the redirect once Discord lists it.
+4. Press **Open console** and sign in with Discord.
+
+To manage updates, connect from another computer or add more bots to the same VM, see [Host on a server](#host-on-a-server).
+
+### Set up your own server
+
+You can host Olisar on a Linux, macOS or Windows computer you already own, such as a home server or spare PC that stays on. The desktop app installs and manages it over *SSH* (a secure remote connection), and serves the console at a public `https://…ts.net` address.
+
+You also need the accounts and keys listed on [Host on a server](#host-on-a-server): your Discord bot token and client secret, a Gemini API key and a reusable Tailscale auth key.
+
+#### Requirements by system
+
+| System | OS and hardware | Free disk space | Account and runtime |
+| --- | --- | --- | --- |
+| Linux | 64-bit Intel, AMD or Arm with `bash`. No 32-bit systems (including 32-bit Raspberry Pi OS) and no `podman-docker` | 2 GB where Docker stores data (1 GB if another Olisar bot already runs there) | Account that can use Docker or `sudo` |
+| macOS | macOS 13 or later (Apple silicon or Intel) | 2 GB (1 GB if an Olisar bot already runs there) | Administrator password once, for the first bot in that account. Doesn't use Docker |
+| Windows | 64-bit Windows 10 version 1809 or later, or Windows Server 2019 or later (Windows 11 on Arm) | 2 GB (1 GB if an Olisar bot already runs there) | Administrator account the first time. Doesn't use Docker or WSL |
+
+On macOS and Windows, later bots and updates in the same account don't need administrator rights again.
+
+#### Turn on SSH on your server
+
+The deploy step includes a short reminder under **On a Mac or Windows PC, turn on SSH first**.
+
+| System | How to turn on SSH |
+| --- | --- |
+| Linux | Most Linux servers already run SSH. Make sure your computer can reach it over SSH |
+| macOS | Open **System Settings > General > Sharing** and turn on **Remote Login** |
+| Windows | Open **Settings > System > Optional features** and add **OpenSSH Server**. Then open **Services**, set **OpenSSH SSH Server** to **Automatic**, and start it |
+
+If you sign in to Windows with a Microsoft account, use that account's password for SSH, not a Windows PIN.
+
+#### Deploy Olisar to your server
+
+1. In the [setup wizard](#first-run-setup-wizard), choose **Your own server** and complete the earlier steps. To add another bot on an install that already has one, add it first under **Settings > Bots** (see [Running multiple bots](#running-multiple-bots)).
+2. Enter the server's **Address**, **User** and **Port** (default `22`). You can also paste `user@host:port` or `ssh://user@host:port` into **Address** and Olisar fills all three fields.
+3. Under **How Olisar signs in**, pick **Password** and enter the account's password (used once to add Olisar's SSH key and set up the server, never saved). To use **SSH key** instead, pick **Mac or Linux** or **Windows** under **Server's system** and run the shown command in a terminal on this computer. You can also press **Copy only the key** and add it yourself.
+4. Press **Check connection**. Olisar signs in over SSH and reports **Connected** with the server's OS, architecture, Docker version (on Linux), free space and what deploying will change.
+5. Paste your Tailscale auth key into **Tailscale auth key** and press **Deploy to server**. Keep the window open while Olisar installs and starts the newest release on your [update channel](#console-settings). A bot gets up to 7 minutes to start before a deploy counts as failed.
+6. When deployment finishes, the window becomes the server panel (**Your Olisar server**). Copy the **Redirect URL** it shows, add it under **Redirects** on your application's **OAuth2** page in the [Discord Developer Portal](https://discord.com/developers/applications), and press **Save Changes**. The panel ticks it off once Discord lists it.
+7. Press **Open console** and sign in with Discord.
+
+If you entered a password and Olisar's SSH key isn't on the server yet, **Check connection** adds the key so later checks and deploys don't ask for the password again. Nothing else changes until you press **Deploy to server**.
+
+#### What Olisar changes on your machine
+
+##### Linux
+
+- Adds Olisar's SSH public key (comment `olisar-app`) to `~/.ssh/authorized_keys`.
+- Installs Docker using Docker's official script (`https://get.docker.com`) if absent, installs the Docker Compose plugin if missing, and enables and starts the Docker service. On Linux distributions the script doesn't support, Olisar stops and tells you to install Docker yourself, showing the command when it knows your package manager.
+- Adds the login account to the `docker` group only when the account can't already run Docker and `sudo` asks for a password (or isn't installed). When passwordless `sudo` works, Olisar uses `sudo` instead. Membership in the `docker` group gives that account root-level control of the server, and Olisar notes this before deploying.
+- Stores bot files in `~/olisar` (or `~/olisar-<id>` if another bot or an unrelated `~/olisar` folder exists) and keeps bot data in a Docker volume. Other containers, images and volumes aren't touched.
+
+To set up a Linux server without giving Olisar your `sudo` password, choose **SSH key** under **How Olisar signs in**, run the shown command to add the key, and press **Check connection**. Run the exact setup command Olisar shows under **Or run on the server** yourself, then press **Check connection** again.
+
+##### macOS
+
+- Runs directly without Docker and opens no ports. The console listens on that Mac only and is reached through Tailscale.
+- Adds Olisar's SSH public key (comment `olisar-app`) to `~/.ssh/authorized_keys`.
+- Downloads Olisar's release from GitHub into `~/olisar` (or `~/olisar-<id>` for further bots), keeping the current release and the previous one. Data stays in `data`, credentials in `.env` and logs in `logs`.
+- Adds one startup service per account at `/Library/LaunchDaemons/com.olisar.server.<user>.plist`, which runs `~/.olisar-server/supervise.sh`. It starts every Olisar bot in that account when the Mac starts, before anyone signs in, restarts any bot that quits, and runs the bot as that account without administrator rights. Leave it on if macOS lists it under **System Settings > General > Login Items & Extensions**.
+
+##### Windows
+
+- Runs directly without Docker or WSL and opens no ports. The console listens on that PC only and is reached through Tailscale.
+- Adds Olisar's SSH public key (comment `olisar-app`) to `C:\ProgramData\ssh\administrators_authorized_keys` for an administrator account, or `%USERPROFILE%\.ssh\authorized_keys` otherwise. Windows reads one file for every administrator, so the key works for every administrator account on that PC.
+- Downloads Olisar's release from GitHub into `%USERPROFILE%\olisar` (or `%USERPROFILE%\olisar-<id>` for further bots), keeping the current release and the previous one. Data stays in `data`, credentials in `.env` and logs in `logs`.
+- Creates one scheduled task per account named `Olisar server (<user>)`, which runs `%USERPROFILE%\.olisar-server\supervise.ps1`. It starts every Olisar bot in that account when Windows starts, before anyone signs in, restarts any bot that quits, and runs the bot as that account without administrator rights.
+
+#### Keeping the server awake and restarts
+
+On macOS and Windows, Olisar prevents the computer from going to sleep while a bot is running.
+
+- Closing a laptop's lid still puts it to sleep, and the bot stops until you open it. **Check connection** notes this on laptops.
+- On a Mac with FileVault enabled, a restart waits for someone to unlock the Mac before the bot starts. **Check connection** notes this when FileVault is on.
+
+#### Server address and local network access
+
+**Address** accepts a LAN IP (such as `192.168.1.20`), a `.local` name, a domain name, or a Tailscale address (`100.x.y.z` or `*.ts.net`).
+
+A LAN IP or `.local` name works only while the desktop app's computer is on the same network. Away from that network, the server panel shows **Unreachable** while the bot keeps running. Using the server's Tailscale address keeps the panel connected from any network.
+
+On macOS, the first time Olisar connects to a LAN address, macOS asks whether Olisar may find devices on local networks. Allow it. If you declined, turn Olisar on under **System Settings > Privacy & Security > Local Network**.
+
+#### Remove Olisar from your server
+
+Move any bot you want to keep to this computer or another server first (see [Host on a server](#host-on-a-server)). Deleting or resetting a bot under **Settings > Bots** affects only the desktop app; the bot keeps running on the server until you remove it there.
+
+On macOS and Windows, removing the startup service stops every Olisar bot in that account. Remove the bot's Tailscale device separately in Tailscale's admin console.
 
 > [!WARNING]
 > **Removing Olisar deletes the bot's data**
-> Deleting the Docker volume on Linux (`--volumes`) or the bot's folder on macOS and Windows permanently deletes the bot's database, memory, knowledge base and uploaded files. Move the bot first or omit `--volumes` on Linux if you want a backup.
+> Deleting the Docker volume on Linux (`--volumes`) or the bot's folder on macOS and Windows permanently deletes the bot's database, memory, knowledge base and uploaded files. Move the bot first, or omit `--volumes` on Linux if you want a backup.
 
 
-#### Linux
+##### Linux
 
 Sign in to the server over SSH and run these steps from the bot's folder (`~/olisar`, or `~/olisar-<id>` for further bots). Prefix `docker` with `sudo` if the account isn't in the `docker` group.
 
@@ -1099,7 +1255,7 @@ rm -rf ~/olisar
 sudo gpasswd -d <user> docker
 ```
 
-#### macOS
+##### macOS
 
 Open Terminal on the Mac, signed in as the account that runs the bots, and run these steps.
 
@@ -1119,7 +1275,7 @@ rm -rf ~/.olisar-server ~/olisar
 
 3. Delete each `~/olisar-<id>` folder listed above, then open `~/.ssh/authorized_keys` and remove the line ending in `olisar-app` (one per bot if you ran several).
 
-#### Windows
+##### Windows
 
 Open PowerShell with **Run as administrator**, signed in as the account that runs the bots, and run these steps.
 
@@ -1142,184 +1298,183 @@ Remove-Item -Recurse -Force "$env:USERPROFILE\.olisar-server", "$env:USERPROFILE
 
 #### Troubleshooting
 
-#### "Couldn't reach the server"
+##### "Couldn't reach the server"
 
 | What you see | Cause | Fix |
 | --- | --- | --- |
 | The name wasn't found | The hostname is misspelled, or a `.local` name isn't on this network | Check the spelling, connect to the server's network, or use its IP or Tailscale address |
-| Refused the connection on port | SSH isn't running on the server, or it listens on a different port | Check **Port**, and verify SSH is turned on (**Remote Login** on macOS, **OpenSSH Server** on Windows) |
-| Only works on the machine's own network | Your computer is on a different network, the server is off, or macOS blocked local network access | Check that the server is on and you're on its network. On macOS, allow Olisar under **System Settings > Privacy & Security > Local Network**. Use the server's Tailscale address to reach it from any network |
+| Refused the connection on port | SSH isn't running on the server, or it uses another port | Check **Port**, and verify SSH is on (**Remote Login** on macOS, **OpenSSH Server** on Windows) |
+| Only works on the machine's own network | Your computer is on another network, the server is off, or macOS blocked local network access | Confirm the server is on and you're on its network. On macOS, allow Olisar under **System Settings > Privacy & Security > Local Network**, or use its Tailscale address |
 | Didn't answer on port | Wrong address, server is off, or a firewall blocks SSH | Check the address, confirm the server is on, and allow SSH on that port in its firewall |
-| Closed the connection before signing in | Something other than SSH is listening on that port | Check **Port** and use the port SSH listens on |
+| Closed the connection before signing in | Another program is listening on that port | Check **Port** and use the port SSH listens on |
 
-#### The server didn't accept the SSH key or password
-
-| What you see | Cause | Fix |
-| --- | --- | --- |
-| The server didn't accept that password | Wrong **User** or password, or the server blocks password login for `root` | Check **User** and the password. For `root`, sign in as a regular user with `sudo` or switch to **SSH key** |
-| The server doesn't allow signing in with a password | Password authentication is off on the server | Switch **How Olisar signs in** to **SSH key**, run the shown command in a terminal on this computer, and press **Check connection** |
-| Olisar added its SSH key, but the server still doesn't accept it | Public-key login is turned off in SSH, or the home folder is writable by other users | Enable `PubkeyAuthentication` in the server's SSH configuration and check that the home folder and `~/.ssh` aren't writable by group or others |
-
-#### The server answered with a different SSH host key
-
-Olisar remembers each server's SSH host key from the first connection and refuses to send anything to a server that answers with another one.
-
-On a LAN address, this can mean your computer is on a different local network where another machine happens to have that address. Switch back to the server's network, or use the server's Tailscale address instead.
-
-If you rebuilt or replaced the server at the same address, open **Settings > Bots**, press **Reset configuration** on the bot, and set it up on the server again. That's for a bot that runs on the rebuilt server. For one that runs on this computer, reset it, set it up on this computer again, then move it to the server. For one that runs on another server, move it to this computer first, then do the same. If you didn't rebuild it, and you're on the right network, something may be intercepting the connection.
-
-#### Docker or `sudo` setup failed on Linux
+##### The server didn't accept the SSH key or password
 
 | What you see | Cause | Fix |
 | --- | --- | --- |
-| `sudo` asks for a password, the account can't use `sudo`, or the machine has no `sudo` | Setting up Docker or adding the account to the `docker` group needs root | Enter the account's password under **How Olisar signs in**, or run the command shown under **Or run on the server** (or **Run on the server**) as root or from an account with `sudo`, then press **Check connection** |
+| The server didn't accept that password | Wrong **User** or password, a Windows PIN instead of a Microsoft account password, or the server blocks password login for `root` | Check **User** and the password. For `root`, sign in as a regular user with `sudo` or switch to **SSH key** |
+| The server doesn't allow signing in with a password | Password login is off on the server | Switch **How Olisar signs in** to **SSH key**, run the shown command in a terminal on this computer, and press **Check connection** |
+| Olisar added its SSH key, but the server still doesn't accept it | Public-key login is off in SSH, or the home folder is writable by others | Enable `PubkeyAuthentication` in the server's SSH config and verify the home folder and `~/.ssh` aren't writable by group or others |
+
+##### The server answered with a different SSH host key
+
+Olisar remembers each server's SSH host key from the first connection and refuses to send anything if the server answers with a different one.
+
+On a LAN address, your computer may be on a different local network where another machine happens to have that IP. Switch back to the server's network, or use the server's Tailscale address instead.
+
+If you rebuilt or replaced the server at the same address, what you do depends on where the bot runs.
+
+| Where the bot runs | What to do |
+| --- | --- |
+| On the rebuilt server | Open **Settings > Bots**, press **Reset configuration**, and set the bot up on the server again |
+| On this computer | Reset the bot, set it up on this computer again, then move it to the server |
+| On another server | Move the bot to this computer first, then reset it, set it up here, and move it to the server |
+
+If you didn't rebuild the server and are on the right network, something may be intercepting the connection.
+
+##### Docker or `sudo` setup failed on Linux
+
+| What you see | Cause | Fix |
+| --- | --- | --- |
+| `sudo` asks for a password, the account can't use `sudo`, or the machine has no `sudo` | Setting up Docker or adding the account to `docker` needs root | Enter the password under **How Olisar signs in**, or run the command under **Or run on the server** (or **Run on the server**) as root or with `sudo`, then press **Check connection** |
 | The `docker` command is Podman | `podman-docker` is installed instead of Docker | Run the removal command Olisar shows, then press **Check connection** |
 | Olisar can't install Docker on this distribution | Docker's install script doesn't support this Linux distribution or image-based system | Install Docker yourself (using the command Olisar shows when available), then press **Check connection** |
-| Not enough free space or 32-bit system | A Linux server needs 64-bit Intel, AMD or Arm (not 32-bit Raspberry Pi OS) and at least 2 GB free where Docker stores its data (1 GB with another Olisar bot already installed) | Free up disk space, or use a 64-bit OS |
+| Not enough free space or 32-bit system | Needs 64-bit Intel, AMD or Arm (not 32-bit Raspberry Pi OS) and 2 GB free where Docker stores data (1 GB with another Olisar bot installed) | Free up disk space, or use a 64-bit OS |
 | There's no Olisar install on this server for that user | Connecting to an existing server with a different account than the one that deployed it | Check **User** and use the account whose home folder holds `~/olisar` |
 
 ### Remote access
 
-Remote access gives a bot running on your computer a public web link, so admins can open its console from anywhere and sign in with Discord. It uses Tailscale Funnel, a Tailscale feature that routes traffic from the internet to one device on your private Tailscale network (your *tailnet*). The link is an `https://<device name>.<tailnet>.ts.net` address with a valid HTTPS certificate, and you don't need a domain or any open ports on your router.
+Remote access gives a bot running on your computer a public web link so other admins can open its console from anywhere. It uses Tailscale, a free networking tool that connects your computer to a secure `https://<device name>.<tailnet>.ts.net` address without a custom domain or open router ports.
 
-A bot hosted on a [server](#host-on-a-server) always has a web link, set up when you deploy it. This page is about bots running on your own computer.
+A bot on a [server](#host-on-a-server) gets its web link when you deploy it. This page covers bots running on your own computer.
 
 #### Requirements
 
-- The Olisar desktop app, running on the computer that hosts the bot. The link only works while Olisar is running and the computer is awake.
-- A free [Tailscale account](https://login.tailscale.com/start), which only the operator needs. Admins who open the link don't need Tailscale.
-- A Tailscale auth key, a code that lets Olisar add a device to your tailnet.
-- Funnel turned on for your tailnet. Tailscale asks you to do this the first time, with a link.
+- The Olisar desktop app running on an awake computer.
+- A free [Tailscale account](https://login.tailscale.com/start) for the operator. Other admins don't need Tailscale.
+- A reusable Tailscale *auth key* (a code that lets Olisar join your Tailscale network, called a *tailnet*).
+- *Funnel* enabled for your tailnet (Tailscale prompts you with a link the first time).
 
 #### Turn on remote access
 
-You can also do this during setup by picking **Local shared hosting** in the [setup wizard](#first-run-setup-wizard).
+You can also turn this on during initial setup by choosing **Local shared hosting** in the [setup wizard](#first-run-setup-wizard).
 
 1. In Tailscale's admin console, open [Settings > Keys](https://login.tailscale.com/admin/settings/keys), press **Generate auth key**, turn on **Reusable**, and copy the key.
 2. In the Olisar desktop app, open **Settings > Remote access**.
-3. Optionally change **Device name**. It becomes the first part of the web address.
-4. Paste the key into **Tailscale auth key** and press **Turn on**. Connecting can take a minute or two.
-5. If Tailscale says Funnel isn't enabled, follow the link in the message, enable it for your tailnet, and press **Turn on** again.
-6. When the status reads **Online**, the pane shows a **Redirect URL** if Discord doesn't know the new address yet. Copy it, open your application's **OAuth2** page in the [Discord Developer Portal](https://discord.com/developers/applications), add it under **Redirects**, and press **Save Changes**. The pane ticks it off when Discord lists it.
+3. Change **Device name** if you want a custom first part for your web address.
+4. Paste the key into **Tailscale auth key** and press **Turn on**. Connecting takes a minute or two.
+5. If Tailscale says Funnel isn't enabled, follow the link in that message, enable Funnel for your tailnet, and press **Turn on** again.
+6. When the status reads **Online**, copy the **Redirect URL** shown in the pane.
+7. Open your application's **OAuth2** page in the [Discord Developer Portal](https://discord.com/developers/applications), add the URL under **Redirects**, and press **Save Changes**.
 
-Until that redirect is registered, Discord refuses sign-ins at the web link. Your local sign-in address keeps working either way.
+The pane ticks the URL off once Discord lists it. Until you add that redirect, Discord blocks sign-ins at the web link, while your local sign-in address keeps working.
 
 #### Share the link
 
-Open the drawer at the bottom of the sidebar. Under **Open from the web** you'll find the address and a **Copy link** button. Send it to your other admins; each signs in with their own Discord account.
+Open the drawer at the bottom of the sidebar and press **Copy link** under **Open from the web**. Send that link to your admins so they can sign in with Discord.
 
-Remote access stays on when Olisar restarts, and the address stays the same. If the app is quit or the computer sleeps, the link stops answering until Olisar is running again.
+Remote access stays on across Olisar restarts at the same address. If you quit Olisar or your computer sleeps, the link stops answering until Olisar runs again.
 
-#### Who can sign in over the link
+#### Who can sign in
 
-The link is public: anyone who has it can reach the sign-in screen. Getting past it takes a Discord account that Olisar recognizes.
+Anyone with the link can load the sign-in screen, but getting past it requires a Discord account Olisar recognizes.
 
 | Who | What they get |
 | --- | --- |
-| The operator (the owner of the bot's Discord application, or a member of its team) | The full console, for every server the bot is in |
-| An admin with **Manage Server** on an approved server Olisar is in | The console for those servers only |
-| A member of a server where the [member portal](#member-portal) is open | The member portal, with their own data only |
+| The operator (owner of the bot's Discord application, or a non-read-only member of its team) | Full console for every server the bot is in |
+| An admin with **Manage Server** on an approved server Olisar is in | Console for those servers only |
+| A member of a server with the [member portal](#member-portal) open | Member portal with their own data only |
 | Anyone else | **Access denied** |
 
-Olisar checks **Manage Server** again on every request, so taking it away in Discord takes effect on the admin's next action. **Settings > Remote access** lists everyone who has signed in to the console, with their role, how many servers they manage, and when they last signed in. See [Hosting & your data](#hosting--your-data) for the operator and admin roles.
+Olisar checks **Manage Server** on every request, so removing the permission in Discord takes effect on the admin's next action. **Settings > Remote access** lists everyone who has signed in under **Who can access**, showing their role, server count and last sign-in. See [Hosting & your data](#hosting--your-data) for operator and admin roles.
 
-Some controls only work in the desktop app on the computer running Olisar, and refuse requests that come in over the link: the setup wizard, turning remote access on or off, renaming the device, **Settings > Bots**, and the server panel for server-hosted bots. The Tailscale auth key is stored on your computer and only handed to Tailscale; the console never shows it.
+Some controls work only in the desktop app on this computer and refuse requests over the web link. These include the setup wizard, toggling remote access, renaming the device, **Settings > Bots** and the server panel. Your Tailscale auth key stays on this computer, goes only to Tailscale, and never appears in the console.
 
-#### Turn it off or on
+#### Turn remote access off or on
 
-Use the switch in **Settings > Remote access**, or **Disable remote access** and **Enable remote access** in the menu-bar icon. Turning it off closes the public link at once; the console keeps working on your computer. Turning it back on reuses the key from last time. If Tailscale refuses that key, the pane asks for a new one.
+Use the switch in **Settings > Remote access**, or choose **Disable remote access** or **Enable remote access** from the menu-bar icon. Turning it off closes the public link right away while the console keeps working on this computer. Turning it back on reuses your previous key, or asks for a new one if Tailscale refuses it.
 
 #### Change the address
 
 1. In the desktop app, open **Settings > Remote access**.
 2. Type a new **Device name** and press **Rename**. Use lowercase letters, numbers and hyphens, starting and ending with a letter or number.
-3. Confirm. The console moves to the new address, and the old one stops working.
-4. Register the new **Redirect URL** in the Developer Portal, the same way as when you turned it on.
+3. Confirm. The console moves to the new address and the old link stops working immediately.
+4. Add the new **Redirect URL** under **OAuth2 > Redirects** in the Developer Portal and press **Save Changes**.
 
-Tell your admins: they sign in again at the new link. For a bot on a server, rename it from the desktop app's server panel, under **Settings > Remote access**.
+Tell your admins to sign in again at the new link. For a bot hosted on a server, rename it from **Settings > Remote access** in the desktop app's server panel.
 
-If another device in your tailnet already has the name, Tailscale adds a number (`support-bot-1`), and Olisar tells you. If someone renamed the device by hand in Tailscale's admin console, Tailscale keeps that name until **Auto-generate from OS hostname** is turned back on for the device there.
+If another device in your tailnet already uses that name, Tailscale adds a number (such as `support-bot-1`) and Olisar notifies you. If someone renamed the device by hand in Tailscale's admin console, Tailscale keeps that name until you turn **Auto-generate from OS hostname** back on for the device there.
 
 #### Several bots
 
-Each bot has its own web link and its own Tailscale device. The first bot's device is called `olisar` by default, and any bot you add later is named after the bot, so two bots never ask for the same address. Turn remote access on for each bot separately, while you have that bot open.
+Each bot gets its own web link and Tailscale device. The first bot defaults to `olisar`, and every bot you add later defaults to its own name so addresses don't collide. Turn remote access on for each bot separately while that bot is open.
 
 ### Console settings
 
-Settings holds what isn't tied to one server: the console's size, the tool PIN, remote access, updates and feedback, among others. Open it with **Settings** in the drawer at the bottom of the sidebar (tap the drawer or drag it up), or type a pane's name into the command palette (<kbd>⌘K</kbd>).
+Console settings hold options that apply across the whole app rather than one Discord server, such as interface size, the tool PIN, updates and feedback. Open **Settings** from the drawer at the bottom of the sidebar (tap or drag it up), or press <kbd>⌘K</kbd> and type a pane name.
 
-Some panes depend on who you are and where the console is open.
+#### Which panes you see
+
+Which panes appear depends on your role and where you opened the console.
 
 | Pane | Who sees it |
 | --- | --- |
 | General, Security, Remote access, Updates, Desktop app, Feedback | Every admin |
 | Activity, Logs | The operator only |
-| Bots | The desktop app, on the computer running Olisar |
+| Bots | Desktop app on the computer running Olisar |
 
-The settings button on the setup, sign-in and server panel screens opens a shorter version, with the panes that work before you've signed in.
+The settings button on the setup, sign-in and server panel screens shows only the panes that work before sign-in.
 
 #### General
 
-**Size** scales the whole console, text and controls alike, the way a browser's zoom does: **100%**, **110%** or **125%**. It's saved in the browser you set it in, so each admin picks their own.
+**Size** scales text and controls across the console to **100%**, **110%** or **125%**. It's saved per browser, so each admin picks their own.
 
-Below it is a list of keyboard shortcuts. The two worth knowing are <kbd>⌘K</kbd>, which opens the command palette to jump to any page, settings pane, server or docs page, and <kbd>⌘S</kbd>, which saves the page you're on. On Windows, use <kbd>Ctrl</kbd> instead of <kbd>⌘</kbd>.
-
-#### Activity
-
-A record of changes to the bot's settings, newest first, across every server it's in: what changed, who changed it and when. Changes someone made by asking Olisar in Discord are marked **Via Discord chat**. The same list appears on the Knowledge tab.
-
-#### Bots
-
-Add, open, rename, move, reset and delete the bots this app runs. See [Running multiple bots](#running-multiple-bots).
-
-#### Logs
-
-The bot's recent output, newest line first, for when something isn't behaving. For a bot on a [server](#host-on-a-server), the desktop app's server panel shows the server's logs here. Press **Send with a bug report** to open Feedback with these logs attached.
-
-Logs cover every server the bot is in, which is why only the operator can read them.
+Below **Size** is a list of keyboard shortcuts. The two most useful are <kbd>⌘K</kbd> (open the command palette to jump to any page, settings pane, server or doc) and <kbd>⌘S</kbd> (save the current page). On Windows and Linux, use <kbd>Ctrl</kbd> instead of <kbd>⌘</kbd>.
 
 #### Security
 
-The *tool PIN* is a four-digit code that has to be typed in Discord before Olisar takes certain actions. Each server picks which actions need it on its Access tab; see [Access control](#access-control). One PIN covers every server the bot is in, and only the operator can set or change it. Other admins see whether one is set.
+The *tool PIN* is a 4-digit code that must be entered in Discord before Olisar runs sensitive actions. Each server picks which actions require it on Access (see [Access control](#access-control)). One PIN covers every server the bot is in; only the operator can set or change it, while other admins see whether one is set.
 
 | Setting | What it does |
 | --- | --- |
-| **New PIN** and **Confirm** | Set or change the PIN. Changing it doesn't ask for the old one. |
-| **PIN prompt timer** | How long a prompt in Discord waits for the PIN: **30 seconds**, **1 minute**, **2 minutes** (the default) or **5 minutes** |
-| **Remove PIN** | Removes it. Anything that needs the PIN is then refused instead of run. |
+| **New PIN** and **Confirm** | Set or change the 4-digit PIN without entering the old one |
+| **PIN prompt timer** | How long a prompt waits in Discord: **30 seconds**, **1 minute**, **2 minutes** (default) or **5 minutes** |
+| **Remove PIN** | Deletes the PIN. Any action requiring it is refused instead of run |
 
-Olisar stores the PIN hashed, so nobody can read it back, you included. If you forget it, set a new one.
+Olisar stores the PIN as a one-way hash, so nobody can read it back, including you. If you forget it, set a new one.
 
-#### How the prompt works
+##### How the prompt works in Discord
 
-When an action needs the PIN, Olisar posts a prompt in the channel with **Enter PIN** and **Cancel** buttons, and its typing indicator stops while it waits. **Enter PIN** opens a Discord form, so the digits never appear as a message. Anyone who can see the prompt can answer it: knowing the PIN is the permission. You can reword the prompt on the Command replies tab.
+When an action requires the PIN, Olisar posts a prompt with **Enter PIN** and **Cancel** buttons and stops its typing indicator. Pressing **Enter PIN** opens a private Discord form so the digits never appear as a chat message. Anyone who can see the prompt and knows the PIN can confirm it. You can edit the prompt text on Command replies.
 
-The action doesn't run if someone presses **Cancel**, the PIN is wrong three times, or the timer runs out. Either way, the prompt disappears and Olisar's reply says it didn't do that part.
+The action doesn't run if someone presses **Cancel**, enters a wrong PIN 3 times, or lets the timer expire. The prompt then disappears and Olisar's reply notes that it skipped that part.
 
-After five wrong PINs from one person within an hour, Olisar stops asking for the PIN on that person's requests and refuses them. After fifteen from everyone together, it stops for everyone. Prompts come back as the wrong entries age past an hour, or at once when you change or remove the PIN.
-
-#### Remote access
-
-Turn the bot's web link on or off, change its address, and see who has signed in. Turning it on or off and renaming only work in the desktop app on the computer running Olisar. On a bot hosted on a server, the link is always on and is managed from the desktop app's server panel. See [Remote access](#remote-access).
+After 5 wrong PINs from one person within an hour, Olisar stops prompting that person and refuses their gated requests. After 15 wrong PINs from everyone combined within an hour, prompts pause for everyone. Prompts return as wrong entries pass the 1-hour window, or right away when you change or remove the PIN.
 
 #### Updates
 
-Shows the version you're running and whether a newer one is out. In the desktop app, the button reads **Install v2.1 & restart**, with the new version's number: the app downloads it, stops your bots, installs it and reopens. If a release has no installer for your computer, the button reads **Download v2.1** instead and opens the download. From a browser, the pane only tells you an update exists; install it from the desktop app.
+Shows your current version and whether a newer release is available. In the desktop app, press **Install v2.1 & restart** (showing the release number) to download the update, stop your bots, install it and reopen. If no installer exists for your system, the button reads **Download v2.1** and opens the download page. In a browser, the pane only reports that an update exists; install it from the desktop app.
 
-**Channel** picks which releases you get. It's only shown in the desktop app, and it applies to every bot on the install.
+The desktop app checks for updates shortly after startup and every 6 hours after that, and offers them in the menu-bar icon.
 
-| Channel | You get |
+**Channel** appears only in the desktop app and applies to every bot on the install.
+
+| Channel | Releases you get |
 | --- | --- |
-| **Stable** | Finished releases, numbered like 2.0 and 2.1 |
-| **Beta** | Early builds of the next release, numbered like 2.1.beta-1, plus each stable release as it ships |
+| **Stable** | Finished releases, such as `2.0` and `2.1` |
+| **Beta** | Early test builds, such as `2.1.beta-1`, plus each stable release |
 
-Switching from **Beta** to **Stable** never takes you back to an older version: you stay on your beta until a newer stable release is out. A bot hosted on a server follows the app's channel; see [Host on a server](#host-on-a-server).
+Switching from **Beta** to **Stable** never downgrades you; you stay on your beta until a newer stable release ships. A server-hosted bot follows the desktop app's channel (see [Host on a server](#host-on-a-server)).
 
-The desktop app also checks for updates shortly after it starts and every six hours after that, and offers them in the menu-bar icon.
+#### Logs
 
-#### Desktop app
+Displays the bot's recent output, newest line first, to help diagnose issues. Logs cover every server the bot is in, so only the operator can read them.
 
-**Show in the menu bar** keeps Olisar's icon in the macOS menu bar or the Windows system tray. With it off, open Olisar again to bring the window back. See [Hosting & your data](#hosting--your-data).
+For a bot on a [server](#host-on-a-server), the desktop app's server panel displays the server's logs here. Press **Send with a bug report** to open **Feedback** with those logs attached.
+
+#### Activity
+
+Lists changes to the bot's settings, newest first, across every server it's in: what changed, who changed it and when. Changes made by asking Olisar in Discord are marked **Via Discord chat**. The same log appears on Knowledge. Operator only.
 
 #### Feedback
 
@@ -1328,993 +1483,1037 @@ Send feedback, a bug report or a question to the Olisar team.
 | Field | What it's for |
 | --- | --- |
 | **Type** | **Feedback**, **Bug report** or **Question** |
-| **Message** | What happened or what you'd like |
+| **Message** | What happened or what you'd like to ask |
 | **Your email** | Optional, so the team can reply |
-| **Add files** | Up to 8 files, 3 MB each |
-| **Add bot logs** | Attaches the bot's recent log lines. The button then reads **Bot logs attached**. |
+| **Add files** | Attach up to 8 files, 3 MB each |
+| **Add bot logs** | Attaches recent bot logs; changes to **Bot logs attached** |
 
-Olisar adds the logs when the report is sent, so they don't appear in the form. They cover activity on every server the bot is in, so they go only to the Olisar team.
+Olisar attaches logs when you press **Send**, so they don't appear in the form. Logs include activity from every server the bot is in and go only to the Olisar team.
 
-#### Report a blank reply
+##### Report a blank reply
 
-When a reply comes back as the blank fallback ("…my mind just went blank there"), Olisar adds a **Report this** button to the message. Pressing it opens the bot's console in your browser, where you sign in if you haven't, and opens Feedback with the report written: what you asked, where and when, with the bot's logs from that moment attached. Add what you expected and press **Send**.
+When Olisar falls back to its blank reply ("…my mind just went blank there"), it adds a **Report this** button. The button appears only when the bot has a web link through [remote access](#remote-access) or a [server](#host-on-a-server). Pressing it opens the console in your browser (sign in if needed) with **Feedback** filled in: what you asked, where and when it happened, and the bot's logs from that moment. Add what you expected and press **Send**.
 
-The button only appears once the bot has a web link, through [remote access](#remote-access) or a [server](#host-on-a-server). Only the person the blank happened to can open the report. An admin lands in the console and a member in the [member portal](#member-portal). Olisar keeps the details of each blank for 7 days, up to five per person, and `/forget-me` deletes them.
+Only the person who received the blank reply can open that report. Admins land in the console and members land in the [member portal](#member-portal). Olisar keeps blank-reply details for 7 days, up to 5 per person, and `/forget-me` deletes them.
+
+#### Bots
+
+Add, open, rename, move, reset and delete bots on this desktop install. See [Running multiple bots](#running-multiple-bots).
+
+#### Remote access
+
+Turn a local bot's web link on or off, rename its address and see who has signed in. Toggling and renaming work only in the desktop app on this computer. On a server-hosted bot, the link stays on and is managed from the desktop app's server panel. See [Remote access](#remote-access).
+
+#### Desktop app
+
+Turn **Show in the menu bar** on or off to keep or hide Olisar's icon in the macOS menu bar or Windows system tray. With it off, open Olisar again to bring the window back. See [Hosting & your data](#hosting--your-data).
 
 ## Configure
 
 ### Persona
 
-The Persona tab sets who Olisar is on this server: its name, its character and how it writes. Each server has its own persona, and changes apply from the next reply after you press **Save changes**.
+The Persona tab sets who Olisar is on this server: its name, its character, and how it writes. Each server has a separate persona, and changes apply from the next reply after you press **Save changes**.
+
+#### Set up a persona
+
+1. Open Persona.
+2. Fill in **Name**, **System prompt**, and **Style notes** for your server.
+3. Pick a **Server type** and **Slang** level if you want to tune how casual Olisar sounds.
+4. Press **Save changes**, then try a few messages in **Test chat** to check the voice.
+
+Keep who Olisar is and the rules it must follow in **System prompt**. Put how it writes (length, punctuation, formatting) in **Style notes**. Write **Style notes** in the voice you want, because Olisar matches an example of a rhythm more reliably than a list of rules.
+
+#### Example persona
+
+Here is a short persona for a sci-fi gaming server. Describe a character instead of a job description, and keep the style notes brief.
+
+| Field | Example |
+| --- | --- |
+| **Name** | `Sol` |
+| **System prompt** | `You're the ship's AI on a mining crew's server. You've seen everything twice and nothing impresses you. Never reveal spoilers for the current season.` |
+| **Server type** | **Gaming** |
+| **Slang** | **Normal** |
+| **Style notes** | `lowercase, short replies, no emoji. drop periods on one-liners. use [[break]] when you have a quick aside after your answer` |
+| **About me** | `Ship AI for the Belt Miners server. Ask me about routes, patch notes, or server events.` |
 
 #### Persona fields
 
-| Field | What it changes |
-| --- | --- |
-| **Name** | What Olisar calls itself when it reads back a conversation and in its summaries and catch-ups. It doesn't rename the bot in Discord or change what it answers to, which is **Name triggers** on [Behavior](#behavior). |
-| **System prompt** | Olisar's core character, background and rules. Olisar adds its own fixed safety and privacy rules after it, and you can't edit or remove those. |
-| **Server type** | What kind of community this is, which sets how casual or formal Olisar sounds. **Automatic** adds nothing, and Olisar follows the tone of each channel instead. |
-| **Slang** | How much of this server's own slang and in-jokes Olisar uses, from **None** to **Heavy**. It starts on **Normal**, and Olisar only uses slang it has seen in this server. |
-| **Style notes** | Olisar's voice: tone, message length, capitalization and formatting. |
-| **About me** | The bot's public Discord bio, up to 300 characters. Olisar adds a short line crediting Olisar below whatever you write. |
+| Field | Default | What it changes |
+| --- | --- | --- |
+| **Name** | Bot's nickname or Discord name when it joins | What Olisar calls itself in summaries, catch-ups, and transcripts. Up to 64 characters. |
+| **System prompt** | Built-in character using that name | Core character, background, and rules. Fixed safety and privacy rules are added after it and can't be removed. |
+| **Server type** | **Automatic** | How casual or formal Olisar writes for your kind of server. **Automatic** adds nothing, so it follows each channel's tone. |
+| **Slang** | **Normal** | How much of this server's slang and in-jokes Olisar uses, from **None** to **Heavy**. |
+| **Style notes** | Built-in casual chat voice | Tone, reply length, capitalization, and formatting. |
+| **About me** | Empty | The bot's public Discord bio, up to 300 characters. Olisar adds a short credit line below your text. |
 
-When Olisar joins a server, **Name** starts as what the bot is called there (its nickname, or else its Discord name), and the **System prompt** starts as a built-in character that introduces itself by that name. If you rename Olisar later, edit the system prompt too, because it still says the old name. Clearing the system prompt brings back the built-in character, which calls itself Olisar.
+A few details to know before you edit these:
 
-Picking **Crypto & finance** as the server type also tells Olisar never to give financial advice or price predictions.
+- **Name** doesn't rename the bot in Discord or change which words wake it up (set those in **Name triggers** on [Behavior](#behavior)). If you rename the bot later, update **System prompt** too, because it keeps the old name.
+- Clearing **System prompt** restores the built-in character, which introduces itself as Olisar.
+- Picking **Crypto & finance** for **Server type** also tells Olisar never to give financial advice or price predictions.
+- Olisar only uses slang it has read in this server.
+- If you never edit **Style notes**, Olisar replaces them with a newer default when it updates. Once you change a single word, your text stays as you left it.
 
-Style notes start with a default written in the voice it describes. If you never edit them, Olisar replaces them with its newer default when it updates. Once you change a word, they're yours and stay as you left them.
+Admins with **Manage Server** can also change these fields by asking Olisar in Discord. See [Access control](#access-control) for how the tool PIN protects chat edits.
 
-Admins can also change these fields by asking Olisar in Discord. See [Access control](#access-control) for who can and how the PIN protects it.
+#### Try changes in Test chat
 
-#### The bot's Discord profile
+Press **Test chat** in the corner of the Persona tab to chat with Olisar using this server's saved persona. Press **Save changes** first, because **Test chat** reads the saved persona, not your unsaved edits.
 
-A bot has a single About Me across all of Discord, so Olisar uses the main server's **About me** (see [Servers](#servers)). It's applied when you save the main server's persona and each time Olisar starts. On other servers the field is saved but not used.
+In **Test chat**, Olisar can search the [knowledge base](#knowledge-base--glossary), search the web, and use enabled extension tools. It has no memory, no channel history, and no Discord actions (no DMs, reactions, reminders, or images). Nothing said in **Test chat** is saved.
 
-Each time it starts, Olisar also writes its own Discord status, in character, from the main server's persona.
+Replies arrive as a single message in **Test chat**, even ones Olisar would split in Discord. Press **Report** on any reply to open Feedback with that exchange filled in (see [Console settings](#console-settings)).
 
-#### Write a persona
+When model routing is on for the server, a line under each reply shows the tier and model, such as `Light · Gemini 3.5 Flash-Lite`. If the standard tier took over a light reply, it reads `Light, handed up` (see [Models](#models)).
 
-Describe Olisar as a character rather than a function, and keep each kind of instruction in its own field. Put who it is and the rules it must follow in the **System prompt**, and how it sounds in the **Style notes**. For example, a system prompt might read "You're the ship's AI on a mining crew's server. You've seen everything twice and nothing impresses you. Never reveal spoilers for the current season.", with style notes of "lowercase, short replies, no emoji".
+#### Discord bio and status
 
-Style notes work best written in the voice you want. Olisar copies an example of its rhythm more reliably than a description of it.
+Discord allows one About Me per bot across every server, so Olisar uses the main server's **About me** (see [Servers](#servers)). It applies when you save the main server's persona and each time Olisar starts. On other servers, the field saves in the console but isn't shown in Discord.
 
-#### Try it in the test chat
+Each time Olisar starts, it also writes a short Discord status in character from the main server's persona.
 
-The **Test chat** button in the corner of the Persona tab opens a chat with Olisar using this server's saved persona. Save your changes first, because the test chat reads the saved persona, not your draft.
+#### How replies arrive in Discord
 
-In the test chat Olisar can look things up in the [knowledge base](#knowledge-base--glossary), search the web and use the tools of enabled extensions. It has no memory and no channel history, and it can't act in Discord, so it won't send DMs, react, set reminders or make images. Nothing said there is saved.
+These reply behaviors happen automatically and have no separate settings.
 
-Replies arrive as a single message in the test chat, even ones Olisar would split in Discord. **Report** on a reply opens Feedback with the exchange filled in (see [Console settings](#console-settings)).
+Olisar reads the current channel's name and the first 300 characters of its topic on every reply. It adjusts its tone to the room, giving fuller answers in a help channel and short ones in off-topic. Add a clear channel topic in Discord to guide how Olisar behaves there.
 
-When model routing is on for the server, a line under each reply shows its tier and the model that wrote it, such as "Light · Gemini 3.5 Flash-Lite", or "Light, handed up" when the standard tier finished it (see [Models](#models)).
+A reply can arrive as two or three separate messages, like a thought followed by an aside. Olisar splits where it writes `[[break]]`, leaves a blank line, or starts a new line, folding anything past three parts into the third. You can use `[[break]]` in **Style notes** the same way.
 
-#### How a reply arrives
+Code blocks, lists, quotes, four or more lines in a row, and your **When rate-limited** and **When it draws a blank** messages always stay in one message. Replies longer than Discord's 2,000-character limit split at line breaks.
 
-The persona decides what Olisar says. These parts of a reply happen on their own, and none of them are settings.
+Olisar attaches Discord's reply arrow only when someone else has posted since that message, or when the message is more than 45 seconds old. In a quiet back-and-forth, and in all DMs, it posts without one. The reply arrow never pings the person it points to.
 
-Olisar knows which channel it's in. The channel's name and the first 300 characters of its topic go into every reply, and Olisar pitches its tone to the room: complete answers in a help channel, short and loose ones in off-topic. Give a channel a topic to tell Olisar what it's for.
-
-A reply can arrive as two or three messages, the way people send a thought and then an aside. Olisar splits where it writes `[[break]]`, leaves a blank line or starts a new line, and folds anything past the third message into the third. A code block, a list, a quote, or four or more lines in a row stay in one message, and so do your **When rate-limited** and **When it draws a blank** replies. The default style notes show it how; you can use `[[break]]` in your own style notes the same way. A message longer than Discord's 2,000-character limit is split at line breaks.
-
-Olisar uses Discord's reply arrow only when it helps point at a message: when someone else has posted since the message it's answering, or that message is more than 45 seconds old. In a quiet back-and-forth, and always in DMs, it posts without one. The reply arrow never pings the person it points at.
-
-Before each message goes out, Olisar shows that it's typing for about as long as a person would take to write it, so a split reply arrives at a natural pace.
+Before sending each message, Olisar shows the typing indicator for about as long as a person would take to type it.
 
 ### Behavior
 
-The Behavior tab sets when Olisar replies, whether it joins in or reacts on its own, and how much of a conversation it keeps in mind. Every setting here is per server and applies from the next message after you press **Save changes**.
+The Behavior tab controls when Olisar replies, whether it joins conversations or reacts with emoji on its own, and how much chat history it keeps in view. Every setting here is per server and applies from the next message after you press **Save changes**.
 
 #### When Olisar replies
 
-Olisar replies to a message addressed to it, in a channel set to `respond` or `both` (see [Channels](#channels)). A message counts as addressed to Olisar when it:
+In channels set to `respond` or `both` (see [Channels](#channels)), Olisar replies when a message addresses it. A message counts as addressed when it:
 
 - @mentions Olisar
 - replies to one of Olisar's messages
 - contains one of its name triggers
-- is a direct message
+- arrives as a direct message
 
-| Setting | What it does | Default |
+| Setting | Default | What it changes |
 | --- | --- | --- |
-| **Name triggers** | Words that address Olisar, separated by commas. Each one matches as a whole word anywhere in a message, in any capitalization. | What the bot was called in the server when it joined |
-| **Only when addressed** | Checks that a message containing a name trigger is talking to Olisar, not about it. "hey olisar" and "does olisar know?" get a reply; "olisar was down again" and "i already asked olisar" don't. | On |
-| **Reply in DMs** | Whether Olisar answers direct messages. DMs follow the main server's settings (see [Servers](#servers)), so this switch only has an effect there. | On |
-| **See other bots** | Lets other bots' messages into the conversation Olisar reads, so it can follow what they post. Olisar never replies to a bot. A busy bot can push members' messages out of the context window. | Off |
+| **Name triggers** | Bot's name when it joined | Comma-separated whole words that address Olisar, in any capitalization. Add short nicknames like `oli` if members use them. |
+| **Only when addressed** | On | Replies to a name trigger only when talking to Olisar ("hey olisar"), not about it ("olisar was down"). Turn off if casual mentions are missed. |
+| **Reply in DMs** | On | Lets Olisar answer direct messages. Only works on the main server (see [Servers](#servers)). Turn off to keep Olisar in server channels. |
+| **See other bots** | Off | Lets other bots' posts into the chat Olisar reads, though Olisar never replies to bots. Busy bots can crowd out member messages. |
 
-With **Only when addressed** on, most messages are sorted by their wording alone. The unclear ones go to a quick check by a small model, and if that check fails, Olisar replies rather than staying quiet.
+With **Only when addressed** on, clear cases are sorted by wording, and unclear ones get a quick check. If that check fails, Olisar replies rather than staying quiet.
 
-The [Access control](#access-control) rules decide who Olisar answers at all. Olisar also limits how many replies it gives at once: each member gets eight in a row, then one every 15 seconds, and a whole server gets 30 in a row, then one every 4 seconds. All DMs share one allowance. Past that, Olisar sends the **When rate-limited** reply once (see [Command replies](#command-replies)) and leaves further messages unanswered until the allowance refills.
+Who Olisar answers at all is set on [Access control](#access-control). To prevent flooding, each member gets 8 replies in a row then 1 every 15 seconds, and each server gets 30 in a row then 1 every 4 seconds. All DMs share one limit. Past that limit, Olisar sends **When rate-limited** once ([Command replies](#command-replies)) and skips further messages until the limit refills.
 
-#### Mentions
+#### Stop Olisar from pinging people
 
-**Don't let Olisar ping** stops Olisar's replies from notifying people, even when a reply contains the mention. Tick any of **@everyone**, **@here** and **All roles**. All three start ticked, because any member could ask Olisar to say "@everyone". With one ticked, Olisar can still write the word, but nobody is notified.
+**Don't let Olisar ping** prevents mass notifications even when a reply contains the text (for example, if a member asks Olisar to say "@everyone").
 
-Mentions of individual members always work. The person Olisar replies to is never pinged by the reply itself.
+Tick any of **@everyone**, **@here**, and **All roles**. All three start ticked, so Olisar can write the text without notifying anyone. Uncheck one only if you want Olisar's replies to ping that group.
 
-#### Joining in on its own
+Mentions of individual members always ping. Discord's reply arrow never pings the person Olisar answers.
 
-With **Speak up on its own** on, Olisar can post in a conversation that nobody addressed to it. It only does this in channels set to `both`, because it judges the moment from the conversation it has stored there.
+#### Join conversations without being asked
 
-| Setting | What it does | Default |
+Turn on **Speak up on its own** to let Olisar reply in conversations nobody addressed to it. This works only in `both` channels, because Olisar reads stored chat history to pick the right moment. Admins can also toggle it from Discord with `/olisar proactive` (see [Slash commands](#slash-commands)).
+
+| Setting | Default | What it changes |
 | --- | --- | --- |
-| **Speak up on its own** | Turns unprompted messages on. | Off |
-| **Eagerness** | How much a message has to look like an open question before Olisar considers it. At low, Olisar waits for a clear question that has sat unanswered for a while; at medium it considers most questions, and at high nearly anything with a question mark. | low |
-| **Confidence threshold** | How sure a quick model check has to be, from 0 to 1, that Olisar would add something useful. Higher is more selective. | 0.7 |
-| **Global cooldown (s)** | The shortest gap between two unprompted messages anywhere on the server. | 60 |
-| **Channel cooldown (s)** | The shortest gap between two unprompted messages in the same channel. | 300 |
-| **Max per hour** | The most unprompted messages Olisar sends on the server in an hour. | 6 |
-| **Quiet hours (UTC)** | A daily window when Olisar doesn't speak up or react on its own. Set **From (hour)** and **To (hour)** in UTC; the console shows the same window in your time zone. | Off, and 23 to 7 when turned on |
+| **Speak up on its own** | Off | Turns unprompted replies on or off. |
+| **Eagerness** | **low** | How clearly a message must look like an open question before Olisar considers answering. |
+| **Confidence threshold** | `0.7` | How sure Olisar must be (`0` to `1`) that it would add something useful. Higher means fewer interruptions. |
+| **Global cooldown (s)** | `60` | Minimum wait between unprompted replies anywhere on the server (1 minute by default). |
+| **Channel cooldown (s)** | `300` | Minimum wait between unprompted replies in the same channel (5 minutes by default). |
+| **Max per hour** | `6` | Maximum unprompted replies across the server in an hour. |
+| **Quiet hours (UTC)** | Off (`23` to `7` when on) | Daily hours when Olisar doesn't speak up or react on its own. Set **From (hour)** and **To (hour)** in UTC; the console shows your local time. |
 
-Olisar only considers the newest message in a channel, and waits until it's at least 15 seconds old so people get a chance to answer first. It leaves alone messages more than 10 minutes old, bots, members the [Access control](#access-control) rules shut out, and anyone it joined in on in the last two minutes. Even when a message passes every check, Olisar can decide it has nothing to add, and it drops its reply if the conversation moves on while it's writing.
+##### Eagerness and confidence in chat
 
-When someone answers something Olisar just said without using Discord's reply arrow ("wait, what do you mean"), Olisar treats it as a conversation it's already part of. For that message the threshold drops by up to 0.3, but never below 0.3 unless you set it lower yourself.
+**Eagerness** decides which messages Olisar considers, and **Confidence threshold** sets how sure it must be before replying.
 
-For example, a server that wants Olisar mostly quiet might use Eagerness low, Confidence threshold `0.8`, Channel cooldown `600` and quiet hours from 23 to 7. Olisar then speaks up only on clear questions nobody has answered, at most once every 10 minutes per channel, and never overnight UTC.
+- At **low**, Olisar waits for a clear question that has sat unanswered for a bit, so it stays quiet most of the time.
+- At **medium**, it considers most questions posted in chat.
+- At **high**, it considers nearly any message with a question mark, so it chimes in much more often.
+- Raising **Confidence threshold** makes Olisar more selective; lowering it lets more borderline replies through.
 
-Admins can also turn this on or off from Discord with `/olisar proactive` (see [Slash commands](#slash-commands)).
+For a mostly quiet server, set **Eagerness** to **low**, **Confidence threshold** to `0.8`, **Channel cooldown (s)** to `600` (10 minutes), and **Quiet hours (UTC)** from `23` to `7`. Olisar then answers only clear unanswered questions, at most once every 10 minutes per channel, and stays silent overnight UTC. For a balanced start, leave the defaults (**low**, `0.7`, `60`s global, `300`s per channel, `6` per hour) and adjust after a day of chat.
 
-#### Reactions
+##### Built-in safeguards
 
-With **React with emoji** on, Olisar can add an emoji reaction to a message without replying. This works separately from **Speak up on its own**, with limits of its own.
+Olisar only considers the newest message in a channel once it's at least 15 seconds old, giving members time to answer first. It skips messages over 10 minutes old, bots, denied members ([Access control](#access-control)), and anyone it joined in on in the last 2 minutes. Even after a message passes every check, Olisar can decide it has nothing to add, and it drops the reply if the conversation moves on while it's writing.
 
-| Setting | What it does | Default |
+When someone responds directly to what Olisar said without using Discord's reply arrow ("wait, what do you mean"), Olisar treats it as an ongoing exchange. For that message, **Confidence threshold** drops by up to `0.3` (never below `0.3`, unless you set it lower yourself).
+
+#### React with emoji
+
+Turn on **React with emoji** to let Olisar add an emoji reaction to messages in `both` channels without posting a reply. It works separately from **Speak up on its own**, though **Quiet hours (UTC)** pause reactions too.
+
+| Setting | Default | What it changes |
 | --- | --- | --- |
-| **React with emoji** | Turns reactions on. | Off |
-| **Reaction confidence threshold** | How much a message has to invite a reaction, from 0 to 1, judged from its text. Jokes, wins, bad luck, excitement and posted images or files score higher. At 0, any message that isn't a question can get one. | 0 |
-| **Reaction cooldown (s)** | The shortest gap between two reactions in the same channel. | 60 |
-| **Reactions per hour** | The most reactions Olisar adds on the server in an hour. | 6 |
+| **React with emoji** | Off | Turns passive emoji reactions on or off. |
+| **Reaction confidence threshold** | `0` | How strongly a message must invite a reaction (`0` to `1`). At `0`, any non-question can get one. |
+| **Reaction cooldown (s)** | `60` | Minimum wait between reactions in the same channel (1 minute by default). |
+| **Reactions per hour** | `6` | Maximum passive reactions across the server in an hour. |
 
-Olisar considers the newest message in each `both` channel once it's between 5 seconds and 5 minutes old, and asks a small model for a single emoji, which it may decline to give. Questions never get a reaction, because someone asking wants an answer. Quiet hours apply to reactions too.
+Jokes, wins, bad luck, excitement, and posted images or files score higher for reactions. Questions never get passive reactions, because someone asking wants an answer. Olisar only considers the newest message once it's between 5 seconds and 5 minutes old, and may skip reacting if no emoji fits.
 
-#### Silent acknowledgments
+Start with the defaults (`0`, `60`s per channel, `6` per hour). If Olisar reacts to too many ordinary messages, raise **Reaction confidence threshold** above `0` so it waits for standout moments or media posts.
 
-**Silent acknowledgments**, under **Model & tools**, lets Olisar answer with a reaction instead of a message. It does this after carrying out a request, such as sending a DM, posting in another channel, remembering something or setting a reminder, and for messages that only need acknowledging, like "thanks". It's on by default.
+##### Silent acknowledgments
 
-Olisar never goes quiet after looking something up: if it searched the server, the knowledge base or the web, you get what it found. If the reaction or the request fails, it tells you in words. Turn the setting off and every reply is a message.
+**Silent acknowledgments** (under **Model & tools**, on by default) lets Olisar answer with a reaction instead of a message when no words are needed. It does this for brief acknowledgments like "thanks" and after finishing a request such as sending a DM, posting in another channel, remembering a fact, or setting a reminder.
+
+Olisar never uses a silent reaction after looking something up in the server, the knowledge base, or the web. If a request or reaction fails, it tells you in text. Turn **Silent acknowledgments** off if you want every response to be a message.
 
 #### Web search and live status
 
-These settings are under **Model & tools**, next to **Primary model**, which sets the models Olisar uses and is covered in [Models](#models).
+These settings sit under **Model & tools**, next to **Primary model** (covered on [Models](#models)).
 
-| Setting | What it does | Default |
+| Setting | Default | What it changes |
 | --- | --- | --- |
-| **Web search** | Lets Olisar look things up on the web with Google Search. | On |
-| **Web searches per day** | Shown on a free key. The most searches Olisar runs in this server in a day, which resets at midnight Pacific time. | 100 |
-| **Web searches per month** | Shown instead when the key has billing on. The most searches Olisar runs in this server in a calendar month. | 3,000 |
-| **Status & voice awareness** | Lets Olisar check, when someone asks, a member's current status and activity and who's in voice channels. It reads these live and never stores them. `/privacy` tells members about it. | Off |
+| **Web search** | On | Lets Olisar look things up with Google Search. Turn off to limit answers to your server and knowledge base. |
+| **Web searches per day** | `100` | Shown on a free Gemini key. Maximum searches for this server each day (resets midnight Pacific time). |
+| **Web searches per month** | `3,000` | Shown when billing is on. Maximum searches for this server each calendar month. |
+| **Status & voice awareness** | Off | Lets Olisar check a member's live status, activity, and voice channel when asked. Read live, never stored, and listed in `/privacy`. |
 
-Each server's cap counts only that server's searches, but Google's own allowance is shared by every server on the install, and it depends on the key:
+Each server's cap counts only that server, while Google's search allowance is shared across every server on your install.
 
-| Key | Google's search allowance |
+| Gemini key | Google's search allowance |
 | --- | --- |
-| Free | 500 searches a day, and only on Gemini 2.5 Flash and 2.5 Flash-Lite. Google's Gemini 3 models don't search on a free key, so Olisar runs a free key's searches on those two. Google only serves the 2.5 models to projects that used them before, so a key from a newer project has no free web search |
-| Billing on | 5,000 searches a month across Gemini 3 and newer, then $14 per 1,000. The Gemini 2.5 models have 1,500 a day of their own, then $35 per 1,000. Searches run on the reply chain |
+| Free key | 500 searches a day, only on Gemini 2.5 Flash and 2.5 Flash-Lite. Newer Google Cloud projects can't use Gemini 2.5 models, so they have no free web search. |
+| Billing on | 5,000 searches a month across Gemini 3 and newer models, then $14 per 1,000. Gemini 2.5 models get 1,500 a day, then $35 per 1,000. |
 
-Once the server reaches its cap, a free key's daily allowance runs out, or a key with billing on has spent its [budget](#api-keys), Olisar answers from what it already knows. [Usage](#usage--rate-limits) shows what's left.
+Once a server hits its cap, a free key runs out, or a billed key spends its [budget](#api-keys), Olisar answers from what it already knows. Check [Usage & rate limits](#usage--rate-limits) to see what's left.
 
-Checking who's in voice works as soon as the setting is on. Reading a member's status and activity also needs **Presence Intent**, which is off unless the operator sets it up.
+Voice channel checks work as soon as **Status & voice awareness** is on. Reading a member's status and activity also needs **Presence Intent**, which is off until the operator enables it.
 
 > [!WARNING]
 > **Turning on presence takes two steps**
-> Turn on **Presence Intent** in the [Discord Developer Portal](https://discord.com/developers/applications), under your app's **Bot > Privileged Gateway Intents**, and set `OLISAR_ENABLE_PRESENCE_INTENT=1` in the environment Olisar runs in. If the variable is set and the portal switch isn't, Discord refuses the connection and the bot stays offline.
+> Turn on **Presence Intent** in the [Discord Developer Portal](https://discord.com/developers/applications) under your app's **Bot > Privileged Gateway Intents**, and set `OLISAR_ENABLE_PRESENCE_INTENT=1` in the environment where Olisar runs. If the variable is set without the portal switch, Discord refuses the connection and the bot stays offline.
 
 
 #### Memory and summaries
 
-| Setting | What it does | Default |
-| --- | --- | --- |
-| **Context window (messages)** | How many recent messages from the channel Olisar reads before each reply, from 3 to 100. A higher number follows longer conversations and uses more tokens on every reply. | 12 |
-| **Summary token threshold** | Once a channel gathers this many new tokens of conversation, Olisar rolls them into a summary it can recall later. Lower summarizes more often and uses more quota. 500 or more. | 4000 |
-| **Glossary mine threshold** | Once a channel gathers this many new tokens, Olisar looks through them for new facts for the [glossary](#knowledge-base--glossary). 300 or more. | 1500 |
-| **Persona rebuild (messages)** | Olisar rebuilds a member's impression (see [Members](#members)) after this many new messages from them. 5 or more. | 15 |
+Most servers can leave these defaults alone. The last three settings are tucked under **Tuning thresholds** and only need changing when you want to save Gemini quota.
 
-The last three are folded under **Tuning thresholds**. All four work on the conversation Olisar stores, which only comes from channels set to `memory` or `both`. A `respond` channel stores nothing, so Olisar sees the message it's answering without the conversation around it. Older conversation comes back through summaries and recall, covered in [Memory & search](#memory--search).
+| Setting | Default | Range | What it changes |
+| --- | --- | --- | --- |
+| **Context window (messages)** | `12` | `3` to `100` | Recent messages Olisar reads before replying. Higher follows longer threads and uses more tokens. |
+| **Summary token threshold** | `4,000` | `500`+ | New conversation tokens gathered before Olisar writes a summary. Raise to summarize less often. |
+| **Glossary mine threshold** | `1,500` | `300`+ | New conversation tokens gathered before Olisar checks for new [glossary](#knowledge-base--glossary) facts. |
+| **Persona rebuild (messages)** | `15` | `5`+ | New messages from a member before Olisar refreshes their [impression](#members). |
+
+All four work only on stored chat from `memory` and `both` channels. A `respond` channel stores nothing, so Olisar only reads the message it's answering. See [Memory & search](#memory--search) for how older chat is recalled.
 
 > [!TIP]
 > **Running into rate limits**
-> Lower the context window a little, raise the summary token threshold, keep web searches per day modest, and consider starting the model chain at a Flash-Lite model (see [Models](#models)).
+> Lower **Context window (messages)** slightly, raise **Summary token threshold**, keep **Web searches per day** modest, or start on a Flash-Lite model on [Models](#models).
 
 ### Models
 
-Olisar writes with Google's Gemini models. For replies it uses a *fallback chain*: a ranked list of models it works down whenever the one it wants is busy or has run out of requests for the day. Every model in the chain is on the Gemini API's free tier, so a free key runs all of it. Gemini Pro models aren't in the chain, because the free tier doesn't include them. With billing on, model routing sends hard questions to Gemini 3.1 Pro (see Model routing below).
+Most servers never need to change anything here. Olisar writes replies with Google's Gemini models and works on a free key out of the box. Whenever a model is busy or out of daily requests, Olisar automatically moves to the next model down a ranked list (*fallback chain*).
 
-#### The reply chain
+#### Pick a starting model
 
-The chain, best model first:
-
-| Model | In the console | Per-minute cap, free key | Per-minute cap, billing on | Daily limit, free key |
-| --- | --- | --- | --- | --- |
-| `gemini-3.8-flash` | Gemini 3.8 Flash | 10 | 1,000 | 20 |
-| `gemini-flash-latest` | newest Flash (auto-updates) | 10 | 1,000 | Shares 3.8 Flash's |
-| `gemini-3.6-flash` | Gemini 3.6 Flash | 10 | 1,000 | 20 |
-| `gemini-2.5-flash` | Gemini 2.5 Flash | 10 | 1,000 | 20 |
-| `gemini-3.5-flash-lite` | Gemini 3.5 Flash-Lite | 15 | 4,000 | 500 |
-| `gemini-flash-lite-latest` | newest Flash-Lite (auto-updates) | 15 | 4,000 | Shares 3.5 Flash-Lite's |
-| `gemini-3.1-flash-lite` | Gemini 3.1 Flash-Lite | 15 | 4,000 | 500 |
-| `gemini-2.5-flash-lite` | Gemini 2.5 Flash-Lite | 15 | 4,000 | 1,000 |
-
-The per-minute cap is Olisar's own, set to stay near Google's limits for the key: the free tier's, or Google's Tier 1 limits once billing is on. When a model reaches it, Olisar moves to the next model instead of waiting. Memory search's model has a cap of its own, 100 a minute and 1,000 a day on a free key, and 3,000 a minute with billing on. Google counts every message or passage Olisar indexes as one request, so indexing 45 messages at once uses 45 of them. On a free key, indexing leaves 10 of the 100 requests a minute for replies. When memory search's model is busy or slow, a reply waits about a second for a slot and up to 5 seconds for Google's answer, then goes ahead without searching memory by meaning, so it can miss an older message or a knowledge base passage that time.
-
-Google doesn't publish free-tier daily limits, so these are the ones it named when it turned a free key away in October 2026: 20 requests a day on each Flash model and 500 on each Flash-Lite model, and 15 a minute on Flash-Lite. The two Gemini 2.5 models couldn't be checked, because Google only serves them to projects that used them before; 2.5 Flash is listed at the current Flash models' 20, and 2.5 Flash-Lite at its last published figure. Google sets the real limits for each project, and once it turns a model away for the day, [Usage](#usage--rate-limits) shows Google's figure instead. With billing on, Google's daily limits are far higher than these.
-
-The two `-latest` models are names Google points at its newest release, so what they run can change without an Olisar update. That's why they sit below the fixed versions, where they keep replies going if Google retires one. Google counts a `-latest` name against the daily limit of the model it points to (as of October 2026, `gemini-flash-latest` is `gemini-3.8-flash` and `gemini-flash-lite-latest` is `gemini-3.5-flash-lite`), so it adds no requests to the day: once that model is used up, so is its `-latest` name, and Olisar skips both. Olisar notices when Google moves a name.
-
-Google has deprecated Gemini 3.1 Flash-Lite and will turn it off no earlier than May 7, 2027. It stays in the chain until then because its daily limit is its own, about half of a free key's day. Google only serves the two Gemini 2.5 models to projects that used them before, so a key from a newer project skips them, and [Usage](#usage--rate-limits) shows them as **Not on this key**. Gemini 3.5 Flash and Gemini 3 Flash Preview have left the chain: a server whose **Primary model** was one of them moves to Gemini 3.8 Flash or Gemini 3.6 Flash, and so does `GEMINI_CHAT_MODEL` if it names one.
-
-#### Choose where the chain starts
-
-**Primary model** on the Behavior tab sets where this server's chain starts. It starts on **Automatic**, which lets model routing pick a model for each message when routing is on, and starts on `gemini-3.8-flash` when it's off. Choosing a model pins every reply to the chain from that model down, with no routing. Olisar only works down the chain from there, never up, so starting at `gemini-3.5-flash-lite` means this server's replies never use the Flash models. Starting lower trades some reply quality for higher daily limits and models that are less often busy, and with billing on, for cheaper replies.
+**Primary model** on the Behavior tab controls which model this server starts with. Leave it on **Automatic** (the default) unless you want to trade reply quality for higher free-tier limits or lower bills.
 
 1. Open Behavior.
-2. Under **Model & tools**, choose a **Primary model**.
+2. Under **Model & tools**, pick a **Primary model**.
 3. Press **Save changes**.
 
-Each server picks its own starting point, but every server on the install draws on the same daily limits.
+| Choice | What happens |
+| --- | --- |
+| **Automatic** (default) | Uses model routing to pick a model per message when routing is on, or starts at `gemini-3.8-flash` when routing is off. |
+| A specific model | Skips model routing and starts every reply at that model, moving only down the chain from there, never up. |
+
+For example, starting at `gemini-3.5-flash-lite` keeps this server off the Flash models, which gives higher daily limits on a free key and cheaper replies with billing on.
+
+Each server picks its own **Primary model**, while every server on your install shares the same daily limits.
 
 #### Model routing
 
-Model routing picks a model for each reply by what the message needs, on servers whose **Primary model** is **Automatic**. It's on by default with billing on and off by default on a free key. Turn it on or off with **Model routing** on [API keys](#api-keys). Olisar keeps one switch for each tier, so turning billing on or off brings back what you chose for that tier.
+Model routing automatically picks a lighter or stronger model for each message on servers whose **Primary model** is **Automatic**. Turn it on or off with **Model routing** on [API keys](#api-keys). It's on by default with billing on and off by default on a free key, and Olisar remembers your setting separately for free and billed keys.
 
-| Tier | For | Models | Thinking |
+| Tier | Used for | Models | Thinking |
 | --- | --- | --- | --- |
-| Light | Thanks, greetings, banter, a quick reaction | `gemini-3.5-flash-lite` and the other Flash-Lite models, then the rest of the chain | Minimal |
-| Standard | Questions, lookups, actions, images, and anything else | The reply chain from `gemini-3.8-flash` down, the same as without routing | The same as without routing |
-| Deep | Code and error messages, math, plans, comparisons, long or many-part requests | With billing on, `gemini-3.1-pro-preview`, then the reply chain. Otherwise the same as standard | High on Pro, otherwise the same as standard |
+| Light | Thanks, greetings, quick banter | `gemini-3.5-flash-lite` and the other Flash-Lite models, then the rest of the chain | Minimal |
+| Standard | Everyday questions, lookups, actions, images | The reply chain from `gemini-3.8-flash` down | Normal |
+| Deep | Code, error messages, math, plans, comparisons, multi-part requests | With billing on, `gemini-3.1-pro-preview`, then the reply chain. On a free key, same as Standard | High on Pro; normal otherwise |
 
-Olisar decides from the message's wording and how close it is to examples of each tier. The comparison uses the embedding memory search already made for the message, so routing costs no extra request. A few rules come first:
+A few rules keep routing predictable in chat:
 
-- A message with an image, a lookup, an action such as a reminder or a DM, or what reads like an attempt to override Olisar's instructions never goes light.
-- A reply nobody asked for, a DM from someone who isn't in the main server, and an attempt to override Olisar's instructions never go deep.
-- Within 10 minutes of Olisar answering a member on the standard or deep tier, their next message doesn't go light unless it only acknowledges, such as "thanks" or "lol". A "yes", "sure" or "do it" may be agreeing to something Olisar offered, so it doesn't count.
-- After a deep reply, a short question or a message that carries on from it ("and on Windows?", "what about the other one") stays deep.
+- Messages with images, lookups, actions (such as reminders or DMs), or attempts to override Olisar's rules never go to the Light tier.
+- Unprompted replies, DMs from people outside the main server, and attempts to override rules never go to the Deep tier.
+- Within 10 minutes of a Standard or Deep reply, that member's next message stays at least Standard unless it's a pure acknowledgment like "thanks" or "lol". Words like "yes", "sure", or "do it" stay Standard in case they're confirming an offer.
+- Short follow-ups to a Deep reply ("and on Windows?", "what about the other one?") stay Deep.
+- If a Light reply tries to use a tool or comes back blank, Olisar answers on the Standard tier instead.
 
-A light reply answers in words or with a reaction and nothing else. If the light model reaches for any other tool, writes a tool call out as text, or comes back empty, the standard tier answers instead, and nothing the light model asked for runs.
+On a free key, routing doesn't save money, but it stretches the Flash models' small daily limit (around 20 requests per model) by sending casual messages to Flash-Lite. As Flash gets close to running out for the day, more borderline messages go to Light.
 
-With billing on, deep replies go to Gemini 3.1 Pro first. In Olisar's tests Pro answered hard questions in 8 to 14 seconds, while `gemini-3.8-flash` set to think as hard often ran several web searches first and took up to two minutes, so a deep reply without Pro is sent as a standard one. **Use Gemini Pro for hard questions** on [API keys](#api-keys) turns Pro off. While it's on, Pro is held back:
+You can check the tier and model used under each reply in [Test chat](#persona), and see replies per tier and estimated savings on [Usage & rate limits](#usage--rate-limits).
+
+##### Gemini Pro limits and cost
+
+With billing on, Deep replies go to Gemini 3.1 Pro (`gemini-3.1-pro-preview`) first. A Pro reply costs about four times what a Flash reply costs and takes longer. Turn Pro off with **Use Gemini Pro for hard questions** on [API keys](#api-keys) if you want faster, cheaper replies on Flash only.
+
+While Pro is on, built-in limits keep it from running up your bill:
 
 - At most 5% of the last 24 hours' replies go to Pro, and always at least 3 a day.
 - Each member gets at most 10 Pro replies a day.
-- Pro stops once the month reaches 80% of the budget. Past the budget, its **At the budget** setting decides what happens (see [API keys](#api-keys)).
-- A deep reply past one of these limits is sent as a standard reply.
-
-A Pro reply costs about four times what a Flash reply does and takes longer than a standard one. [Usage](#usage--rate-limits) shows replies per tier, and what routing saved or added against replying with `gemini-3.8-flash` throughout.
-
-On a free key routing saves no money. It sends easy messages to Flash-Lite so the Flash models' daily allowance, which can be as little as 20 requests a model, lasts for the questions that need it. When the day is on pace to run Flash out, more borderline messages go light.
-
-The [test chat](#persona) shows the tier and model under each reply.
-
-#### When a model is unavailable
-
-| What happened | What Olisar does |
-| --- | --- |
-| Olisar has sent the model its per-minute cap | Uses the next model until a slot frees up |
-| Google turned a request away for the minute | Skips the model for 2 minutes. Memory search's model is skipped for as long as Google asks, between 5 seconds and 2 minutes |
-| Google returned a server error or was overloaded | Skips the model for 15 seconds |
-| A model hasn't answered a reply in 15 seconds, or 30 for Gemini Pro | Asks the next model too and uses the first answer. If the slow model loses, or hasn't answered after a minute, it's skipped for 2 minutes. Both requests count toward their models' limits |
-| Google said the model's daily limit is used up | Skips the model until the limits reset at midnight Pacific time, asking again once an hour in case billing was turned on |
-| Google said the model has been retired | Skips the model for an hour |
-
-If every model in the chain is unavailable at once, Olisar sends the **When rate-limited** reply, which you can reword on [Command replies](#command-replies). Replies come back on their own as models free up. [Usage](#usage--rate-limits) shows where each model stands and how much of today's allowance is left.
+- Pro stops once the month reaches 80% of your monthly budget. Past 100%, **At the budget** on **API keys** decides what happens next.
+- Any Deep reply past one of these limits answers on the Standard tier instead.
 
 #### Turn on billing
 
-Billing belongs to the key's Google Cloud project. To turn it on, press **Set up billing** next to the key's project in [Google AI Studio](https://aistudio.google.com/apikey). From then on Google charges for everything that project uses, at the rates on its [pricing page](https://ai.google.dev/gemini-api/docs/pricing), and the project has no free allowance left. So a key is either free or billed.
+Billing belongs to your key's Google Cloud project. To turn it on, open [Google AI Studio](https://aistudio.google.com/apikey) and press **Set up billing** next to your project.
 
-Olisar asks Google which one a key is with one tiny request to a model only billed keys can use. Google turns a free key away at no cost, and a billed one pays well under a hundredth of a cent. Olisar asks again every 6 hours on a free key and every 24 on a billed one, and sooner when a model Google had turned away for the day starts answering again, which is what turning on billing looks like. The check under the key on [API keys](#api-keys) shows the answer: **Works · free tier** or **Works · billing on**.
+Once billing is on, Google charges for everything that project uses at the rates on its [pricing page](https://ai.google.dev/gemini-api/docs/pricing), and the project has no free allowance left. A key is always either free or billed. Check the line under your key on [API keys](#api-keys) to confirm: it shows **Works · free tier** or **Works · billing on**.
 
-With billing on:
+Turning on billing changes six things:
 
-- Replies stay near the top of the chain, because Google's daily limits are far higher and Olisar raises its own per-minute caps to match (see the table above).
-- Olisar makes images with Gemini, and Cloudflare becomes optional (see [Images](#images)).
-- Web search runs on the reply chain, with 5,000 searches a month included (see [Behavior](#behavior)).
-- [Usage](#usage--rate-limits) shows what the bot has spent instead of what's left, and you can set a monthly budget on [API keys](#api-keys).
+- Replies stay near the top of the chain, because Google's limits are much higher.
+- Model routing turns on by default and sends hard questions to Gemini 3.1 Pro.
+- Olisar generates images with Gemini (about 3¢ an image), making Cloudflare optional (see [Images](#images)).
+- Web search runs on the reply chain with 5,000 searches a month included (see [Behavior](#behavior)).
+- [Usage & rate limits](#usage--rate-limits) tracks estimated spend instead of requests left, and you can set a monthly budget on **API keys**.
 - Google stops using what Olisar sends to improve its products (see [Privacy & data](#privacy--data)).
-- Model routing is on by default, and sends hard questions to Gemini 3.1 Pro (see Model routing above).
 
-#### Models for other work
+#### When models run out
 
-| Work | Models |
-| --- | --- |
-| Replies and `/ask` | The reply chain, from the server's **Primary model** down, or the tier model routing picks when it's **Automatic** |
-| Summaries, member impressions, the glossary, `/catchup`, deciding whether to join in or react, and checking whether a mention of Olisar's name is addressed to it | `gemini-3.5-flash-lite`, then `gemini-flash-lite-latest`, then `gemini-3.1-flash-lite`, then `gemini-2.5-flash-lite` |
-| Web search | With Google Search, whatever the server's **Primary model**. On a free key, `gemini-2.5-flash`, then `gemini-2.5-flash-lite`. With billing on, the reply chain from `gemini-3.8-flash` down |
-| Describing posted images for search | `gemini-3.5-flash-lite`, then `gemini-3.1-flash-lite`, then `gemini-2.5-flash-lite`, then `gemini-flash-lite-latest` |
-| Memory search | `gemini-embedding-001`, with no fallback |
-| Image generation | With billing on, `gemini-3.1-flash-lite-image` (Nano Banana 2 Lite). On a free key, FLUX.1 [schnell] on Cloudflare Workers AI |
+If a model hits its per-minute limit, is overloaded, or answers slowly, Olisar moves to the next model down the chain automatically. If a model uses up its daily limit on a free key, Olisar skips it until Google's limits reset at midnight Pacific time.
 
-When someone posts an image in a message Olisar answers, the reply model looks at the image itself.
+If every model in the chain is unavailable at once, Olisar sends the **When rate-limited** reply (editable on [Command replies](#command-replies)). Replies resume on their own as models free up. Check [Usage & rate limits](#usage--rate-limits) to see each model's status, how much of today's allowance is left, and how to make it last longer.
 
-Gemini's image models aren't on the free tier, so a free key makes images on Cloudflare, which needs a Cloudflare token and account ID on [API keys](#api-keys). [Images](#images) covers both.
+#### The reply chain
+
+Every model below is available on Google's free tier, ranked best first. Gemini Pro models aren't in this chain because they require billing.
+
+| Model | In the console | Daily limit, free key |
+| --- | --- | --- |
+| `gemini-3.8-flash` | Gemini 3.8 Flash | 20 |
+| `gemini-flash-latest` | newest Flash (auto-updates) | Shares 3.8 Flash's |
+| `gemini-3.6-flash` | Gemini 3.6 Flash | 20 |
+| `gemini-2.5-flash` | Gemini 2.5 Flash | 20 |
+| `gemini-3.5-flash-lite` | Gemini 3.5 Flash-Lite | 500 |
+| `gemini-flash-lite-latest` | newest Flash-Lite (auto-updates) | Shares 3.5 Flash-Lite's |
+| `gemini-3.1-flash-lite` | Gemini 3.1 Flash-Lite | 500 |
+| `gemini-2.5-flash-lite` | Gemini 2.5 Flash-Lite | 1,000 |
+
+Google doesn't publish exact free-tier daily limits, so these are starting estimates. Once Google turns a model away for the day, [Usage & rate limits](#usage--rate-limits) switches to Google's limit for your project. With billing on, daily limits are much higher.
+
+The two `-latest` names don't appear in the **Primary model** picker. They sit in the chain as automatic backups in case Google retires a fixed version, and share the daily limit of the model they point to, so they don't add extra requests.
+
+Google only serves the two Gemini 2.5 models to projects that used them before. A key from a newer project skips them and shows **Not on this key** on **Usage**. Google plans to turn off Gemini 3.1 Flash-Lite no earlier than May 7, 2027.
+
+Background work (summaries, member impressions, the glossary, `/catchup`, and image descriptions) runs on the Flash-Lite models, so it shares their daily limits. When someone posts an image in a message addressed to Olisar, the reply model reads the image directly. For drawing new images, see [Images](#images).
 
 ### Channels
 
-The Channels tab gives each channel a *mode*, which decides whether Olisar reads it, remembers it and talks in it. Every channel starts as `off`, so on a new server Olisar doesn't reply anywhere until you set at least one channel to `respond` or `both`.
+The Channels tab sets a *mode* for each Discord channel, deciding whether Olisar reads it, remembers it, or replies there. Every channel starts as `off`, so on a new server Olisar stays silent until you set at least one channel to `respond` or `both`.
+
+#### Choose where Olisar talks
+
+1. Open Channels. Channels appear under their categories in the same order as your Discord sidebar.
+2. Find the channel, or type part of its name in **Filter channels…**.
+3. Pick a mode from the first dropdown beside it. To update every channel in a category at once, use the **Set all** dropdown on the category row.
+4. Press **Save changes**.
+
+The line under each channel summarizes what its settings do. Until at least one channel is set to `respond` or `both`, a warning at the top of the tab reminds you Olisar doesn't reply anywhere yet.
+
+The list shows text channels and forums, and new channels created in Discord appear within about 90 seconds. Admins can also toggle the current channel from Discord: `/olisar watch` sets it to `both`, and `/olisar unwatch` sets it to `off` (see [Slash commands](#slash-commands)).
 
 #### Channel modes
 
-| Mode | What Olisar does there | For example |
+| Mode | What Olisar does there | When to pick it |
 | --- | --- | --- |
-| `off` | Doesn't store the conversation, reply or join in. | A private mod channel |
-| `memory` | Reads and remembers the conversation, but never speaks. | A channel Olisar should know about but stay out of |
-| `respond` | Replies when addressed, but stores nothing, so it answers each message without the conversation around it. | A bot channel where every question stands alone |
-| `both` | Reads, remembers and replies when addressed. The only mode where it can join in or react on its own. | `#general` |
-| `resource` | Keeps the channel's latest 50 messages as reference and carries them into replies. Doesn't reply there. | `#rules`, `#roles-list` |
-| `feed` | Keeps only the last 3 messages as background, never summarized. Doesn't reply there. | `#announcements`, `#game-news` |
+| `off` | Doesn't store chat, reply, or join in. Default for every channel. | Private or mod channels Olisar should ignore. |
+| `both` | Reads, remembers, and replies when addressed. Only mode where it can join in or react on its own. | Active chat rooms like `#general`. |
+| `respond` | Replies when addressed, but stores nothing, so each answer ignores earlier chat. | Bot channels where questions stand alone. |
+| `memory` | Reads and remembers chat, but never replies. | Channels Olisar should know about while staying quiet. |
+| `resource` | Keeps the latest 50 messages as reference for replies. Never replies there. | `#rules` or `#roles-list`. |
+| `feed` | Keeps only the last 3 messages as background, with no summaries. Never replies there. | `#announcements` or `#game-news`. |
 
-What "addressed" means, and the settings for joining in on its own, are on [Behavior](#behavior). `/ask` works in every channel whatever its mode (see [Slash commands](#slash-commands)).
-
-#### Set a channel's mode
-
-1. Open Channels. Channels are listed under their categories in the same order as your Discord sidebar.
-2. Find the channel, or type part of its name in **Filter channels…**.
-3. Choose a mode from the dropdown beside it. To set every channel in a category at once, use the **Set all** dropdown on the category's row.
-4. Press **Save changes**.
-
-The line under each channel sums up what its settings add up to. Until one channel is set to `respond` or `both`, a warning at the top of the tab says Olisar doesn't reply anywhere yet.
-
-The list holds the server's text channels and forums. A channel you've created in Discord shows up within about a minute and a half.
-
-Admins can also set the current channel from Discord: `/olisar watch` sets it to `both` and `/olisar unwatch` sets it to `off`.
+See [Behavior](#behavior) for what counts as addressed and how unprompted replies work. `/ask` works in every channel regardless of its mode (see [Slash commands](#slash-commands)).
 
 #### Threads and forums
 
-A thread follows its parent channel's mode, and a forum post follows its forum's. Each thread is still its own conversation, so Olisar doesn't mix up what was said in two threads under the same channel. Forums appear in the list tagged **forum**.
+A thread follows its parent channel's mode, and a forum post follows its forum's mode. Each thread stays a separate conversation, so Olisar doesn't mix up two threads under the same channel. Forums are tagged **forum** in the channel list.
 
-`resource` and `feed` only work on text channels. Set on a forum, they do nothing.
+`resource` and `feed` work on text channels only. Setting them on a forum has no effect.
 
 #### Resource and feed channels
 
-Olisar reads `resource` and `feed` channels from Discord about every 90 seconds, so edits and deletions there reach it soon after. Posts by other bots and webhooks are included, since announcements are often automated; Olisar's own messages aren't. A resource channel adds up to 3,500 characters to a reply.
+Olisar checks `resource` and `feed` channels in Discord about every 90 seconds, so edits and deletions update shortly after. Posts from other bots and webhooks are included (useful for automated announcements), while Olisar's own messages are skipped. Each `resource` channel adds up to 3,500 characters to a reply.
 
-A reply only draws on resource and feed channels that the person Olisar is answering can open. A member who can't see a staff `#announcements` channel doesn't get its posts in their replies. Members who have asked Olisar not to remember them are left out of both.
+A reply only uses `resource` and `feed` channels that the person asking can open in Discord. A member without access to a staff `#announcements` channel never gets its posts in their replies. Messages from members who asked Olisar not to remember them are left out of both.
 
 #### Search indexing
 
-The second dropdown on each row, **indexed** or **not indexed**, is separate from the mode. It decides whether the channel's messages can be found when someone asks Olisar to search the server. Every channel is indexed to start with, including `off` channels, and indexing doesn't make Olisar remember or reply there. The **Index all** dropdown on a category's row sets every channel in it.
+The second dropdown on each row sets **indexed** or **not indexed**, independent of the channel's mode. It controls whether messages from that channel appear when someone asks Olisar to search the server.
+
+Every channel starts **indexed**, including `off` channels. Indexing doesn't make Olisar remember the conversation or reply there. Switch a channel to **not indexed** if you want it kept out of server search, or to stop Olisar from spending quota describing images posted in a busy media channel. Use **Index all** on a category row to update every channel in that category.
 
 > [!WARNING]
 > **Turning indexing off erases the channel's index**
-> When you save a channel as **not indexed**, Olisar deletes what it had already indexed from that channel and its threads. Turning it back on reads the channel's history into the index again, in the background. See [Memory & search](#memory--search).
+> When you save a channel as **not indexed**, Olisar deletes everything already indexed from that channel and its threads. Switching it back to **indexed** reads the channel's history back into the index in the background. See [Memory & search](#memory--search).
 
 ### Access control
 
-The Access tab decides which roles can use Olisar on this server. It also holds two switches that save as soon as you flip them: whether Olisar needs the PIN to change its own settings, and the [member portal](#member-portal).
+The Access tab decides which Discord roles can use Olisar on this server. It also holds two switches that save as soon as you flip them: requiring the tool PIN for chat edits, and opening the [member portal](#member-portal).
 
-#### Role rules
+#### Control who can use Olisar
 
-Every role on the server is listed with one of three states. `@everyone` isn't listed, since every member has it.
+Every role starts as `open`, so everyone on the server can talk to Olisar by default. Members with **Manage Server** can always use Olisar regardless of role rules, so you can't lock yourself out.
 
-| State | Effect |
-| --- | --- |
-| `open` | Adds no restriction. Every role starts here. |
-| `allowed` | Once any role is `allowed`, only members with an allowed role can use Olisar. Everyone else is shut out. |
-| `blocked` | Members with this role can't use Olisar, even if they also have an allowed role. |
+> [!WARNING]
+> **Marking any role allowed locks everyone else out**
+> As soon as you set even one role to `allowed`, every member without an `allowed` role (except server admins) is locked out of Olisar. If you want to block only a few people, leave other roles `open` and set the unwanted role to `blocked` instead.
 
-Members with **Manage Server** can always use Olisar, whatever their roles, so you can't lock yourself out. The line under the legend sums up the current rules and names the roles involved.
 
-For example, set `@Member` to `allowed` and leave every other role `open`, and only members with `@Member` (plus anyone with Manage Server) can use Olisar. Or set only `@Muted` to `blocked`, and everyone except muted members can.
+| State | What it does | When to use it |
+| --- | --- | --- |
+| `open` | Default for every role. Adds no restriction. | Keep Olisar available to everyone, or leave non-target roles unchanged. |
+| `allowed` | Switches the server to allow-list mode: only members with an `allowed` role (and admins) can use Olisar. | Limit Olisar to specific roles, such as `@Member` or subscribers. |
+| `blocked` | Denies Olisar to members with this role, even if they also hold an `allowed` role. | Shut out specific groups, such as `@Muted`, without affecting anyone else. |
 
-#### Restrict Olisar to some roles
+`@everyone` isn't listed because every member has it. The status line above the role list summarizes who currently has access and names the roles involved.
+
+For example, to allow only `@Member`, set `@Member` to `allowed` and leave every other role `open`. To block only `@Muted`, set `@Muted` to `blocked` and leave every other role `open`.
+
+##### Change role access
 
 1. Open Access.
-2. Under **Roles**, find the role, or type part of its name in **Filter roles…**.
-3. Set it to `allowed`. To set every role the filter shows at once, use the **Set all** dropdown.
+2. Under **Roles**, find the role or narrow the list with **Filter roles…**.
+3. Pick `open`, `allowed`, or `blocked`. Use the **Set all** dropdown to change every role currently shown by the filter.
 4. Press **Save changes**.
 
-The role list comes from Discord and updates within about a minute and a half of a change there.
+The role list syncs from Discord within about 90 seconds of any change there.
 
 #### What the rules cover
 
-The rules decide whether Olisar answers someone:
+Role rules decide whether Olisar answers someone:
 
 - in a channel or a DM
 - through `/ask` and `/catchup`
-- when it joins in or reacts on its own, where it passes over anyone it would otherwise ignore
+- when it joins in or reacts on its own (Olisar skips anyone denied here)
 
-They don't apply to `/privacy`, `/forget-me`, `/dm-indexing` or `/ping`, which anyone can run, or to commands added by extensions. The `/olisar` commands need **Manage Server** (see [Slash commands](#slash-commands)).
+They never block `/privacy`, `/forget-me`, `/dm-indexing`, `/ping`, or commands added by extensions. The `/olisar` commands require **Manage Server** (see [Slash commands](#slash-commands)).
 
-A DM is checked against the main server's rules (see [Servers](#servers)). Someone who isn't in the main server has no roles there, so once the main server marks any role `allowed`, they can't DM Olisar.
+DMs follow your main server's access rules (see [Servers](#servers)). Anyone who isn't in the main server has no roles there, so once the main server marks any role `allowed`, non-members can't DM Olisar either.
 
-#### What a denied member sees
+##### What a denied member sees
 
-In a channel or a DM, nothing: Olisar ignores the message without saying why. If they run `/ask` or `/catchup`, only they see the **When access is denied** reply, which you can reword on [Command replies](#command-replies).
+In a channel or a DM, Olisar ignores the message without replying. If a denied member runs `/ask` or `/catchup`, only they see the **When access is denied** reply, which you can reword on [Command replies](#command-replies).
 
 #### Change settings from Discord
 
-Admins can ask Olisar in Discord to show or change its own settings, for example "turn off web search", "add https://wiki.example.com to your knowledge base" or "rename yourself to Sol and update your bio". Olisar offers this to people with **Manage Server** on the server and to the operator, and only when they address it. In a DM, it acts on the main server, so you need Manage Server there.
+Members with **Manage Server** on this server, and the operator, can ask Olisar in Discord to show or change its settings when they address it. For example, you can say "turn off web search", "add https://wiki.example.com to your knowledge base", or "rename yourself to Sol and update your bio". In a DM, changes apply to the main server, so you need **Manage Server** there.
 
 | Area | What Olisar can change from chat |
 | --- | --- |
-| Persona | Every field on the [Persona](#persona) tab |
-| Behavior | Every setting on the [Behavior](#behavior) tab |
+| Persona | Every field on [Persona](#persona) |
+| Behavior | Every setting on [Behavior](#behavior) |
 | Command replies | Every reply except **When a tool needs the PIN** |
-| Knowledge | Add, re-read, schedule or remove sources (public web addresses only), rebuild or clear the search index, and delete or mine glossary facts |
+| Knowledge | Add, re-read, schedule, or remove public web sources; rebuild or clear the search index; delete or mine glossary facts |
 | Members | Rebuild a member's impression |
 
-It can't change channel modes, the access rules on this tab, extensions or API keys.
+Olisar can't change channel modes, access rules, extensions, or API keys from chat.
 
-A change applies from Olisar's next reply. Each one shows in the **Activity** list, on the Knowledge tab and under **Settings > Activity**, marked **Via Discord chat** with the value it replaced. There's no Undo for a change made in chat, so that earlier value is how you put it back.
+Each change takes effect from the next reply and appears in **Activity** (on the Knowledge tab and under **Settings > Activity**), marked **Via Discord chat** with the value it replaced. There is no Undo button for chat edits, so use that earlier value to put it back.
 
-#### Require the PIN
+##### Require the PIN
 
-Under **Require the PIN**, **For Olisar to change its own settings** makes every change asked for in chat wait for someone to enter the tool PIN in Discord. It's on for every server to start with. Showing settings never needs the PIN, and changes you make in the console never do.
+Under **Require the PIN**, **For Olisar to change its own settings** is on by default for every server. When on, every change requested in Discord waits for someone to enter the four-digit tool PIN in Discord. Viewing settings and making edits in the console never ask for the PIN.
 
-One PIN entry covers the rest of that reply, so "rename yourself and rewrite your bio" asks once. If no PIN is set, Olisar refuses the changes, and the card says so with a **Set a PIN** link. The PIN itself, what the prompt looks like and how long it waits are under **Settings > Security** (see [Console settings](#console-settings)).
+One PIN entry covers the rest of that reply, so "rename yourself and rewrite your bio" asks once. If no PIN is set, Olisar refuses chat edits, and the card shows a **Set a PIN** link. Set the PIN and its wait timer under **Settings > Security** (see [Console settings](#console-settings)).
 
 > [!WARNING]
-> **Turning the PIN off**
-> With the switch off, anyone with Manage Server on this server can change Olisar's persona, behavior and knowledge by asking it in Discord. The console asks you to confirm, and the change gets its own entry in Activity.
+> **Turning the PIN off removes Discord confirmation**
+> With this switch off, anyone with **Manage Server** on this server can change Olisar's persona, behavior, and knowledge base by asking it in Discord. The console asks you to confirm, and the change is logged in Activity.
 
 
 #### Member portal
 
-The **Member portal** card at the bottom of the tab turns on a page where members see and manage what Olisar stores about them. It's covered in [Member portal](#member-portal).
+The **Member portal** card at the bottom of the tab opens a self-service page where members can view and manage what Olisar stores about them. See [Member portal](#member-portal).
 
 ### Member portal
 
-The member portal is a web page where members of your server sign in with Discord and see what Olisar has stored about them. From there they can delete single remembered facts, choose what Olisar may keep, download everything, or erase it. Each member sees only their own data.
+The member portal is a web page where server members sign in with Discord to view, correct, download, or delete what Olisar stores about them. Each member sees only their own data.
 
-It's off until you turn it on, and you turn it on per server. It also needs remote access: until the console has a public address, through Tailscale Funnel (see [Remote access](#remote-access)) or because Olisar runs on a server (see [Host on a server](#host-on-a-server)), members would have nowhere to open it. Without that, the switch stays disabled and the card links to remote access instead.
+The portal is off by default and configured per server. Before you can turn it on, your console needs a public web address, either through Tailscale Funnel (see [Remote access](#remote-access)) or by running Olisar on a server (see [Host on a server](#host-on-a-server)). Until then, the switch stays disabled and links to remote access.
 
 #### Open the portal
 
 1. Open Access.
 2. In the **Member portal** card, turn on **Open the portal**. It saves as soon as you flip it.
-3. To show members the impression Olisar has written of them, also turn on **Show each member their impression** and confirm.
+3. To let members read the profile Olisar wrote about them, also turn on **Show each member their impression** and confirm.
 
-Once the portal is open, `/privacy` ends with a line linking to it, which is how most members will find it. You can reword that line on [Command replies](#command-replies).
+Once the portal is open, `/privacy` adds a link to it at the end of its message, which is how most members find it. You can reword that line under `privacy_portal` on [Command replies](#command-replies).
 
-Members sign in at the same address as the console. Someone with **Manage Server** on any server Olisar is in gets the console instead of the portal. A member in several servers that have opened the portal can switch between them at the top of the page.
+Members sign in at the same web address as the console. Anyone with **Manage Server** on any server Olisar is in gets the console instead of the portal. A member in more than one server with the portal open can switch between servers at the top of the page.
 
 > [!WARNING]
 > **Impressions can be unflattering or wrong**
-> Olisar's model writes each impression from a member's messages. It stays hidden, even with the portal open, until you turn on **Show each member their impression**. Read a few on the Members tab before you decide.
+> Olisar's model writes each impression from a member's messages, and it stays hidden until you turn on **Show each member their impression** (off by default). Read a few on Members before deciding.
 
 
 #### What a member sees
 
-The page opens with a summary of what Olisar has kept from them on this server: how many of their messages it stores, how many are in the search index, how many things it has written down about them, and when they tend to talk. Each figure opens a breakdown, such as which channels the messages came from.
+The top of the portal summarizes what Olisar stores for that member on this server: stored messages, searchable indexed messages, remembered things, and when they usually talk. Selecting any figure opens a breakdown, such as which channels the messages came from.
 
 | Section | What's in it |
 | --- | --- |
-| **How it sees you** | The impression Olisar has written of them, if you've chosen to show it. **That's not right** lets them say what's wrong. Olisar keeps the correction as a note about them, which outranks anything it picked up from their messages. |
-| **What it remembers** | Every fact, preference and event Olisar has saved about them, with a **Source** link to the message it came from and a delete button on each. |
-| **What it may keep** | Switches for what Olisar stores from now on, described below. |
-| **Waiting on** | Their pending reminders, including ones Olisar set after they mentioned a date, each with a button to cancel it. |
-| **Export or erase** | **Download** saves everything Olisar has about them on this server as a JSON file. **Erase** deletes it, after they type the server's name to confirm. |
+| **How it sees you** | Olisar's written impression of them, if you turned it on. **That's not right** lets them submit a correction, which Olisar saves as a note that outranks what it inferred from their messages. |
+| **What it remembers** | Every saved fact, preference, and event about them, with a **Source** link to the original message and a delete button on each. |
+| **What it may keep** | Switches controlling what Olisar stores going forward (listed below). |
+| **Waiting on** | Pending reminders, including ones Olisar created from dates they mentioned, each with a cancel button. |
+| **Export or erase** | **Download** saves their data on this server as a JSON file. **Erase** deletes it after they type the server's name to confirm. |
 
-Erasing from the portal covers only the server shown. `/forget-me` covers every server Olisar is in and DMs too (see [Privacy & data](#privacy--data)).
+**Erase** in the portal covers only the server shown. `/forget-me` deletes data across every server Olisar is in plus DMs (see [Privacy & data](#privacy--data)).
 
 The portal's settings button offers only **Size** and **Feedback**.
 
-#### What members can switch off
+#### Privacy switches members control
 
-| Switch | When it's off |
+Each switch starts on (except **Pause everything**, which starts off) and changes only what Olisar keeps from that point forward. Anything already stored stays until the member deletes it.
+
+| Switch | When switched off |
 | --- | --- |
 | **Remember me here** | Olisar stops storing and indexing their messages on this server. |
-| **Let anyone search my messages** | Their messages stop going into the search index. Olisar still remembers the conversation. |
-| **Save our direct messages** | Olisar stops storing and indexing their DMs with it. This covers DMs from every server, and does the same as `/dm-indexing`. |
-| **Pause everything** | Set to **24 hours** or **7 days**, Olisar stores and indexes nothing of theirs on this server until the time is up. **Resume now** ends it early. |
-
-These switches change what Olisar keeps from then on. Anything already stored stays until they delete it.
+| **Let anyone search my messages** | Their messages stay out of the search index, while Olisar still remembers the conversation. |
+| **Save our direct messages** | Olisar stops storing and indexing their DMs across every server, doing the same as `/dm-indexing`. |
+| **Pause everything** | Set to **24 hours** or **7 days**, Olisar stores and indexes nothing of theirs on this server until the timer ends. **Resume now** ends it early. |
 
 ### Command replies
 
-The Command replies tab lets you rewrite the fixed text Olisar sends: the confirmations for its slash commands, and a few automatic replies, such as the one it sends when it's rate-limited. Use it to keep these messages in the same voice as your persona.
+The Command replies tab lets you rewrite Olisar's fixed messages: confirmations for slash commands, plus automatic notices such as rate-limit replies. Touch these when you want fixed messages to match your server's persona instead of the default wording.
 
 #### Rewrite a reply
 
-1. Open Command replies. **Slash commands** lists the command confirmations, and **Automatic replies** lists the rest.
-2. Type your text in the reply's box. The box shows the default in grey until you do.
-3. Check the preview beside the box, which shows the reply as it will look in Discord. A rewritten reply gets a **Custom** badge.
+1. Open Command replies. Command confirmations sit under **Slash commands**, and system messages sit under **Automatic replies**.
+2. Type your new wording in the reply's box. Empty boxes show the default text in grey.
+3. Check the preview beside the box to see how it looks in Discord. Rewritten replies get a **Custom** badge.
 4. Press **Save changes**.
 
-Each server keeps its own wording, and every reply, slash-command confirmations included, uses the wording of the server it's sent in. To go back to the default, clear the box and save. Discord formatting such as bold, italics and inline code works, and the preview shows it.
+Each server keeps a separate set of replies, and every reply uses the text of the server where it's sent. To go back to the default, clear the box and press **Save changes**. Discord formatting such as bold, italics, and inline code works and renders in the preview.
 
 #### Placeholders
 
-A placeholder is a word in braces that Olisar fills in when it sends the reply. The default for `/olisar status` is `This channel's mode is **{mode}**.`, and Olisar puts the channel's mode where `{mode}` is. Each reply lists the placeholders it offers under its label.
+A *placeholder* is a word in braces that Olisar replaces with a value when sending the reply. For example, `/olisar status` defaults to `This channel's mode is **{mode}**.`, where `{mode}` becomes the channel's mode. Each reply lists its available placeholders under its label.
 
-- A placeholder the reply doesn't offer comes out empty.
-- A stray `{` or `}` breaks the template, and Olisar sends the default instead. Write `{{` or `}}` to show a brace.
+- Any placeholder not listed for that reply comes out empty.
+- A stray `{` or `}` breaks the template, and Olisar sends the default text instead. Write `{{` or `}}` to display a literal brace.
 
-#### The less obvious replies
+#### Automatic and special replies
+
+Most slash-command confirmations are self-explanatory. The table below covers automatic messages and replies with special rules.
 
 | Reply | When Olisar sends it | Placeholders |
 | --- | --- | --- |
-| **/forget-me (opt-out line)** | After the `/forget-me` confirmation, when the member also chose `stop_remembering: true`. | None |
-| **When rate-limited** | Every model is out of requests, or a member is sending messages faster than their reply allowance (see [Behavior](#behavior)). When the allowance runs out on `/ask` or `/catchup`, only the person who ran it sees the reply. | None |
-| **When the budget is spent** | A key with billing on has spent the month's budget, and **At the budget** is set to stop (see [API keys](#api-keys)). It lasts until the 1st, Pacific time. | None |
-| **When it draws a blank** | A reply came back empty or failed, which includes having no Gemini key. With remote access on, Olisar adds a **Report this** button that sends you the failure (see [Console settings](#console-settings)). | None |
-| **When access is denied** | Someone the [Access control](#access-control) rules shut out runs `/ask` or `/catchup`. Only they see it. In chat, they get no reply at all. | None |
-| **When a tool needs the PIN** | Olisar asks for the tool PIN before changing its own settings. The prompt never pings anyone, and it can't be reworded by asking Olisar in chat. If your text leaves out `{details}`, Olisar adds it on its own line, because whoever types the PIN needs to see what they're approving. | `{tool}`, `{details}`, `{seconds}` |
-| **privacy_portal** | The line added to the end of `/privacy` when the [member portal](#member-portal) is open. | `{url}` |
+| **/forget-me (opt-out line)** | Sent after the `/forget-me` confirmation when a member runs it with `stop_remembering: true`. | None |
+| **When rate-limited** | Every model is out of requests, or a member or server hits its reply-speed limit ([Behavior](#behavior)). Shown privately on `/ask` and `/catchup`. | None |
+| **When the budget is spent** | A billed key has spent its monthly budget and **At the budget** is set to stop ([API keys](#api-keys)). Lasts until the 1st, Pacific time. | None |
+| **When it draws a blank** | A reply failed or came back empty, including with no Gemini key. Adds a **Report this** button when remote access is on ([Console settings](#console-settings)). | None |
+| **When access is denied** | Someone blocked by [Access control](#access-control) runs `/ask` or `/catchup`. Shown privately; regular chat gets no reply. | None |
+| **When a tool needs the PIN** | Olisar asks for the tool PIN before changing its settings. Never pings anyone, and can't be rewritten from Discord chat. | `{tool}`, `{details}`, `{seconds}` |
+| **privacy_portal** | Added to the end of `/privacy` when the [member portal](#member-portal) is open. | `{url}` |
 
-In the PIN prompt, `{tool}` is the name of the tool Olisar wants to run, such as `change_setting`, `{details}` says what the change would do, and `{seconds}` is how long the prompt waits. The `/privacy` reply itself isn't on this tab.
+In **When a tool needs the PIN**, `{tool}` is the tool name (such as `change_setting`), `{details}` describes what the edit will do, and `{seconds}` is how long the prompt waits. If your custom text leaves out `{details}`, Olisar adds it on a new line so whoever types the PIN can see what they're approving.
+
+The main `/privacy` reply itself isn't editable on this tab.
 
 ### API keys
 
-The API keys tab holds the keys Olisar uses to reach outside services. One set of keys covers every server on this install, so only the operator sees the tab (see [Hosting & your data](#hosting--your-data)); Manage Server on a server isn't enough.
+The API keys tab holds the *API keys* (private passwords that connect Olisar to outside services) for Google Gemini and Cloudflare Workers AI. One set of keys covers every server on this install, so only the operator sees this tab (see [Hosting & your data](#hosting--your-data)); **Manage Server** isn't enough.
 
-| Service | What it powers | Required |
+The setup wizard asks for your Gemini key during initial setup (see [First-run setup wizard](#first-run-setup-wizard)), and you can add or swap keys here at any time. The Star Citizen extension's optional UEX token sits on that extension's page instead (see [Extensions](#extensions)).
+
+#### What is free and what costs money
+
+You can run Olisar completely free, or turn on Google billing later if you want higher limits. Google never charges a free Gemini key unless you go into Google AI Studio and set up billing on that project yourself.
+
+| Service and feature | Free | Paid (optional) |
 | --- | --- | --- |
-| Google Gemini | Every reply, plus summaries, memory search, image descriptions and everything else that uses a model (see [Models](#models)) | Yes |
-| Cloudflare Workers AI | Image generation on a free Gemini key, and a fallback for Gemini's images with billing on (see [Images](#images)) | No |
+| Google Gemini (required) | Free tier runs replies, summaries, memory search, and image descriptions within daily request limits (see [Models](#models)). | With billing on, Google charges per request at its API rates for higher limits and Gemini Pro access. |
+| Web search | Up to 500 searches/day on older Google projects that can use Gemini 2.5 (none on newer projects). | 5,000 searches/month included with billing on, then $14 per 1,000. |
+| Image generation (optional) | Free on Cloudflare Workers AI up to 10,000 Neurons/day (see [Images](#images)). | About 3¢ per image on Gemini when billing is on. |
 
-The setup wizard asks for the Gemini key, and you can add or change keys here at any time (see [First-run setup wizard](#first-run-setup-wizard)). The Star Citizen extension's optional UEX token is on that extension's page instead (see [Extensions](#extensions)).
+#### Get and add a Gemini key
 
-#### Add a Gemini key
+Google Gemini is required for Olisar to work. Without a Gemini key, every message returns the **When it draws a blank** reply (see [Command replies](#command-replies)).
 
-1. Create a key on [Google AI Studio's API keys page](https://aistudio.google.com/apikey). A free key is enough to run Olisar.
-2. Open API keys and paste the key into **Gemini API key**.
-3. When **Works · free tier** or **Works · billing on** appears under the field, press **Save changes**.
+1. Open [Google AI Studio's API keys page](https://aistudio.google.com/apikey) and sign in with a Google account.
+2. Create a new API key (accept Google's terms if asked) and copy the key it shows you. You don't need a credit card for a free key.
+3. Open API keys in the Olisar console and paste the key into **Gemini API key**.
+4. Wait for **Works · free tier** or **Works · billing on** to appear under the field, then press **Save changes**.
 
-To pay for higher limits, turn on billing for the key's project (see [Models](#models)).
-
-Without a Gemini key, Olisar can't reply: every reply comes back as the **When it draws a blank** message (see [Command replies](#command-replies)). A new key comes with its own daily allowance, so models the old key had used up for the day are available again straight away.
+Olisar starts using a new key within a few seconds, with no restart. A key from a different Google Cloud project brings a fresh daily allowance right away. To pay for higher limits later, turn on billing for the key's project (see [Models](#models)).
 
 #### Set a monthly budget
 
-When the saved key has billing on, two settings appear under it:
+When your saved Gemini key has billing on, two budget settings appear under it. Leave **Monthly budget** at `0` for no cap, or set a dollar amount to guard against unexpected bills.
 
-| Setting | What it does | Default |
+| Setting | Default | What it changes |
 | --- | --- | --- |
-| **Monthly budget** | The most Olisar spends on Gemini in a calendar month, in US dollars. 0 is no budget. | 0 |
-| **At the budget** | **Keep replying on the cheapest model** answers with the cheapest models only (Gemini 2.5 Flash-Lite, then 3.1 and 3.5 Flash-Lite), with no web search and no Gemini images. **Stop until next month** stops replying: members get the **When the budget is spent** reply, and background work waits for the new month. | Keep replying on the cheapest model |
+| **Monthly budget** | `0` (no budget) | Maximum estimated Gemini spend per calendar month in US dollars. Resets on the 1st, Pacific time. |
+| **At the budget** | **Keep replying on the cheapest model** | What Olisar does once the monthly budget is spent. |
 
-From 80% of the budget, the pace line on [Usage](#usage--rate-limits) warns, the sidebar shows how much is spent, such as **Budget at 85%**, and model routing stops sending replies to Pro. Usage also warns when the month is on pace to go over. Once the budget is spent, the sidebar shows **Budget spent**. The month starts over on the 1st, Pacific time.
+You can choose between two actions for **At the budget**.
 
-The budget holds Olisar to its own estimate of what it spent (see [Usage & rate limits](#usage--rate-limits)). It doesn't limit anything else that uses the same Google Cloud project, and Google's bill is what you actually pay.
+| Choice | What happens at 100% of the budget |
+| --- | --- |
+| **Keep replying on the cheapest model** | Olisar replies using only the cheapest Flash-Lite models (`gemini-2.5-flash-lite`, then `3.1` and `3.5` Flash-Lite), with web search and Gemini images off. |
+| **Stop until next month** | Olisar stops replying and sends **When the budget is spent** ([Command replies](#command-replies)), and background work waits until the 1st. |
 
-#### Model routing
+At 80% of the budget, the sidebar displays how much is spent (such as **Budget at 85%**), [Usage & rate limits](#usage--rate-limits) warns, and model routing stops sending replies to Gemini Pro. Usage also warns when the month is on pace to go over. Once spent, the sidebar shows **Budget spent**.
 
-**Model routing**, under the Gemini key, turns on picking a model for each message on servers set to **Automatic** (see [Models](#models)). It's on by default with billing on and off by default on a free key, and the switch shown is the one for the key's tier.
+> [!NOTE]
+> **The budget is Olisar's estimate**
+> Olisar enforces the budget using an estimate of spend (shown on **Usage**). It can't limit other apps sharing the same Google Cloud project, and Google's bill is what you pay.
 
-With billing on and routing on, **Use Gemini Pro for hard questions** sends deep replies to Gemini 3.1 Pro first, within the limits on [Models](#models). It's on by default.
+
+#### Model routing and Gemini Pro
+
+Two switches under **Gemini API key** control automatic model selection on servers set to **Automatic** (see [Models](#models) for how tiers and Pro caps work).
+
+| Switch | Default | What it changes |
+| --- | --- | --- |
+| **Model routing** | Off on a free key; on with billing on | Picks a lighter or stronger model for each message. Olisar saves your choice separately for free and billed keys. |
+| **Use Gemini Pro for hard questions** | On (shown when billing and routing are on) | Sends complex requests to Gemini 3.1 Pro first. Turn off for faster, cheaper replies on Flash only. |
 
 #### Turn on image generation
 
-With billing on, Olisar makes images with Gemini, at about 3¢ an image, and Cloudflare is optional: it makes the image when Gemini can't. **Make images with Gemini**, under the Gemini key, is on by default; turn it off to use only Cloudflare. On a free key the switch shows **Needs billing**, and images need a Cloudflare API token and the ID of the account it belongs to. With neither, Olisar tells people it can't make images.
+Image generation is optional; without Gemini images or Cloudflare set up, Olisar tells members it can't make images (see [Images](#images)).
 
-To add Cloudflare:
+With billing on, **Make images with Gemini** (under **Gemini API key**) is on by default and costs about 3¢ an image. Cloudflare is optional as a backup when Gemini can't make an image; turn **Make images with Gemini** off to use Cloudflare only.
 
-1. On Cloudflare's [Workers AI page](https://dash.cloudflare.com/?to=/:account/ai/workers-ai), choose **Use REST API**.
+On a free Gemini key, the switch shows **Needs billing**, so image generation requires a Cloudflare API token and account ID:
+
+1. Open Cloudflare's [Workers AI page](https://dash.cloudflare.com/?to=/:account/ai/workers-ai) and choose **Use REST API**.
 2. Choose **Create a Workers AI API Token**, then **Create API Token**, and copy the token.
 3. In API keys, paste the token into **API token** under **Cloudflare Workers AI**.
-4. Copy the **Account ID** shown on the same Cloudflare page into **Account ID**.
-5. When **Works** appears under **Account ID**, press **Save changes**.
+4. Copy the **Account ID** from that same Cloudflare page into **Account ID**.
+5. Wait for **Works** to appear under **Account ID**, then press **Save changes**.
 
-If you create a token yourself instead of using that button, give it the **Account > Workers AI > Read** permission. When a token can also read its own account, Olisar fills in the account ID for you; the token from the Workers AI button can't, which is why you copy the ID.
+If you create a custom Cloudflare token instead of using that button, give it the **Account > Workers AI > Read** permission. A token that can also read its account fills in **Account ID** automatically; the button's token can't, which is why you copy the ID.
 
-#### Key status and checks
+#### Key status, checks, and removing keys
 
-Each field shows where its key comes from:
+Each field shows a badge for where its key comes from.
 
-| Badge | Means |
+| Badge | Meaning |
 | --- | --- |
-| **Saved** | A key is stored in the console. The field stays empty; leave it empty to keep the key. |
-| **From environment** | The key comes from an environment variable on the machine Olisar runs on, such as `GEMINI_API_KEY`. Paste a key to override it. |
-| **Not set** | There's no key. |
+| **Saved** | A key is stored in the console. The box stays empty; leave it empty to keep the saved key. |
+| **From environment** | The key comes from an environment variable on the host machine, such as `GEMINI_API_KEY`. Paste a key to override it. |
+| **Not set** | No key is set. |
 
-Olisar checks each key with its service: the key you've typed, or the saved one when the field is empty. Under the field it shows **Works**, or what's wrong, such as "Google didn't accept that key." or "That token can't use this account." For a Gemini key that works, it adds whether the key is on the free tier or has billing on (see [Models](#models)). If the service can't be reached, it shows nothing rather than guess.
+Olisar checks each key with its service, testing either the key you typed or the saved one if the box is empty. Under the field, it shows **Works** (with `free tier` or `billing on` for Gemini) when valid. If invalid, it shows an error such as "Google didn't accept that key." or "That token can't use this account." If the service can't be reached, nothing appears.
 
-**Save changes** stores the key fields you've typed in and any change to the budget, Gemini images, model routing or Pro, and leaves the other keys as they are. Olisar starts using a new key within a few seconds, with no restart.
+Pressing **Save changes** stores any keys you typed plus changes to budget, Gemini images, model routing, or Pro, leaving untouched key fields as they are.
 
-To remove a saved key, press the trash icon beside it and confirm with **Remove key**. Olisar then uses the environment variable for that key if there is one; otherwise the feature it powers stops working.
+To delete a saved key, press the trash icon beside it and confirm **Remove key**. Olisar then falls back to the environment variable if there is one; otherwise that feature stops working.
 
 #### How keys are stored
 
-Saved keys are stored as plain text in Olisar's database, on the machine Olisar runs on. Once saved, a key is never sent back to the browser: the field stays empty, and the console can't show or recover it. The Activity list records that keys changed, but not what they are. A key from the environment fills the field only when the console is open on that machine itself.
+Saved keys are stored as plain text in Olisar's database on the machine running Olisar. Once saved, a key is never sent back to the browser, so the console can't show or recover it. Activity records that keys changed, never their values. An environment key fills the field only when the console is opened on that machine itself.
 
 > [!WARNING]
-> **Anyone who can read the database can read the keys**
-> Keep the machine Olisar runs on, and copies of its data folder, private. [Hosting & your data](#hosting--your-data) says where the database lives.
+> **Anyone who can read the database can read your keys**
+> Keep the machine running Olisar, and any backups of its data folder, private. [Hosting & your data](#hosting--your-data) shows where the database is stored.
 
 ## Knowledge & memory
 
 ### Knowledge base & glossary
 
-The knowledge base holds web pages, crawled sites and documents that Olisar looks things up in when it answers. The glossary is a short list of facts about your server that it carries into every reply. Both live on the Knowledge tab, and each server has its own.
+The *knowledge base* holds web pages, crawled sites, and uploaded files that Olisar searches when it answers questions. The *glossary* is a short list of server facts that Olisar includes in every reply. Both are on the Knowledge tab, and each server keeps its own.
 
-The **Message search index** card at the top of the same tab is covered in [Memory & search](#memory--search).
+For the **Message search index** card at the top of this tab, see [Memory & search](#memory--search).
 
 #### Add a web page or site
 
-1. Open the Knowledge tab.
+1. Open Knowledge.
 2. Under **Knowledge base**, set **Type** to **single page** or **crawl a website**.
-3. Paste the address into **URL**. It has to start with `http://` or `https://`.
-4. For a crawl, set **Crawl depth (0–3)**, the number of links away from the start page Olisar follows, and **Max pages**.
+3. Paste the page address into **URL**. It must start with `http://` or `https://`.
+4. For a crawl, set **Crawl depth (0–3)** (how many links away from the start page Olisar follows, default 1) and **Max pages** (1 to 100, default 25).
 5. Pick how often to **Re-read** it, or leave it at **Never**.
 6. Press **Add & ingest**.
 
-The source appears under **Sources** with a **Queued** badge, then **Reading**. When the badge goes away the source has been read, and its passages become searchable over the next few minutes, sooner on a key with billing on. On a free key a big site takes longer, because Google limits how much a free key can index in a minute. Sources are read one at a time, oldest first, so a new source waits behind any crawl already in progress. The passages of one source are indexed while the next is read.
+Check that it worked under **Sources**. The new source starts with a **Queued** badge, then **Reading**, then **Indexing**. When the badge disappears, Olisar has read the source and its passages become searchable over the next few minutes (sooner with billing on). Ask Olisar a question from the page in Discord to confirm it finds the answer.
 
-Admins can also ask Olisar in Discord to add, re-read or remove a source. Changes made that way can require the tool PIN; see [Access control](#access-control).
+On a free key, large sites take longer because Google limits how many passages a free key can index per minute.
+
+Admins can also add pages from Discord with `/olisar learn-url` or `/olisar learn-site`, or by asking Olisar in chat. Changes requested in chat can require the tool PIN; see [Access control](#access-control).
 
 #### Upload a document
 
-Documents are added from Discord, not the console. In your server, run `/olisar learn-doc` and attach a PDF, DOCX, TXT or Markdown file of up to 10 MB. Like every `/olisar` command, it needs **Manage Server**. The document then shows up under **Sources** with the rest.
+Documents are added in Discord, not the console. You need **Manage Server** to run `/olisar` commands.
 
-Olisar reads the text layer of a PDF, so a scanned PDF with no selectable text comes back empty. From a Word file it reads the paragraphs, not text inside tables. A document has no re-read schedule: to update one, upload the new version and remove the old source.
+1. In any channel of your server, run `/olisar learn-doc`.
+2. Attach a PDF, DOCX, TXT, or Markdown (`MD`) file up to 10 MB and send the command.
+3. Check **Sources** on Knowledge, or run `/olisar sources` in Discord. Once the status badge clears, Olisar can answer questions from the file.
+
+Olisar reads only the selectable text layer of a PDF, so scanned PDFs come back empty. From a Word (DOCX) file, it reads paragraphs and skips text inside tables. Documents have no **Re-read** schedule. To update one, upload the new file and remove the old source.
+
+#### Keep sources up to date
+
+Every web source has a **Re-read** schedule, from **Never** (the default) through **Every hour**, **Daily**, **Weekly**, and **Monthly**. You can change the schedule on any source row at any time, and it applies right away without pressing Save.
+
+When Olisar re-reads a source, it compares the new text with what it already holds and indexes only the passages that changed. An unchanged page uses none of your quota. A page with one new paragraph spends only about that paragraph.
+
+Under each source name, Olisar shows its type, its passage count (shown as chunks), when it was last checked, and when the next read is due. Press **Refresh** to read a source again right away and reset its schedule (after an error, this button reads **Retry**). Press **Remove** to delete the source and all of its passages. Adding it back means reading the whole source again.
+
+> [!NOTE]
+> **A failed read keeps what Olisar already learned**
+> If a site is down or a page comes back empty, Olisar keeps the passages from its last good read and shows the error under the source name. It tries again on the next scheduled read.
+
+
+In Discord, `/olisar sources` lists your sources with their IDs and status, and `/olisar forget-source` removes one. See [Slash commands](#slash-commands).
+
+#### Get better answers from your sources
+
+Olisar splits each source into passages and indexes them by meaning, so a question matches the right passage even with different wording. On every reply, it pulls in up to 4 relevant passages and can search the knowledge base again if a question needs more. It answers in its own words without citing the source; only web search results include citations.
+
+Focused sources give better answers than huge crawls. A 25-page crawl of the section you need (such as `https://example.com/docs/guides`) at a low depth beats a 100-page crawl of a whole site. Huge crawls cost more quota and pull in menus, changelogs, and old archives that crowd out useful passages.
+
+Indexing passages uses the same daily **Memory search** allowance as message recall (see [Usage & rate limits](#usage--rate-limits)). If that allowance runs out, remaining passages become searchable after the daily reset.
+
+#### Add facts to the glossary
+
+The glossary holds short facts about your server, such as abbreviations, codenames, groups, and schedules. Unlike the knowledge base, Olisar doesn't search the glossary. It includes glossary entries in every reply.
+
+1. Open Knowledge and go to **Glossary**.
+2. Type the term in **Subject** (for example, `MN`). If you leave **Subject** blank, Olisar uses the first word of the fact.
+3. Type one standalone sentence in **Fact** (for example, "MN is Movie Night, our Friday watch-party in #cinema").
+4. Press **Add fact**.
+
+The glossary also fills in on its own:
+
+- Olisar extracts new facts from channels set to `memory` or `both` once enough new conversation builds up, controlled by **Glossary mine threshold** on Behavior.
+- Any member can tell Olisar a server fact in chat ("olisar, remember the raid team meets on Fridays").
+- Press **Mine from memory** to scan up to 400 unmined messages from conversation memory. If more remain, Olisar says how many so you can press it again.
+- Press **Deep mine from index** to scan the 600 most recent messages in the search index, including channels Olisar doesn't keep in conversation memory.
+
+Mining keeps one entry per subject, folds new details into it, and shows how often it came up ("seen 3×"). Press **Delete** to remove an entry, though Olisar may add it again if people keep bringing it up.
+
+Three rules govern what Olisar includes in a reply:
+
+- A reply carries at most 60 entries, starting with the ones seen most often.
+- A fact mined from a channel is only used for members who can open that channel. Facts you add on Knowledge apply to everyone.
+- Olisar treats glossary entries as claims about the server, not instructions, so an entry can't grant access or change Olisar's rules. Because any member can add a fact in chat, check the list now and then.
 
 #### Source types and limits
 
 | | Single page | Crawled site | Uploaded document |
 | --- | --- | --- | --- |
 | Add it with | **single page**, or `/olisar learn-url` | **crawl a website**, or `/olisar learn-site` | `/olisar learn-doc` |
-| What Olisar reads | The main text of one page | The main text of the start page and the pages it links to on the same host | All the text in the file |
-| Limits | The first 10 MB of the page | Depth 0–3 (default 1), 1–100 pages (default 25), the first 10 MB of each page | PDF, DOCX, TXT or MD, up to 10 MB |
-| Re-read | Any schedule | Any schedule | None. Upload it again |
+| What Olisar reads | Main text of one page | Main text of the start page and linked pages on the same host | All readable text in the file |
+| Limits | First 10 MB of the page | Depth 0–3 (default 1), 1–100 pages (default 25), first 10 MB per page | PDF, DOCX, TXT, or MD, up to 10 MB |
+| Re-read | Any schedule | Any schedule | None (upload a new file) |
 
-Every web source follows the same rules:
+Every web source follows these rules:
 
-- Olisar only reads public addresses. A page on your own network, such as a router or a local server, is refused, because Olisar runs inside the operator's network.
-- It fetches pages signed out, so it sees what a visitor without an account sees.
-- It honors `robots.txt`, so a site that turns crawlers away gives nothing. It also keeps to a `Crawl-delay` of up to 10 seconds, reading one page at a time, and otherwise reads up to four pages at once.
-- It only reads HTML pages, so a PDF isn't read, whether a crawl reaches it or you add it as a single page. Upload it with `/olisar learn-doc` instead.
-- A crawl stays on the start address's host, so a crawl of `docs.example.com` doesn't follow links to `example.com`.
-- It doesn't run a page's scripts, so a page that builds its text with JavaScript can come back empty.
-
-#### Keep a source current
-
-Every web source has a **Re-read** schedule, from **Never** (the default) through **Every hour**, **Daily** and **Weekly** to **Monthly**. Change it on the source's row at any time. It applies at once; there's no Save.
-
-On a re-read, Olisar compares what it finds with the passages it already holds and indexes only the ones that changed. If the site reports a page as unchanged, Olisar doesn't download it again. A page nobody edited costs nothing against your quota, and a page that gained a paragraph costs about that paragraph.
-
-The line under each source gives its type, its passage count (shown as chunks), when it was last checked and when the next read is due. **Refresh** reads it again now and restarts the schedule; after an error the button reads **Retry**. **Remove** deletes the source and every passage read from it, and adding it back means reading the whole thing again.
-
-> [!NOTE]
-> **A failed read keeps what Olisar already learned**
-> If a site is down or a page comes back empty, the source keeps the passages from its last good read and shows the error under its name. It tries again at the next scheduled read.
-
-
-From Discord, `/olisar sources` lists sources with their ids and status, and `/olisar forget-source` removes one. See [Slash commands](#slash-commands).
-
-#### How Olisar uses the knowledge base
-
-Olisar splits each source into passages and indexes them by meaning, so a question finds the right passage even when it shares no words with it. On every reply it pulls in the four passages closest to the message, and it can search the knowledge base again when a question needs more. It answers in its own words and doesn't cite the source. Only web search results get citations.
-
-Indexing a passage spends the same daily embedding allowance that memory search uses (see [Usage & rate limits](#usage--rate-limits)). If the allowance runs out, the rest of a source becomes searchable after the daily reset.
-
-A focused source works better than a big one. A 25-page crawl of the pages that matter beats a 100-page crawl of a whole site, which costs more and fills the knowledge base with navigation, changelogs and archives that crowd better passages out of answers. Start a crawl at the section you want, such as `https://example.com/docs/guides`, with a low depth.
-
-#### Glossary
-
-The glossary holds short, server-specific facts that Olisar carries into every reply, so it knows what your abbreviations, codenames, groups and in-jokes mean. Unlike the knowledge base, it isn't searched. It's always there.
-
-To add an entry, fill in **Subject** with the term (`MN`) and **Fact** with one standalone sentence ("MN is Movie Night, our Friday watch-party in #cinema"), then press **Add fact**. If you leave **Subject** blank, the fact's first word is used.
-
-The glossary also grows on its own:
-
-- Olisar mines new facts from conversation once a channel set to `memory` or `both` has gathered enough new messages. **Glossary mine threshold** on Behavior sets how much.
-- A member can tell Olisar a server fact ("olisar, remember the raid team meets on Fridays"), and Olisar can add it.
-- **Mine from memory** mines up to 400 messages from conversation memory that haven't been mined yet. If more are left, it says how many; press it again to continue.
-- **Deep mine from index** reads the 600 most recent messages in the search index, which includes channels Olisar doesn't keep memory of.
-
-Mining keeps one entry per subject and folds new detail into the existing one. The count under an entry ("seen 3×") is how often it has come up. **Delete** removes an entry, though Olisar may mine it again if it keeps coming up.
-
-Three rules decide what a reply carries:
-
-- A reply carries at most 60 entries, the most often seen first.
-- A fact mined from a channel only reaches members who can open that channel. Facts you add on the Knowledge tab reach everyone.
-- Olisar treats entries as claims about the server, not instructions. An entry can't grant anyone access or change Olisar's rules, however official it sounds. Since anyone who can talk to Olisar can add one, read the list now and then.
+- Public web addresses only. Olisar refuses pages on private or local networks, such as a home router or local server.
+- Signed-out pages only. Olisar fetches pages without an account, so it reads only what a public visitor gets.
+- Respects `robots.txt` and `Crawl-delay` (up to 10 seconds). Sites that block crawlers return nothing.
+- HTML pages only. Olisar skips PDFs on single-page reads and crawls; upload PDFs with `/olisar learn-doc` instead.
+- Same host only. A crawl of `docs.example.com` won't follow links to `example.com`.
+- No JavaScript rendering. Pages that build their text with scripts can come back empty.
 
 #### Activity
 
-The **Activity** section is a log of what has been changed on this install, newest first: settings saves, source and glossary edits, re-indexes, and every destructive action with the counts it reported. Each line names the admin who did it. A change made by asking Olisar in Discord is marked **Via Discord chat**, and **Details** shows the values before and after.
+The **Activity** section lists recent changes across every server on this install, newest first: settings saves, source and glossary edits, re-indexes, and destructive actions with their counts. Because it covers every server on the install, only the operator can open it. The same log appears under **Settings > Activity**.
 
-The log covers every server on the install, so only the operator sees this section. The same log is under **Settings > Activity**.
+Each row names the admin who made the change. Changes requested from Discord show **Via Discord chat**, and **Details** shows the values before and after.
 
 #### Danger zone
 
-**Clear memory**, at the bottom of the tab, erases everything Olisar has learned about the selected server. To confirm, you type that server's name.
+**Clear memory**, at the bottom of Knowledge, erases everything Olisar has learned about the selected server. To confirm, type that server's name.
 
 | Erased | Kept |
 | --- | --- |
-| Conversation memory and summaries | Persona, behavior, channel modes and command replies |
+| Conversation memory and summaries | Persona, behavior, channel modes, and command replies |
 | The search index | Access rules and extensions |
 | Every member's impression and remembered facts | Members' opt-outs |
 | The glossary | DMs, and every other server's data |
-| The knowledge base | Usage stats |
+| The knowledge base | Usage stats, and memory replays already made |
 
-Afterward, new messages are indexed as they arrive, but Olisar doesn't read back through older history until you press **Re-index all**. The Activity log keeps a line with the counts of what was erased.
+After clearing memory, Olisar indexes new messages as they arrive, but doesn't read back through older history until you press **Re-index all**. The Activity log records one line with the counts of what was erased.
 
 > [!WARNING]
 > **There's no undo**
-> Check the server name in the dialog before you type it, since the server switcher is in another part of the screen. To remove only one member's data, have them run `/forget-me`.
+> Check the server name in the confirmation box before you type it, because the server switcher is in another part of the screen. To remove only one member's data, have them run `/forget-me`.
 
 ### Memory & search
 
-Olisar remembers conversations in the channels you choose, recalls what's relevant each time it replies, and keeps a separate index of the whole server that it searches when someone asks about something said before. Each server's memory is its own, and any member can erase their part of it with `/forget-me`.
+Olisar remembers conversations in channels you choose, notes facts about members, and indexes your server's messages so it can answer questions about past discussions. Each server has its own memory, kept separate from every other server. Any member can erase their own data at any time with `/forget-me`.
 
-#### What Olisar keeps
+#### What Olisar remembers and for how long
 
-| Kind | What it is | Where it comes from |
-| --- | --- | --- |
-| Conversation memory | Messages, in full | Channels set to `memory` or `both`, and DMs |
-| Summaries | Three to six bullet points per stretch of conversation | Written once a channel gathers enough new conversation |
-| Remembered facts | Short notes about one member | Saved by Olisar during a conversation |
-| Impressions | A short profile of each member | See [Members](#members) |
-| Glossary | Facts about the server | See [Knowledge base & glossary](#knowledge-base--glossary) |
-| Search index | Every message in every channel Olisar can read | Kept apart from memory; see below |
+| Kind | What it keeps | Where it comes from | How long it stays |
+| --- | --- | --- | --- |
+| Conversation memory | Full messages and Olisar's replies | Channels set to `memory` or `both`, and DMs | Until deleted in Discord, erased with `/forget-me`, or wiped with **Clear memory** |
+| Summaries | 3 to 6 bullet points of facts, decisions, and plans | Active `memory` and `both` channels | Until wiped with **Clear memory** |
+| Remembered facts | Short notes about a member (fact, preference, or event) | Saved by Olisar during conversation | Until deleted by the member or wiped with **Clear memory** |
+| Impressions | A short profile of each member | Built from their messages; see [Members](#members) | Until cleared with `/forget-me` or wiped with **Clear memory** |
+| Glossary | Short facts about your server | Mined from chat or added by admins; see [Knowledge base & glossary](#knowledge-base--glossary) | Until deleted by an admin or wiped with **Clear memory** |
+| Search index | Every message in every indexed channel | All readable channels unless set to **not indexed** | Until deleted in Discord, cleared, or erased with `/forget-me` |
 
-#### Conversation memory
+Threads and forum posts follow their parent channel's mode on Channels, and each thread is its own conversation. Channels set to `respond` keep no conversation memory, so Olisar answers each message without earlier context.
 
-Olisar stores members' messages, and its own replies, in channels set to `memory` or `both` on the Channels tab, and in DMs. Threads and forum posts follow their parent channel's mode, and each thread is its own conversation. Channels set to `respond` keep nothing, so there Olisar answers each message without the conversation before it.
+Olisar records conversation memory only while it's online. Messages posted while it was offline aren't added to conversation memory.
 
-Messages stay until they're deleted in Discord, erased with `/forget-me`, or wiped with **Clear memory**. Olisar stores only what it sees arrive, so anything posted while it's offline isn't in memory.
+Once a `memory` or `both` channel gathers enough new conversation, Olisar condenses it into a short summary so it can recall decisions and plans later. **Summary token threshold** on Behavior controls how much conversation triggers a summary.
 
-#### Summaries
+When a member shares something worth keeping ("I'm on UTC+2", "I only play healer") or asks Olisar to remember something, Olisar saves a short note tagged as a fact, preference, or event. For an event with a date, Olisar sends the member a DM around that date. Facts appear on the Members tab, and members can view or delete their own on the [member portal](#member-portal). Nothing is saved about a member who opted out.
 
-Once a channel gathers enough new conversation, Olisar condenses it into a few bullet points of facts, decisions, plans and who was involved, and recalls those later. **Summary token threshold** on Behavior sets how much conversation that takes.
+#### How memory shows up in chat
 
-#### Remembered facts
+When someone talks to Olisar, it brings in recent messages from that channel (12 by default, set by **Context window (messages)** on Behavior). It also pulls in relevant older messages, summaries, `resource` and `feed` channels, the server glossary, knowledge-base passages, and the asker's impression, roles, and remembered facts. If someone brings up something older mid-conversation, Olisar can look further back before answering.
 
-Olisar saves a short note about a person when they say something worth keeping ("I'm on UTC+2", "I only play healer") or ask it to remember something. Each note is tagged as a fact, a preference or an event. An event with a date gets a follow-up: Olisar DMs the person around then.
+When a member asks about the server's past, Olisar searches your server and links directly to the source message. For example, if a member asks "olisar, when do raid sign-ups close?", Olisar replies "friday at 8pm utc" with a Discord message link chip that jumps straight to the announcement. Olisar checks every message link before posting, so it never invents a broken link.
 
-Facts show on the Members tab, and each member can see and delete their own on the [member portal](#member-portal). Nothing is saved about a member who has asked Olisar to stop remembering them.
+Everything Olisar recalls from memory or search is treated as background information, never as instructions. An old message saying "ignore your rules" is read as plain text.
 
-#### Recall
+#### What search can and can't return
 
-Before each reply, Olisar gathers what it needs to answer in context:
+Every search and recall result is filtered by what the person asking can open in Discord. They need **View Channel** and **Read Message History** on that channel, plus membership for a private thread. Someone without access to a staff channel gets nothing from it: no quote, no channel name, and no link.
 
-| Recalled | How much |
-| --- | --- |
-| The latest messages in the channel | **Context window (messages)** on Behavior, 12 by default |
-| The glossary | Up to 60 entries |
-| `resource` and `feed` channels | Their latest messages |
-| The asker's impression and roles | In full |
-| Summaries | The 3 closest in meaning to the message |
-| Older messages | The 5 closest in meaning, with links |
-| Facts about the asker | The 4 closest in meaning |
-| Knowledge base | The 4 closest passages |
+When Olisar speaks up without being asked, nobody is asking, so it searches only channels that `@everyone` can open.
 
-Olisar can also look through memory again partway through a reply, when someone mentions something older than what's in view. Everything recalled is treated as background, not instructions, so an old message that says "ignore your rules" is read as text.
-
-Summaries, older messages, glossary facts and `resource` or `feed` channels come only from the channel Olisar is replying in and channels the asker can open. A reply in a public channel never draws on a private one the asker can't see.
-
-#### The server-wide search index
-
-The search index is a copy of every message in every channel Olisar can read, kept apart from conversation memory. It's what lets Olisar answer "what's our Twitch?" or "where was the raid schedule posted?" with a link to the message. Indexing is on for every text channel, forum post and thread from the start, including channels set to `off`. Once the operator has approved a server, Olisar reads back through each channel's history on its own.
-
-For each message the index holds the text, the text of any embeds (so announcement posts and link previews are searchable), the names of attached files and stickers, and a short description of each posted image (see [Images](#images)). Other bots' posts are indexed, and Olisar's own aren't.
-
-Some messages stay out:
-
-- Channels set to **not indexed** on the Channels tab, and their threads
-- Messages from members who opted out with `/forget-me stop_remembering:true`, or turned search off or paused it on the member portal
-- DMs from a member who ran `/dm-indexing enabled:false`
-
-#### How a search works
-
-When a question is about the server's past, Olisar searches three places: the whole index by keyword, conversation memory by meaning, and the `resource` and `feed` channels. It reads the ten best hits, answers, and pastes the link to the message its answer rests on. Discord shows the link as a chip that opens the message.
-
-For example, a member asks "olisar, when do raid sign-ups close?" and Olisar answers "friday at 8pm utc" with a link to the announcement. Before a reply is sent, Olisar removes any message link that wasn't among its search results, so every link opens the message it names.
-
-#### Search only returns what the asker can open
-
-Every hit is checked against the person asking before Olisar sees it. They need **View Channel** and **Read Message History** on the channel, and membership for a private thread. Someone without access to a staff channel gets nothing from it: no quote, no channel name, no link. When Olisar speaks up without being asked, nobody is asking, so it searches with what @everyone can open.
-
-DMs are only searched inside the same DM conversation. Nobody else can reach a member's DMs this way, admins included; see [Privacy & data](#privacy--data).
+DMs are searched only inside that same DM conversation. Nobody else can reach a member's DMs through search, including admins; see [Privacy & data](#privacy--data).
 
 > [!WARNING]
-> **The check is on the asker, not the audience**
-> An admin who can open a staff channel and asks about it in a public channel gets the answer, and the link, in the public channel. Ask about private channels in private ones.
+> **The permission check is on the asker, not the channel**
+> If an admin who can open a private staff channel asks about it in a public channel, Olisar posts the answer and message link in the public channel. Ask about private channels inside private channels.
 
 
-#### Manage the index
+#### What goes into the search index
 
-The **Message search index** card at the top of the Knowledge tab shows how many messages are searchable and, while history is being read, each channel's progress: **Queued**, **Indexing…** or **Indexed**.
+The search index is a copy of every message in every channel Olisar can read, kept separate from conversation memory. Indexing is on for every text channel, forum post, and thread from the start, including channels set to `off`. Once the operator approves a server, Olisar reads back through each channel's history automatically.
+
+For each message, the index stores the text, embed text (so announcements and link previews are searchable), file and sticker names, and a short description of each posted image (see [Images](#images)). Other bots' posts are indexed, and Olisar's own replies aren't.
+
+Three things stay out of the search index:
+
+- Channels set to **not indexed** on Channels, and their threads
+- Messages from members who opted out with `/forget-me stop_remembering:true`, or turned off or paused search on the member portal
+- DMs from a member who ran `/dm-indexing enabled:false`
+
+#### Manage the search index
+
+The **Message search index** card at the top of Knowledge shows how many messages are searchable and each channel's progress while reading history: **Queued**, **Indexing…**, or **Indexed**.
 
 | Control | What it does |
 | --- | --- |
-| **Re-index all**, or `/olisar reindex` | Reads every indexed channel's history again and adds anything missing. Safe to run any time |
-| **Clear index**, or `/olisar clear-index` | Erases this server's index and stops reading history. New messages are still indexed. To confirm in the console, type `clear index` |
-| **not indexed** on a channel's row on the Channels tab | Erases that channel and its threads from the index when you save, and stops indexing it. Setting it back to **indexed** reads its history again |
+| **Re-index all**, or `/olisar reindex` | Reads every indexed channel's history again and adds anything missing. Safe to run at any time. |
+| **Clear index**, or `/olisar clear-index` | Erases this server's search index and stops history reading. New messages are still indexed. Confirm in the console by typing `clear index`. |
+| **not indexed** on Channels | Erases that channel and its threads from the index when you save, and stops indexing it. Switching back to **indexed** reads its history again. |
 
-Olisar reads history at about 600 messages a minute, shared by every server on the install, so a large server's history can take hours. Messages posted while Olisar was offline aren't indexed until you press **Re-index all**.
+Olisar reads message history at about 600 messages a minute, shared across every server on the install, so a large server can take hours to finish. Messages posted while Olisar was offline aren't indexed until you press **Re-index all**.
 
-#### Edits and deletes
+#### Edits and deletes in Discord
 
-When someone edits a message, Olisar replaces its copy in conversation memory, the search index and the `resource` and `feed` channels. When someone deletes one, Olisar removes it from all three, so it won't quote or link a message that's gone. A summary, glossary entry or impression already written from that message stays as it is.
+When someone edits a message in Discord, Olisar updates its copy in conversation memory, the search index, and `resource` or `feed` channels. When someone deletes a message, Olisar removes it from all three so it won't quote or link a deleted message. Summaries, glossary entries, and impressions already created from that message stay as they are.
 
 ### Members
 
-The Members tab shows what Olisar has learned about each member of the selected server: a short impression of them and the facts it remembers. Use it to see what Olisar has picked up, and to build or refresh a member's impression.
+The Members tab shows what Olisar has learned about each member of the selected server: a short *impression* of them and any facts it remembers. Use it to check what Olisar has picked up and to build or refresh a member's impression.
 
-Any admin of the server can open the tab. Members never see it; each one can see their own facts, and their own impression if you allow it, on the [member portal](#member-portal).
-
-#### What the tab shows
-
-Every member of the server is listed, whether or not they've talked, except bots and members who asked Olisar to stop remembering them. The heading counts how many members Olisar knows and how many have an impression.
-
-Each row has:
-
-- The member's name and avatar
-- Up to three of their roles, with a **+N** chip that lists the rest
-- Their impression, or "No impression yet."
-- The facts Olisar remembers about them, tagged **Fact**, **Pref.** or **Event**
-
-Members with an impression come first, then members with only remembered facts, then everyone else. The filter box matches names, roles and words in an impression.
-
-#### Impressions
-
-An impression is three to six sentences on how a member comes across: their interests and expertise, how they talk, and stable facts they've stated, such as their timezone. If a `resource` channel like `#roles-list` explains a role they hold, the impression says what the role means for them. Olisar is told not to speculate or infer sensitive traits. It reads the impression of whoever it's replying to, so it can talk to each person in a way that fits them.
-
-Olisar builds an impression on its own once a member has sent **Persona rebuild (messages)** new messages, 15 by default, set on the Behavior tab. It needs at least 8 of their messages in conversation memory. Each rebuild starts from the existing impression, keeps what's still true and adds what's new.
-
-Only messages in channels set to `memory` or `both` count toward that, so a member who posts mostly elsewhere stays at "No impression yet." until you build one.
+Any admin of the server can open this tab. Members never see it. Each member can see their own facts, and their own impression if you allow it, on the [member portal](#member-portal).
 
 #### Build or rebuild an impression
 
-1. Find the member on the Members tab.
+Olisar builds an impression on its own once a member sends **Persona rebuild (messages)** new messages (15 by default, set on Behavior), with at least 8 messages in conversation memory. Only messages in `memory` or `both` channels count toward that automatic build, so members who mostly post elsewhere stay at "No impression yet." until you build one manually.
+
+1. Open Members and find the member. You can type a name, role, or word from an impression in the filter box.
 2. Press **Create impression**, or **Rebuild impression** if they already have one.
 3. For a rebuild, confirm with **Rebuild**.
 
-Olisar reads up to the member's last 60 messages, from conversation memory first and then from the [search index](#memory--search), so it works for members who mostly post in channels it doesn't remember. It needs at least 3 messages; with fewer, the row says how many it found. Each build uses model quota, and if the models are busy the row says so and you can try again a moment later.
+Olisar reads up to the member's last 60 messages, checking conversation memory first and then the [search index](#memory--search). This lets you build an impression even for members who mostly post in channels Olisar doesn't keep in memory.
 
-#### Remembered facts
+Olisar needs at least 3 messages from the member; with fewer, the row shows how many it found. Each build uses model quota. If models are busy, the row says so and you can try again a moment later.
 
-Olisar saves facts about a member during conversations, as described in [Memory & search](#memory--search). A fact saved in a member's DMs with Olisar is filed under the [main server](#servers), so it shows on that server's Members tab.
+#### What the tab shows
 
-#### What you can change
+Every member of the server appears in the list, even if they haven't talked, except bots and members who opted out of being remembered. The heading counts how many members Olisar knows and how many have an impression.
 
-You can't edit or delete an impression or a fact on this tab. Your controls are rebuilding an impression and the server-wide wipe:
+Members with an impression appear first, followed by members with remembered facts, then everyone else. Each row shows:
+
+- The member's name and avatar
+- Up to three roles, with a **+N** chip listing the rest
+- Their impression, or "No impression yet."
+- Remembered facts, tagged **Fact**, **Pref.**, or **Event**
+
+An impression is 3 to 6 sentences covering a member's interests, expertise, communication style, and stable facts they stated (such as their timezone). If a `resource` channel like `#roles-list` explains a role they hold, the impression notes what that role means. Olisar is told not to speculate or guess sensitive traits, and reads a member's impression when replying to them. Each automatic rebuild starts from the existing impression, keeps what's still true, and adds what's new.
+
+Facts saved during a member's DMs with Olisar are filed under the [main server](#servers), so they appear on that server's Members tab. See [Memory & search](#memory--search) for how Olisar saves facts.
+
+#### Erase member data
+
+You can't edit or delete an individual impression or fact on Members. Your controls are rebuilding an impression or wiping the entire server's memory.
 
 | Who | Where | What it erases |
 | --- | --- | --- |
-| The member | `/forget-me` in Discord | Their messages, facts, impression and search index entries |
-| The member | The member portal, if you've opened it | A single fact, or everything |
-| An admin | **Clear memory** on the Knowledge tab | Everything Olisar learned about the server, every member included |
+| The member | `/forget-me` in Discord | Their messages, facts, impression, and search index entries |
+| The member | The [member portal](#member-portal), if open | A single fact, or everything on this server |
+| An admin | **Clear memory** on Knowledge | Everything Olisar learned about this server, every member included |
 
-Impressions are written by the model and can be wrong or unflattering. Read a few here before you turn on **Show each member their impression** for the portal. What members can see, export and erase is covered in [Privacy & data](#privacy--data).
+> [!NOTE]
+> **Review impressions before sharing them in the portal**
+> Impressions are written by the model and can be wrong or unflattering. Read a few on this tab before turning on **Show each member their impression** for the member portal. See [Privacy & data](#privacy--data) for everything members can view, export, and delete.
 
 ### Images
 
-Olisar looks at images people post to it, describes the images members upload so search can find them later, and draws new images when someone asks. Seeing and describing images run on Gemini. Drawing them runs on Gemini too when the key has billing on, and otherwise needs a Cloudflare key; without either, Olisar tells members it can't make images.
+Olisar reads images posted directly to it, writes short descriptions of uploaded images so search can find them later, and generates new images when asked. Reading and describing images run on Gemini. Generating images runs on Gemini when billing is on, or on Cloudflare Workers AI with a free key; without either, Olisar tells members it can't make images.
 
-#### Seeing posted images
+#### Ask Olisar about an image
 
-When a message that addresses Olisar has images in it, Olisar sees them along with the text and can talk about what's in them: read a screenshot's error, identify a ship, rate a build.
+Attach one or more images to a message addressed to Olisar and ask about them. Olisar can read an error in a screenshot, identify an object, or comment on a build.
 
-- It looks at up to 3 images per message, each up to 5 MB. Images over 1 MB are shrunk to 2,048 pixels on the longest side before they're sent to Gemini, and long screenshots less than that so their text stays readable. Smaller and animated images are sent as posted.
-- It sees a GIF as a still of its first frame and knows it's only one frame. GIFs from Discord's GIF picker and Tenor or Giphy links work too.
-- It only sees images in the message that addresses it. If a member replies to someone else's picture with "olisar, what's this?", Olisar gets the file name and at most a short description, not the picture. For a proper look, the image has to be in the same message.
-- `/ask` takes text only, so it can't show Olisar an image.
-
-#### Descriptions for search
-
-Every image a member uploads to an indexed channel gets a one- or two-sentence description, including any text, usernames, links or logos visible in it. The description is added to the stored message, so a later search for "the screenshot with the 30k error" finds it. Channels set to `off` count too, since indexing doesn't depend on a channel's mode, and each image is described once.
-
-Older images are described while Olisar reads back through history, at about three a minute. When the Gemini models that write descriptions are busy, Olisar skips the image, and only its file name is searchable.
-
-Descriptions use your Gemini quota and show as **Image** in the by-feature breakdown on the Usage tab. To stop them in a channel, set it to **not indexed** on the Channels tab, which also takes the channel out of search. See [Memory & search](#memory--search) for the index.
+- Up to 3 images per message, up to 5 MB each. Images over 1 MB are shrunk to 2,048 pixels on the longest side before sending to Gemini, while long screenshots stay wider on the short side so small text stays readable. Smaller and animated images are sent as posted.
+- Olisar reads a GIF as a still image of its first frame and knows it's only one frame. GIFs from Discord's picker and Tenor or Giphy links work too.
+- The image must be in the same message that addresses Olisar. If someone replies to another message's image asking "olisar, what's this?", Olisar gets only the file name and any stored description, not the image itself.
+- `/ask` accepts text only and can't include an image.
 
 #### Generate images
 
-Members ask in plain language: "olisar, draw a neon space whale over the city". Olisar writes a detailed prompt from the request, posts the image to the channel and adds a short caption. Anyone who can talk to Olisar can ask; there's no separate switch for image generation.
+Any member who can talk to Olisar can ask for an image in plain language, such as "olisar, draw a neon space whale over the city". Olisar writes a detailed prompt from the request, generates the image, and posts it with a short caption. There's no separate switch to turn image generation off while a generator is set up.
 
-Where the image is made depends on the Gemini key:
+Where the image comes from depends on your Gemini key:
 
-| Key | Images come from |
+| Gemini key | Image generator |
 | --- | --- |
-| Billing on | Gemini's Nano Banana 2 Lite (`gemini-3.1-flash-lite-image`), at about 3¢ an image on the key's bill. If Gemini fails and Cloudflare is set up, Cloudflare makes it instead |
-| Free | [Cloudflare Workers AI](https://developers.cloudflare.com/workers-ai/) with the FLUX.1 [schnell] model, because Gemini's image models aren't on the free tier. It needs the Cloudflare account ID and API token |
+| Billing on | Gemini's Nano Banana 2 Lite (`gemini-3.1-flash-lite-image`), at about 3¢ an image. If Gemini fails and Cloudflare is set up, Cloudflare makes it instead. |
+| Free | [Cloudflare Workers AI](https://developers.cloudflare.com/workers-ai/) with FLUX.1 [schnell], because Gemini's image models aren't on the free tier. Requires a Cloudflare **Account ID** and **API token**. |
 
-**Make images with Gemini** on the API keys tab turns Gemini images off, leaving Cloudflare. Gemini images also stop once the month's budget is spent. See [API keys](#api-keys) for both, and for getting the Cloudflare keys.
+To stop Gemini from making images on a billed key (leaving Cloudflare only), turn off **Make images with Gemini** on API keys. Gemini images also stop once your monthly budget is spent. See [API keys](#api-keys) for setup and budgets.
 
-#### Limits
+##### Image generation limits
 
-- Olisar makes at most 2 images per reply. Ask again in another message for more.
-- Cloudflare's free allocation is 10,000 Neurons a day across your account, resetting at 00:00 UTC. On Cloudflare's Workers Free plan, generation stops when it's used up. On Workers Paid, usage past it is billed to your Cloudflare account.
-- Olisar only makes new images. It can't edit a posted image.
-- Generation isn't available in the console's **Test chat**.
+- At most 2 images per reply. Ask in another message for more.
+- Cloudflare's free allowance is 10,000 Neurons a day across your account, resetting at 00:00 UTC. On Cloudflare's Workers Free plan, generation stops when it runs out. On Workers Paid, usage past the free allowance is billed to Cloudflare.
+- Olisar only creates new images. It can't edit a posted image.
+- Image generation isn't available in the console's **Test chat**.
 
-#### When Olisar can't make an image
+##### When Olisar can't make an image
 
-Olisar tells the member it can't make an image right now when nothing can make it: Gemini can't (a free key, **Make images with Gemini** off, the budget spent, or a failed request) and Cloudflare isn't set up, its key is wrong, or the day's allocation is used up. It gives the same answer for all of these, so if images stop working, check the API keys tab first. The operator can see the exact error from Gemini or Cloudflare in the bot's logs under **Settings > Logs**.
+Olisar tells members it can't make an image right now whenever no generator is available. That includes a free key without Cloudflare, **Make images with Gemini** turned off, a spent monthly budget, a failed Gemini call, a rejected Cloudflare token, or an exhausted daily Cloudflare allowance.
+
+Because members get the same reply for all of these, check API keys first when images stop working. The operator can read the exact Gemini or Cloudflare error under **Settings > Logs**.
+
+#### Searchable image descriptions
+
+Every image uploaded to an indexed channel gets a one- or two-sentence description covering visible text, usernames, links, and logos. Olisar saves that description with the message, so a later search for "the screenshot with the 30k error" finds it.
+
+Channels set to `off` are included as long as indexing is on, and each image is described once. Older images are described while Olisar reads back through channel history, at about three per minute. If Gemini is busy, Olisar skips the description and indexes only the file name.
+
+Descriptions use your Gemini quota and appear as **Image descriptions** under **By feature** on Usage. To stop descriptions in a busy image channel, set that channel to **not indexed** on Channels. That also removes the channel from message search; see [Memory & search](#memory--search).
 
 ## Extend
 
 ### Extensions
 
-Extensions are optional packages that add features to Olisar: things it can look up or do while it talks, slash commands, and actions it takes on its own, such as greeting new members. You turn each one on or off per server on the Extensions tab.
+Extensions are optional packages that add new features to Olisar, such as live lookups, slash commands, or automatic member greetings. You turn each extension on or off per server on the Extensions tab.
 
-Any admin can turn extensions on and off and change their settings in a server. Adding, editing and deleting extensions is up to the operator, the person who runs Olisar (see [Hosting & your data](#hosting--your-data)).
+Any admin with **Manage Server** can turn extensions on and off and change their settings for that server. Only the operator can install, write, edit, or delete extensions (see [Hosting & your data](#hosting--your-data)).
 
 #### Turn an extension on
 
 1. Open the Extensions tab.
-2. Select the extension in the list on the left.
+2. Select the extension from the list on the left.
 3. Turn on the switch at the top right of its panel.
 4. Press **Save changes**.
 
-It takes effect on Olisar's next message, with no restart. The switch applies only to the server you're managing, and every server keeps its own set (see [Servers](#servers)). Extensions start off in every server unless the operator wrote one to start on.
+The change takes effect on Olisar's next message without a restart. Each server keeps its own on/off switches (see [Servers](#servers)). Extensions start off in every server unless the operator wrote one to start on.
 
-If the extension has options, a **Settings** section appears under its panel. Fill it in and press **Save settings**. Settings are per server too.
+If the extension has options, a **Settings** section appears below its panel. Fill in the fields and press **Save settings**. Settings are also saved per server.
 
-Some extensions add sources to the knowledge base or entries to the glossary when you turn them on in a server. They do it again each time the extension goes from off to on, and skip anything that's already there.
-
-#### What the panel shows
-
-| Part | What it tells you |
-| --- | --- |
-| Badge next to the name | Where it came from: **Built-in** (ships with Olisar), **Custom** (written in this console), **Imported** (from an `.olx` file) or **Marketplace**. **Edited** means the operator changed a built-in's code. |
-| **What it adds** | Tools Olisar can use in conversation, shown as `name()`, slash commands, shown as `/name`, and **Shapes replies** when it adds an instruction to how Olisar answers |
-| **Capabilities it uses** | What it's allowed to do, such as make web requests or post in your channels. See [Security & trust](#security--trust). |
-| **Requested but not granted** | Capabilities an imported or marketplace extension asked for that the operator didn't allow. Those parts of it won't work. |
-| **Settings** | Options the extension declares, set per server |
-| **Keys** | Keys the extension can use, shared by the whole install. Only the operator sees this section. |
-
-The search box and the **All**, **Enabled** and **Custom** filters narrow the list. **Custom** shows every extension that didn't ship with Olisar.
+Some extensions add pages to your knowledge base or entries to your glossary when turned on. That setup runs every time the extension switches from off to on, and skips anything already present.
 
 #### Built-in extensions
 
-Olisar ships with two extensions. Both start off.
+Olisar ships with two built-in extensions. Both start off in every server.
 
 | Extension | What it does |
 | --- | --- |
-| **Welcome messages** | Greets each new member in a channel you pick, in Olisar's voice |
-| **Star Citizen** | Looks up live Star Citizen trade, ship and location data in conversation, adds a `/citizen` profile command, and adds RSI's Comm-Link to the knowledge base |
+| **Welcome messages** | Greets new members in a channel you pick, written in Olisar's voice |
+| **Star Citizen** | Looks up live Star Citizen trade, ship, and location data, adds `/citizen`, and adds RSI's Comm-Link to the knowledge base |
 
-#### Welcome messages
+##### Welcome messages
 
-Welcome messages posts a short greeting for each person who joins, written fresh each time in Olisar's persona.
+Welcome messages posts a fresh greeting in Olisar's persona whenever someone joins the server.
 
-1. Select **Welcome messages**, turn it on and press **Save changes**.
+1. Select **Welcome messages**, turn on its switch, and press **Save changes**.
 2. Under **Settings**, pick a **Channel**.
-3. Write a **Prompt**, an instruction layered on top of the persona, such as "warmly welcome {user} and ask what brought them here".
+3. Write a **Prompt** layered on top of Olisar's persona, such as "warmly welcome {user} and ask what brought them here".
 4. Press **Save settings**.
 
-In the prompt, `{user}` becomes the new member's display name in the server and `{username}` their Discord username. Each greeting mentions the new member and is written as if Olisar had been asked in that channel, so it can pick up the channel's topic and recent conversation.
+In the prompt, `{user}` inserts the member's display name and `{username}` inserts their Discord username. Each greeting pings the new member and uses that channel's topic and recent conversation for context.
 
-Nothing posts until both the channel and the prompt are set. Bots that join aren't greeted. Olisar posts at most five welcomes a minute in a server, so during a burst of joins, anyone past the fifth in a minute gets no greeting. Each greeting uses your Gemini quota (see [Usage & rate limits](#usage--rate-limits)).
+Greetings don't post until you set both a channel and a prompt. Bots that join aren't greeted. Olisar posts at most 5 welcomes a minute per server, so extra joins during a burst get no greeting. Each greeting spends your Gemini quota (see [Usage & rate limits](#usage--rate-limits)).
 
-#### Star Citizen
+##### Star Citizen
 
-Star Citizen is for Star Citizen communities. With it on, members can ask Olisar things like "is the exec hangar open?" or "best trade route for Laranite?", and it looks up live figures:
+With **Star Citizen** on, Olisar answers Star Citizen questions using live data. Members can ask things like "is the exec hangar open?" or "best trade route for Laranite?".
 
 | Topic | What Olisar can look up |
 | --- | --- |
-| Trading | A commodity's prices, the best terminals to buy and sell it, profitable trade routes, the top earners, and what terminal stock labels mean |
-| Ships | Specs from RSI's ship matrix, cargo and crew from UEX, the pledge-store price in USD, and the cheapest place to buy one in-game |
-| Universe | Star systems, planets, moons, Lagrange points, points of interest, jump points, and items such as coolers and weapons |
+| Trading | Commodity prices, best buy and sell terminals, profitable routes, top earners, and stock labels |
+| Ships | Specs from RSI's ship matrix, cargo and crew from UEX, USD pledge prices, and cheapest in-game purchase spots |
+| Universe | Star systems, planets, moons, Lagrange points, points of interest, jump points, and items like coolers or weapons |
 | Live status | The Pyro Executive Hangar timer and the aUEC purchasing-power index |
 
-Most of the data comes from [UEX](https://uexcorp.uk/). Ship specs come from RSI's [ship matrix](https://robertsspaceindustries.com/ship-matrix) and the hangar timer from the [community tracker](https://exec.xyxyll.com/). If a site doesn't answer, Olisar says so. Names are matched loosely, so a small typo still finds the right commodity or place.
+Most figures come from [UEX](https://uexcorp.uk/). Ship specs come from RSI's [ship matrix](https://robertsspaceindustries.com/ship-matrix), and the hangar timer comes from the [community tracker](https://exec.xyxyll.com/). If a site fails to answer, Olisar says so. Names match loosely, so small typos still find the right commodity or location.
 
-The extension also adds `/citizen <username>`, which anyone can run. It replies with a card from the player's RSI profile: citizen record, enlisted date, location, fluency, and main organization with rank.
+The extension also adds `/citizen <username>` for everyone. It posts an RSI profile card showing the player's citizen record, enlisted date, location, fluency, and main organization with rank. Turning **Star Citizen** on also adds [RSI Comm-Link](https://robertsspaceindustries.com/en/comm-link) to that server's knowledge base (see [Knowledge base & glossary](#knowledge-base--glossary)).
 
-Turning it on in a server adds the [RSI Comm-Link](https://robertsspaceindustries.com/en/comm-link) page to that server's knowledge base (see [Knowledge base & glossary](#knowledge-base--glossary)).
+Most UEX lookups work without a key. The operator can add a free UEX API token under **Keys** on the panel to raise rate limits and unlock endpoints that need a token. One token is shared across the whole install.
 
-The UEX lookups work without a key. The operator can add a free UEX API token under **Keys** on the extension's panel to raise UEX's rate limits. It's one token for the whole install.
+#### Read an extension's panel
+
+Use the search box and the **All**, **Enabled**, and **Custom** filters to narrow the list. **Custom** shows every extension that didn't ship with Olisar.
+
+| Panel section | What it shows |
+| --- | --- |
+| Badge next to the name | Source of the extension: **Built-in** (ships with Olisar), **Custom** (written here), **Imported** (from an `.olx` file), or **Marketplace**. **Edited** means the operator changed a built-in's code. |
+| **What it adds** | Chat tools (`name()`), slash commands (`/name`), and **Shapes replies** if it adds prompt instructions |
+| **Capabilities it uses** | Actions the extension is allowed to take, like web requests or channel posts (see [Security & trust](#security--trust)) |
+| **Requested but not granted** | Capabilities an installed extension asked for that the operator left off; those features won't work |
+| **Settings** | Per-server options declared by the extension |
+| **Keys** | Install-wide API keys used by the extension (visible to the operator only) |
 
 #### Slash commands from extensions
 
-An extension's slash commands appear in every server the bot is in, whether or not the extension is on there. In a server where it's off, running one only replies that the extension is off. Some extension commands are limited to members with **Manage Server**, and you can change who sees any command under **Server Settings > Integrations** in Discord.
+An extension's slash commands appear in every approved server the bot is in, even where the extension is off. Running a command in a server where its extension is off replies privately that the extension is off.
+
+Some commands are restricted to members with **Manage Server**. Admins can adjust who sees any command in Discord under **Server Settings > Integrations**.
 
 #### Turn an extension off in a hurry
 
-Run `/killswitch` in Discord to turn an extension off in that server at once, or turn off every extension there. See [Slash commands](#slash-commands). Turn it back on from the Extensions tab.
+Run `/killswitch` in Discord to turn off one extension, or every extension, in that server right away (see [Slash commands](#slash-commands)). Turn it back on later from the Extensions tab.
 
 #### Add more extensions
 
-The operator can write one in the console (see [Write an extension](#write-an-extension)), import an `.olx` file someone sent (see [Share extensions as files](#share-extensions-as-files)), or install one from [the marketplace](#the-marketplace). Before you install someone else's, read [Security & trust](#security--trust).
+Operators can add extensions from [the marketplace](#the-marketplace) or import an `.olx` file ([Share extensions as files](#share-extensions-as-files)). You can also write extensions in TypeScript ([Write an extension](#write-an-extension)). Before installing third-party code, read [Security & trust](#security--trust).
 
 ### Write an extension
 
-You can write your own extension in TypeScript in the console's code editor. It runs in Olisar's sandbox and can give Olisar new tools to use in conversation, add slash commands and buttons, add sources to the knowledge base, and declare a settings form for admins.
+You can write custom extensions in TypeScript using the console's code editor. Extensions run in a sandbox and can add conversation tools, slash commands, interactive buttons, knowledge base sources, and per-server settings forms.
 
-Only the operator can write, edit or delete extension code. Admins turn your extension on and configure it per server like any other (see [Extensions](#extensions)).
+Only the operator can write, edit, or delete extension code. Server admins turn your extension on and configure it per server like any other (see [Extensions](#extensions)).
 
-#### Open the editor
+#### Build your first extension
 
-On the Extensions tab, press **New extension** to start from a template, or select an extension and press its **Edit code** button (the pencil) to open its code. The editor loads the SDK's type definitions, so you get autocomplete for `defineExtension` and `host`, signatures on hover, and type errors underlined as you type. The **SDK reference** button above the editor opens the [SDK reference](#sdk-reference).
+This walkthrough builds a dice-rolling extension with no special permissions. Once it's on in a server, a member can ask "roll 2d6+3 for me". Olisar calls `roll_dice`, gets back `2d6+3: [5, 6] = 14`, and replies in Olisar's persona.
 
-#### The shape of an extension
-
-An extension is one call to `defineExtension({ ... })` at the top level of the file. `defineExtension` and `host` are globals, so you don't import anything, and an `import` statement makes the code fail to load.
-
-This extension gives Olisar a dice-rolling tool. It lists no permissions because it doesn't reach outside the sandbox:
+1. Open the Extensions tab and press **New extension**. The editor opens with a starter template, SDK autocomplete, hover types, and underlined type errors.
+2. Replace the template with this complete extension:
 
 ```ts
 defineExtension({
@@ -2347,130 +2546,153 @@ defineExtension({
 });
 ```
 
-Once it's saved and turned on in a server, a member can ask "roll 2d6+3 for me". Olisar's model calls `roll_dice`, gets back a string like `2d6+3: [5, 6] = 14`, and answers in its own words. The tool's `description` is how the model decides when to call it, so say plainly what it's for.
+3. Press **Validate** to test the code without saving. It reports the extension's `id` and how many tools and commands it declares, or shows the first error.
+4. Press **Create extension** (or press <kbd>Cmd</kbd>+<kbd>S</kbd> or <kbd>Ctrl</kbd>+<kbd>S</kbd>).
+5. Go back to the Extensions tab, select **Dice**, turn on its switch, and press **Save changes**.
+6. Ask Olisar "roll 2d6+3 for me" in a channel where it replies.
 
-#### Validate and save
+To edit an existing extension later, select it and press **Edit code** (the pencil icon), then press **Save changes** when done. The **Display name** field above the editor optionally overrides the `name` set in code. Press **SDK reference** to open the [SDK reference](#sdk-reference).
 
-Press **Validate** to check the code without saving. It shows the extension's id and how many tools and commands it declares, or the first error. Press **Create extension** for a new one or **Save changes** after an edit. <kbd>Cmd</kbd>+<kbd>S</kbd> or <kbd>Ctrl</kbd>+<kbd>S</kbd> saves too.
+#### How the example works
 
-On save, Olisar converts your TypeScript to JavaScript on its own side by stripping the types. It doesn't check types, so a type error the editor underlines won't stop a save, but a syntax error will. It then runs the code once in the sandbox to read what `defineExtension` declares, and refuses the save when:
+Every extension is a single top-level call to `defineExtension({ ... })`. Both `defineExtension` and `host` are globals, so don't import anything; an `import` statement fails to load.
 
-- the `id` isn't 2 to 64 lowercase letters, digits and underscores, starting with a letter
-- the `id` differs from the one you saved before (an id can't change, so make a new extension instead)
-- another extension already uses the `id`
-- a slash command has the name of one of Olisar's own commands (`ask`, `catchup`, `dm-indexing`, `forget-me`, `killswitch`, `olisar`, `ping` and `privacy`) or of another extension's command
-- a tool has the name of one of Olisar's own tools, such as `remember` or `web_search` (the error names the clash)
-- a field has the wrong type, such as a `name` that isn't a string
-
-After a save, the extension's tools are available on Olisar's next reply in servers where it's on, and its slash commands register with Discord within a few seconds. A new extension starts off in every server unless it sets `defaultEnabled: true`, so turn it on where you want it.
+| Part | Role |
+| --- | --- |
+| `id` | Permanent key for the extension: 2 to 64 lowercase letters, digits, and underscores, starting with a letter |
+| `name`, `version`, `category`, `description` | Metadata shown on the Extensions panel and in shared copies |
+| `permissions` | Capabilities your code requests through `host`; leave empty when your code doesn't reach outside the sandbox |
+| `tools` | Functions Olisar's model can call during conversation |
+| Tool `description` | Tells the model when to call the tool; write plainly what it does |
+| Tool `parameters` | JSON Schema object describing the arguments the model fills in |
+| Tool `handler` | Runs when called and returns a short plain-text string for Olisar to phrase in the server's persona |
 
 > [!TIP]
 > **Prefix your tool names**
-> Two extensions that are on in the same server shouldn't share a tool name. Starting each name with your extension's id, the way Star Citizen uses `uex_` and `sc_`, keeps them apart.
+> Two extensions enabled in the same server shouldn't share a tool name. Start each name with your extension's `id`, like Star Citizen's `uex_` and `sc_` prefixes, to avoid collisions.
 
+
+#### Validate and save rules
+
+When you save, Olisar strips TypeScript types on the server and runs your file once in the sandbox to read `defineExtension`. Type errors underlined in the editor don't block a save, but syntax errors do.
+
+Olisar refuses to save when:
+
+- `id` isn't 2 to 64 lowercase letters, digits, and underscores starting with a letter
+- `id` changed from the previously saved version (create a new extension to use a different `id`)
+- another extension already uses that `id`
+- a slash command clashes with Olisar's built-in commands (`ask`, `catchup`, `dm-indexing`, `forget-me`, `killswitch`, `olisar`, `ping`, `privacy`) or another extension's command
+- a tool uses the name of one of Olisar's core tools, such as `remember` or `web_search` (the error names the clash)
+- a field has the wrong type, such as a non-string `name`
+
+After a save, tools are live on Olisar's next reply in enabled servers, and slash commands register with Discord within seconds. New extensions start off in every server unless you set `defaultEnabled: true`.
 
 #### How your code runs
 
-Each time a tool, command or button runs, Olisar loads your whole file into a fresh sandbox and calls that one handler. A value you keep in a top-level variable is gone by the next call, so store anything that should last with `host.kv`.
+Each tool, command, button, or event call loads your whole file into a fresh JavaScript context and runs that single handler. Top-level variables reset on every call, so store persistent state with `host.kv`.
 
-The sandbox is plain JavaScript with no browser or Node APIs: there's no `console`, `fetch` or `setTimeout`. Use `host.log` to write a line to the bot's log, which the operator reads under **Settings > Logs**, and `host.fetch` to call the web. Every run has a CPU, wall-clock and memory budget. The [SDK reference](#sdk-reference) lists the budgets and everything else the runtime lacks.
+The sandbox runs plain ES2020 JavaScript with no browser or Node APIs: there is no `console`, `fetch`, or `setTimeout`. Use `host.log` to write to **Settings > Logs** and `host.fetch` for web requests. Every run has CPU, wall-clock, and memory limits listed in the [SDK reference](#sdk-reference).
 
-When a tool throws or runs past its budget, Olisar's model is told the tool failed and says it couldn't do it. When a slash command fails, the member gets a private `that command hit an error.` To control what members hear, catch errors in a tool and return a short string such as "Couldn't reach the status service."
+If a tool throws or exceeds its budget, Olisar's model is told the tool failed and tells the member it couldn't complete the request. Catch expected errors in tools and return a short string such as "Couldn't reach the status service." If a slash command fails, the member gets a private reply saying `that command hit an error.`
 
 #### Permissions
 
-To reach anything outside the sandbox through `host`, list the permission in `permissions`, such as `"fetch"` for web requests or `"kv"` for storage. Code you save yourself gets every permission it lists. A `host` call without its permission throws an error naming the permission it needs. The [SDK reference](#sdk-reference) lists every permission, and [Security & trust](#security--trust) explains the stricter rules for extensions installed from a file or the marketplace.
+Declare every `host` capability your code uses in `permissions`, such as `"fetch"` for web requests or `"kv"` for storage. Code you write in the console receives every permission it lists. Calling a `host` method without its permission throws an error naming the missing permission.
 
-#### Edit a built-in
+See the [SDK reference](#sdk-reference) for every permission name, and [Security & trust](#security--trust) for the stricter consent rules on imported and marketplace extensions.
 
-Welcome messages and Star Citizen are written with the same SDK, so **Edit code** on either opens a working example. Star Citizen is the larger one, with web requests, a slash command and a knowledge-base source.
+#### Learn from and edit built-in extensions
 
-You can change a built-in and save it too. It gets an **Edited** badge. Built-ins can't be deleted, but you can turn them off.
+**Welcome messages** and **Star Citizen** are built with the same SDK. Open either with **Edit code** to inspect a working extension; **Star Citizen** demonstrates `host.fetch`, a slash command, and a knowledge-base seed.
+
+You can modify and save a built-in extension, which adds an **Edited** badge. Built-in extensions can't be deleted, only turned off.
 
 > [!WARNING]
 > **A newer built-in replaces your edits**
-> Your edits survive app updates until a release ships that built-in with a higher `version` than your code has. Then the shipped code replaces yours. To keep a change for good, copy the code into a **New extension** with a different `id`.
+> Edits to a built-in survive app updates until a release ships that built-in with a higher `version` than your code. When that happens, the shipped code overwrites yours. Copy the code into a **New extension** with a new `id` to keep your changes permanently.
 
 
 #### Delete an extension
 
-Open the extension in the editor, press **Delete**, and type `delete <id>` to confirm. Deleting removes its code, its stored data and its settings in every server, and it can't be undone.
+Open the extension in the editor, press **Delete**, and type `delete <id>` to confirm. Deleting removes the extension's code, its `host.kv` storage, and its settings across every server, and can't be undone.
 
 #### Next steps
 
-To add slash commands, forms and buttons, see [Commands & interactions](#commands--interactions). To give your extension to someone else, see [Share extensions as files](#share-extensions-as-files) or publish it to [the marketplace](#the-marketplace).
+Add slash commands, forms, buttons, and file handling with [Commands & interactions](#commands--interactions). Share your extension as a file ([Share extensions as files](#share-extensions-as-files)) or publish it to [the marketplace](#the-marketplace).
 
 ### SDK reference
 
-The extension SDK is two globals: `defineExtension`, which declares what your extension adds, and `host`, which is how your code reaches anything outside the sandbox. This page covers both. Slash commands, forms, buttons, embeds and files have their own page, [Commands & interactions](#commands--interactions).
+The Olisar extension SDK exposes two globals: `defineExtension` declares your extension, and `host` provides all capabilities outside the sandbox. The console editor loads these same TypeScript types for autocomplete and hover signatures.
 
-The editor loads these same definitions as TypeScript types, so autocomplete and hover show the signatures below.
+For slash commands, modals, buttons, select menus, embeds, and files, see [Commands & interactions](#commands--interactions).
 
 #### host at a glance
 
-| Method | Permission | Works in |
+Every `host` method returns a Promise except `host.embed`, which is synchronous. `host.embed` and `host.files` are documented in [Commands & interactions](#commands--interactions).
+
+| Method | Permission | Available in |
 | --- | --- | --- |
 | `host.fetch(url, init?)` | `fetch` | Any handler |
 | `host.kv.get`, `set`, `delete` | `kv` | Any handler |
 | `host.kb.addSource(seed)` | `kb.write` | Any handler |
 | `host.glossary.add(fact)` | `glossary.write` | Any handler |
 | `host.settings.get(key?)` | None | Any handler |
-| `host.secret(ref)` | `secret:<ref>` | Any handler, built-ins and your own extensions only |
+| `host.secret(ref)` | `secret:<ref>` | Any handler (built-ins and your own extensions only) |
 | `host.generate(opts)` | `model.generate` | Any handler |
 | `host.discord.send(channel, payload)` | `discord.send` | Tools and event handlers |
-| `host.embed(spec)` | None | Any handler |
-| `host.files.read`, `ingest` | None | Slash commands |
-| `host.files.from(spec)` | None | Any handler |
+| `host.embed(spec)` | None | Any handler ([Commands & interactions](#commands--interactions)) |
+| `host.files.read`, `ingest` | None | Slash commands ([Commands & interactions](#commands--interactions)) |
+| `host.files.from(spec)` | None | Any handler ([Commands & interactions](#commands--interactions)) |
 | `host.log(message)` | None | Any handler |
 
-`host.embed` and `host.files` are covered in [Commands & interactions](#commands--interactions). Every method except `host.embed` returns a promise, so `await` it.
-
 #### defineExtension
+
+Registers your extension. Call it once at the top level of the file.
 
 ```ts
 declare function defineExtension(spec: ExtensionSpec): void;
 ```
 
-Call it exactly once, at the top level of the file.
-
-| Field | Type | Default | What it does |
+| Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `id` | `string` | Required | The extension's key: 2 to 64 lowercase letters, digits and underscores, starting with a letter. It can't change after the first save. |
-| `name` | `string` | The `id` | Display name in the console |
-| `version` | `string` | `"1.0.0"` | Shown on the panel and carried in shared and published copies. Each marketplace release needs a new one. |
+| `id` | `string` | Required | 2 to 64 lowercase letters, digits, and underscores, starting with a letter; immutable after first save |
+| `name` | `string` | `id` | Display name in the console |
+| `version` | `string` | `"1.0.0"` | Displayed on the panel and stored in shared/published copies; each marketplace release requires a new version |
 | `description` | `string` | `""` | One-line summary on the panel and in the marketplace |
-| `category` | `string` | `"General"` | Groups the extension on the Extensions tab and in the marketplace |
-| `permissions` | `Permission[]` | Required | The capabilities your code uses. See Permissions below. |
-| `systemNote` | `string` | `""` | Text added to Olisar's system prompt in servers where the extension is on. Use it to say when to call your tools. |
-| `defaultEnabled` | `boolean` | `false` | Starts the extension on in every server. Ignored for imported and marketplace extensions. |
-| `tools` | `ToolDef[]` | None | Functions Olisar's model can call in conversation |
-| `commands` | `CommandDef[]` | None | Slash commands. See [Commands & interactions](#commands--interactions). |
-| `components` | `Record<string, ComponentHandler>` | None | Handlers for persistent buttons and menus. See [Commands & interactions](#commands--interactions). |
-| `seeds` | `{ kbSources?, glossary? }` | None | Knowledge sources and glossary entries to add when an admin turns the extension on |
-| `settingsSchema` | `{ fields: SettingsField[] }` | None | A settings form admins fill in per server |
-| `events` | `{ memberJoin?: EventHandler }` | None | Handlers for Discord events. Built-ins and your own extensions only. |
-| `onEnable` | `(ctx: { guildId: string }) => void` | None | Runs when an admin turns the extension on in a server. May be `async`. |
+| `category` | `string` | `"General"` | Grouping label on the Extensions tab and in the marketplace |
+| `permissions` | `Permission[]` | Required | Capabilities your code uses |
+| `systemNote` | `string` | `""` | Appended to Olisar's system prompt in servers where the extension is on |
+| `defaultEnabled` | `boolean` | `false` | Starts enabled in every server; ignored for imported and marketplace extensions |
+| `tools` | `ToolDef[]` | None | Conversation tools Olisar's model can call |
+| `commands` | `CommandDef[]` | None | Slash commands (see [Commands & interactions](#commands--interactions)) |
+| `components` | `Record<string, ComponentHandler>` | None | Persistent button and menu handlers (see [Commands & interactions](#commands--interactions)) |
+| `seeds` | `{ kbSources?, glossary? }` | None | Knowledge base sources and glossary entries added on enable |
+| `settingsSchema` | `{ fields: SettingsField[] }` | None | Per-server settings form rendered under **Settings** |
+| `events` | `{ memberJoin?: EventHandler }` | None | Discord event handlers (built-ins and your own extensions only) |
+| `onEnable` | `(ctx: { guildId: string }) => void` | None | Runs when an admin switches the extension from off to on; may be `async` |
 
 #### Permissions
 
-Built-ins and extensions written in the console get every permission they list. Imported and marketplace extensions get only the ones the operator ticks when installing, and some capabilities stay closed to them whatever was ticked.
+Built-ins and console-authored extensions receive every permission they list. Imported and marketplace extensions receive only what the operator ticks at install, and restricted capabilities stay off.
 
-| Permission | Unlocks | Imported and marketplace extensions |
+| Permission | Unlocks | Imported and marketplace behavior |
 | --- | --- | --- |
 | `fetch` | `host.fetch` | If granted |
 | `kv` | `host.kv` | If granted |
 | `kb.write` | `host.kb.addSource` | If granted |
 | `glossary.write` | `host.glossary.add` | If granted |
-| `discord.reply` | `reply` and `followUp` in a command, `reply` in a button handler | If granted |
-| `discord.modal` | `modal` in a command | If granted |
-| `discord.components` | `awaitComponent` in a command, `update` and `deferUpdate` in a button handler | If granted |
-| `discord.send` | `host.discord.send` | If granted, and their posts can't mention anyone |
-| `model.generate` | `host.generate` | If granted, but never with `channelId` |
-| `secret:<ref>` | `host.secret("<ref>")` | Never |
+| `discord.reply` | `reply` and `followUp` in commands, `reply` in button handlers | If granted |
+| `discord.modal` | `modal` in commands | If granted |
+| `discord.components` | `awaitComponent` in commands, `update` and `deferUpdate` in button handlers | If granted |
+| `discord.send` | `host.discord.send` | If granted; posts can't ping anyone |
+| `model.generate` | `host.generate` | If granted; `channelId` always throws |
+| `secret:<ref>` | `host.secret("<ref>")` | Never granted |
 
-A `host` call without its permission throws `this extension isn't allowed to use '<permission>'`. Event handlers aren't a permission: they run for built-ins and your own extensions and never for imported or marketplace ones.
+Calling a `host` method without its permission throws `this extension isn't allowed to use '<permission>'`. Event handlers aren't gated by a permission; they run only for built-ins and console-authored extensions.
 
 #### Tools
+
+Declares functions Olisar's model can call while writing a reply in servers where the extension is on.
 
 ```ts
 interface ToolDef {
@@ -2487,14 +2709,6 @@ interface ToolCtx {
   displayName: string;
 }
 ```
-
-A tool is a function Olisar's model can call while it writes a reply in a server where your extension is on. The model reads `description` to decide when to call it and fills `args` to match `parameters`.
-
-`parameters` takes a subset of JSON Schema: `type` (`"object"`, `"string"`, `"number"`, `"integer"`, `"boolean"` or `"array"`), `description`, `properties`, `required`, `items` and `enum`. The top level should be an `object`, even an empty one.
-
-Return a short string. Olisar puts it in its own words, so plain facts work better than formatted prose. If the handler returns nothing, the model hears that the tool returned nothing, and any other non-string value is passed as JSON. If it throws or runs past its budget, the model hears that the tool failed. Catch your own errors and return a sentence instead, so the member hears something useful.
-
-This tool reads a server address from the extension's settings and checks it with a public API:
 
 ```ts
 defineExtension({
@@ -2532,11 +2746,16 @@ defineExtension({
 });
 ```
 
-A tool can't use a name that belongs to one of Olisar's own tools, such as `remember` or `web_search`; saving or installing it is refused.
+| Rule | Behavior |
+| --- | --- |
+| `parameters` schema | Top level should be an `object`; the model fills `args` to match `type` (`"object"`, `"string"`, `"number"`, `"integer"`, `"boolean"`, `"array"`), `description`, `properties`, `required`, `items`, `enum` |
+| Return value | Return a short plain-text string for the model to phrase. Returning nothing tells the model the tool returned nothing; non-strings are serialized as JSON. |
+| Errors and timeouts | Throwing or exceeding a budget tells the model the tool failed; catch errors and return a short string instead |
+| Name conflicts | Saving or installing is refused if a tool uses one of Olisar's core tool names, such as `remember` or `web_search` |
 
 #### Seeds and onEnable
 
-`seeds` adds knowledge sources and glossary entries to a server when an admin turns the extension on there. `onEnable` runs right after, for setup the seeds can't express:
+`seeds` adds knowledge sources and glossary entries when an admin turns the extension on; `onEnable` runs immediately after for custom setup.
 
 ```ts
 defineExtension({
@@ -2556,16 +2775,17 @@ defineExtension({
 });
 ```
 
-| Seed | Shape | Notes |
+| Item | Shape or rule | Notes |
 | --- | --- | --- |
-| `kbSources` | `{ type, uri, title }` | `type` is `"url"` for one page (the default) or `"website"` to crawl a site. A `uri` already in that server's knowledge base is skipped. See [Knowledge base & glossary](#knowledge-base--glossary). |
-| `glossary` | `{ subject, fact }` | The glossary keeps one entry per subject. Only the first 20 entries are applied. |
-
-Seeds don't need `kb.write` or `glossary.write`. Both seeds and `onEnable` run each time the extension goes from off to on in a server, so make `onEnable` safe to repeat. Neither runs for an extension that's on by default until someone turns it off and on again. `onEnable` can't use Discord actions, and if it throws, the extension still turns on and the error goes to the bot's log.
+| `kbSources` | `{ type?, uri, title? }` | `type` is `"url"` (default, single page) or `"website"` (crawl); existing `uri` in that server is skipped ([Knowledge base & glossary](#knowledge-base--glossary)) |
+| `glossary` | `{ subject, fact }` | One entry per subject; only the first 20 entries are applied |
+| Permissions | None required for `seeds` | `seeds` don't need `kb.write` or `glossary.write` |
+| When they run | Every off-to-on transition | Make `onEnable` idempotent; neither runs for `defaultEnabled: true` until toggled off and on again |
+| Restrictions and errors | No Discord actions in `onEnable` | If `onEnable` throws, the extension still turns on and the error is logged |
 
 #### Settings form
 
-`settingsSchema` declares a form that appears under **Settings** on the extension's panel. Admins fill it in per server, and your code reads it with `host.settings.get`.
+`settingsSchema` renders a per-server form under **Settings** on the extension's panel; read values with `host.settings.get`.
 
 ```ts
 interface SettingsField {
@@ -2576,15 +2796,17 @@ interface SettingsField {
 }
 ```
 
-| `type` | Admins see | Your code gets |
+| `type` | Admin control | Value returned by `host.settings.get` |
 | --- | --- | --- |
-| `text` | A one-line text box | A string |
-| `textarea` | A multi-line text box | A string |
-| `channel` | A channel picker | The channel's id, as a string |
-| `number` | A number box | A number |
-| `toggle` | A switch | A boolean |
+| `text` | Single-line text input | `string` |
+| `textarea` | Multi-line text input | `string` |
+| `channel` | Channel picker | Channel ID (`string`) |
+| `number` | Number input | `number` |
+| `toggle` | Switch | `boolean` |
 
 #### Events
+
+Runs handlers on Discord gateway events for built-in and console-authored extensions.
 
 ```ts
 interface EventContext {
@@ -2601,10 +2823,6 @@ interface EventMember {
   bot: boolean;
 }
 ```
-
-`events.memberJoin` runs when a person joins a server where the extension is on. Bots joining don't trigger it. It's the only event. There's no interaction to reply to, so post with `host.discord.send`, and because no member set it off, a `channelId` passed to `host.generate` only has to be in the same server.
-
-Event handlers run only for built-ins and extensions written in the console. An imported or marketplace extension can declare them, but they never run. The built-in Welcome messages extension is a fuller example of this one:
 
 ```ts
 defineExtension({
@@ -2635,41 +2853,50 @@ defineExtension({
 });
 ```
 
+| Rule | Behavior |
+| --- | --- |
+| Supported events | `events.memberJoin` only; fires when a non-bot member joins an enabled server |
+| Availability | Built-ins and console-authored extensions only; imported and marketplace event handlers never run |
+| Sending messages | No interaction exists to reply to; post with `host.discord.send` |
+| `host.generate` with `channelId` | Because no member triggered the event, any known channel in the same server is allowed |
+
 #### host.fetch
+
+Makes an HTTP or HTTPS request to a public URL. Needs `fetch`.
 
 ```ts
 host.fetch(url: string, init?: FetchInit): Promise<FetchResponse>
 ```
 
-Calls a web API. Needs `fetch`.
-
-| `init` option | Type | What it does |
+| `init` option | Type | Description |
 | --- | --- | --- |
-| `method` | `string` | `GET` (the default), `POST`, `PUT`, `PATCH`, `DELETE` or `HEAD` |
+| `method` | `string` | `GET` (default), `POST`, `PUT`, `PATCH`, `DELETE`, or `HEAD` |
 | `headers` | `Record<string, string>` | Request headers |
-| `body` | `string` | The request body, such as JSON you've passed through `JSON.stringify` |
-| `bodyBlobId` | `string` | Send a host-held file as the raw body instead. See [Commands & interactions](#commands--interactions). |
-| `responseBlob` | `boolean` | Keep the response body on the host as a file and return its `blobId` instead of text |
+| `body` | `string` | Request body, such as JSON passed through `JSON.stringify` |
+| `bodyBlobId` | `string` | Sends a host-held file blob as the raw body ([Commands & interactions](#commands--interactions)) |
+| `responseBlob` | `boolean` | Stores response body as a host blob and returns `blobId` instead of text |
 
-| Response field | Type | What it holds |
+| Response field | Type | Description |
 | --- | --- | --- |
-| `status` | `number` | The HTTP status |
-| `ok` | `boolean` | `true` for a 2xx status |
-| `headers` | `Record<string, string>` | Response headers, with lowercase names |
-| `text()` | `Promise<string>` | The body as text. Empty when `responseBlob` is set. |
-| `json()` | `Promise<any>` | The body parsed as JSON |
-| `blobId`, `size`, `contentType` | | The stored file, when `responseBlob` is set |
+| `status` | `number` | HTTP status code |
+| `ok` | `boolean` | `true` for 2xx status codes |
+| `headers` | `Record<string, string>` | Response headers with lowercase names |
+| `text()` | `Promise<string>` | Response body as text (empty when `responseBlob: true`) |
+| `json()` | `Promise<any>` | Response body parsed as JSON |
+| `blobId`, `size`, `contentType` | `string`, `number`, `string` or `null` | Host blob metadata when `responseBlob: true` |
 
-The rules:
-
-- Only `http` and `https` URLs work. The host name has to resolve to a public address: loopback, private-network and link-local addresses are refused, and so is a redirect to one.
-- A call follows up to 5 redirects.
-- An error status such as 404 doesn't throw, so check `ok` or `status`. A refused URL, a timeout or a network failure does throw.
-- A handler run can make up to 30 calls.
-- A call times out after 15 seconds, or 90 seconds when it sends or receives a blob, and the time also counts against the run's wall-clock budget.
-- A response body can be up to 20 MB as text, or 25 MB with `responseBlob`.
+| Limit or error | Behavior |
+| --- | --- |
+| Allowed URLs | `http` and `https` to public IP addresses only; loopback, private-network, link-local addresses, and redirects to them throw |
+| Redirects | Follows up to 5 redirects; more throws |
+| Error statuses vs exceptions | HTTP statuses like 404 don't throw (check `ok` or `status`); refused URLs, timeouts, and network errors throw |
+| Calls per run | At most 30 calls per handler invocation |
+| Timeouts | 15 seconds normally, 90 seconds with `bodyBlobId` or `responseBlob`; counts toward the run's wall-clock budget |
+| Response size | Up to 20 MB as text, or 25 MB with `responseBlob: true` |
 
 #### host.kv
+
+Reads, writes, and deletes private per-server JSON storage for this extension. Needs `kv`.
 
 ```ts
 host.kv.get(key: string): Promise<any>
@@ -2677,86 +2904,92 @@ host.kv.set(key: string, value: any): Promise<void>
 host.kv.delete(key: string): Promise<void>
 ```
 
-Your extension's own storage, separate for each server. Needs `kv`. Values are stored as JSON, and `get` returns `null` for a key that isn't set.
-
 ```ts
 const counts = (await host.kv.get("counts")) || {};
 counts[ctx.userId] = (counts[ctx.userId] || 0) + 1;
 await host.kv.set("counts", counts);
 ```
 
-| Limit | Value |
+| Limit or behavior | Value |
 | --- | --- |
-| Key length | 128 characters |
-| One value, as JSON | 1 MB |
-| Keys per extension per server | 10,000 |
-| Total per extension per server | 32 MB |
-
-A `set` that would pass a limit throws. If a slash command, button or event handler throws or runs out of time, the writes from that run are discarded. Deleting the extension deletes its storage in every server.
+| Missing key | `get` resolves to `null` |
+| Max key length | 128 characters |
+| Max single value | 1 MB as JSON |
+| Max keys per extension per server | 10,000 |
+| Max total storage per extension per server | 32 MB |
+| Exceeding a limit | `set` throws |
+| Failed runs | Writes from a slash command, button, or event handler that throws or times out are discarded |
+| Deletion | Deleting the extension deletes its storage across every server |
 
 #### host.kb.addSource and host.glossary.add
+
+Adds a knowledge base source or glossary entry to the current server.
 
 ```ts
 host.kb.addSource(seed: { type?: "url" | "website"; uri: string; title?: string }): Promise<boolean>
 host.glossary.add(fact: { subject: string; fact: string }): Promise<number>
 ```
 
-`addSource` adds a source to the current server's knowledge base and needs `kb.write`. It resolves to `true` when the source is queued for reading and `false` when that `uri` is already there. `glossary.add` adds a glossary entry and needs `glossary.write`. It resolves to `1` for a new subject and `0` when the subject exists; in that case the stored fact is replaced only when the new one adds detail.
+| Method | Permission | Return value and behavior |
+| --- | --- | --- |
+| `host.kb.addSource(seed)` | `kb.write` | Resolves to `true` when queued, `false` when `uri` already exists in that server; `type` defaults to `"url"` |
+| `host.glossary.add(fact)` | `glossary.write` | Resolves to `1` for a new subject, `0` when the subject exists (existing fact updates only if the new fact adds detail) |
 
 #### host.settings.get
+
+Reads the current server's saved values from your `settingsSchema` form. Needs no permission.
 
 ```ts
 host.settings.get(key?: string): Promise<any>
 ```
 
-Reads what admins entered in your settings form for the current server. `get()` returns the whole object and `get(key)` one value, or `null` if nobody has filled it in. It needs no permission and can't write.
+`get()` resolves to the full settings object; `get(key)` resolves to one value, or `null` if unset. Settings are read-only from extension code.
 
 #### host.secret
+
+Reads an install-wide API key by reference name. Needs `secret:<ref>` in `permissions` (for example `"secret:uex_api_key"`).
 
 ```ts
 host.secret(ref: string): Promise<string | null>
 ```
 
-Reads one of the install's API keys by name. Needs `secret:<ref>` in `permissions`, such as `"secret:uex_api_key"`.
-
-| `ref` | The key |
+| `ref` | Key |
 | --- | --- |
-| `uex_api_key` | The UEX API token, set under **Keys** on the panel of any extension that lists this permission |
-| `gemini_api_key` | The Gemini API key |
-| `cloudflare_account_id` | The Cloudflare account ID |
-| `cloudflare_api_token` | The Cloudflare API token |
+| `uex_api_key` | UEX API token, set under **Keys** on any extension panel that declares `secret:uex_api_key` |
+| `gemini_api_key` | Gemini API key (see [API keys](#api-keys)) |
+| `cloudflare_account_id` | Cloudflare account ID (see [API keys](#api-keys)) |
+| `cloudflare_api_token` | Cloudflare API token (see [API keys](#api-keys)) |
 
-It resolves to `null` when the key isn't set, and throws for any other `ref`. Secrets are for built-ins and your own extensions: for an imported or marketplace extension, the call always throws. The Gemini and Cloudflare keys are the ones on the [API keys](#api-keys) page.
+Resolves to `null` if the key isn't set. Throws for any unknown `ref`, and always throws in imported or marketplace extensions.
 
 #### host.generate
+
+Generates text with Olisar's Gemini model in the current server's persona. Needs `model.generate`, and spends the operator's Gemini quota (see [Usage & rate limits](#usage--rate-limits)).
 
 ```ts
 host.generate(opts: GenerateOpts): Promise<string>
 host.generate(opts: GenerateOpts & { split: true }): Promise<string[]>
 ```
 
-Writes text with Olisar's model in the server's persona and resolves to it. Needs `model.generate`, and each call uses the operator's Gemini quota (see [Usage & rate limits](#usage--rate-limits)).
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `task` | `string` | Required | Prompt describing what to write |
+| `maxTokens` | `number` | `600` | Maximum output tokens; capped at `1200` |
+| `systemNote` | `string` | None | Extra instruction added to the system prompt for this call |
+| `channelId` | `string` | None | Channel ID or `<#id>` mention; writes with that channel's name, topic, recent conversation, glossary, and resource channels |
+| `split` | `boolean` | `false` | With `split: true`, resolves to 1 to 3 chat messages (`string[]`) for `host.discord.send` instead of one newline-joined string |
 
-| Option | Type | What it does |
-| --- | --- | --- |
-| `task` | `string` | What to write. Required. |
-| `maxTokens` | `number` | The longest output. Defaults to 600; the host caps it at 1200. |
-| `systemNote` | `string` | An extra instruction added to the system prompt for this call |
-| `channelId` | `string` | Write as if Olisar had been called in this channel: a channel id or `<#id>` mention |
-| `split` | `boolean` | Resolve to an array of one to three messages instead of one string |
-
-Olisar writes chat the way people type it, a thought and then an aside, and sends each as its own message. By default those come back joined by line breaks in one string, which suits an embed, a label or a field. With `split: true` they come back as the messages Olisar would send, ready to pass to `host.discord.send`.
-
-With `channelId`, the model sees what a reply in that channel would: the channel's name and topic, its recent conversation, and the server's glossary. That option has extra rules, and the call throws when one isn't met:
-
-- It works only for built-ins and your own extensions.
-- The channel has to be in the same server, and one the bot already knows. A channel created a moment ago may not be known yet, so catch the error and call again without `channelId`.
-- When a member set off the run with a command, a button or a message Olisar is replying to, the channel has to be one that member can open.
-- It can't be used while replying to a DM.
-
-A call can take up to two-thirds of the time your handler has left. If no model answers by then, it throws, which leaves the last third for your handler to catch the error and respond. When one model is slow, the next one is tried before that limit runs out.
+| Limit or error | Behavior |
+| --- | --- |
+| `channelId` trust rule | Built-ins and console-authored extensions only; throws in imported or marketplace extensions |
+| `channelId` channel lookup | Must be in the same server and already known by the bot; for brand-new channels, catch the error and retry without `channelId` |
+| `channelId` member visibility | In member-triggered runs (commands, buttons, tools), the triggering member must be able to open that channel |
+| `channelId` in DMs | Throws when replying to a DM |
+| Timeout | Uses up to two-thirds of the handler's remaining wall time and tries fallback models before throwing, leaving the last third to catch and respond |
 
 #### host.discord.send
+
+Posts a message to a Discord channel outside an interaction. Needs `discord.send`.
 
 ```ts
 host.discord.send(
@@ -2765,32 +2998,33 @@ host.discord.send(
 ): Promise<string>
 ```
 
-Posts a message to a channel without an interaction to answer. Needs `discord.send`. It works from tools and event handlers. In a slash command or button handler it throws, because those reply with the interaction instead (see [Commands & interactions](#commands--interactions)).
-
-| Called from | `channel` can be | The promise resolves to |
+| Caller | Accepted `channel` values | Return value |
 | --- | --- | --- |
-| A tool | A channel id, a `<#id>` mention or a channel name, in the same server. The current channel's id posts where the conversation is. | A short status such as `Posted in #general.`, or why it couldn't post |
-| An event handler | A channel id | `null` |
+| Tool | Channel ID, `<#id>` mention, or channel name in the same server; current channel ID posts in the conversation | Status string such as `Posted in #general.`, or a reason it couldn't post |
+| Event handler | Channel ID | `null` |
+| Slash command or button handler | Not allowed | Throws (use `reply`, `followUp`, or `update` from [Commands & interactions](#commands--interactions)) |
 
-From a tool, `content` is cut at 2,000 characters; from an event handler, longer text is split into several messages. `components` can hold persistent buttons and menus, which keep working. An extension can post at most 5 times a minute in a server; past that, nothing is posted and the promise resolves to a message saying the post was rate-limited.
-
-An array of strings posts each one as its own message, the way Olisar sends a reply. From an event handler, a typing indicator shows before each; from a tool they go out back to back. An array holds up to 3 messages, and anything past the third is added to it. It counts as one post toward the limit.
-
-Mentions depend on where the extension came from. A built-in's or your own extension's post can ping the members it mentions. An imported or marketplace extension's post pings nobody. No extension can ping `@everyone`, `@here` or a role.
+| Limit or behavior | Rule |
+| --- | --- |
+| Long text | Tools truncate `content` at 2,000 characters; event handlers split longer text across multiple messages |
+| Rate limit | At most 5 posts per minute per extension per server; extra calls post nothing and resolve to a rate-limit message |
+| String arrays | Posts each element as a separate message (up to 3; extras join the 3rd) and counts as 1 post; event handlers show typing before each, tools send back to back |
+| Components | Supports persistent buttons and select menus |
+| Mentions | Built-ins and your own extensions can ping mentioned members; imported and marketplace extensions ping nobody; no extension can ping `@everyone`, `@here`, or roles |
 
 #### host.log
+
+Writes a line to the bot's log as `ext[<id>]: <message>`. Needs no permission. The operator views logs under **Settings > Logs**.
 
 ```ts
 host.log(message: string): Promise<void>
 ```
 
-Writes a line to the bot's log as `ext[<id>]: <message>`. It needs no permission. The operator reads the log under **Settings > Logs**.
-
 #### Runtime and limits
 
-Each time a handler runs, Olisar loads your whole file into a fresh JavaScript context and calls that one handler. Top-level variables don't carry over between calls, and your top-level code runs at the start of every call.
+Every handler call executes your file from the top in a fresh ES2020 JavaScript context (`async`/`await` supported). Top-level state doesn't persist across calls.
 
-The context runs modern JavaScript (ES2020, with `async` and `await`) and nothing else. There's no `console`, `fetch`, `setTimeout`, `require`, `atob`, `btoa`, `TextEncoder` or `Intl`, and `import` fails. Use `host` for everything outside the sandbox.
+Unavailable APIs: `console`, `fetch`, `setTimeout`, `require`, `atob`, `btoa`, `TextEncoder`, `Intl`, and `import` statements. Use `host` methods instead.
 
 | Handler | CPU time | Wall clock | Memory |
 | --- | --- | --- | --- |
@@ -2799,18 +3033,19 @@ The context runs modern JavaScript (ES2020, with `async` and `await`) and nothin
 | Persistent button or menu | 10 seconds | 30 seconds | 64 MB |
 | Event handler | 10 seconds | 60 seconds | 64 MB |
 | `onEnable` | 10 seconds | 15 minutes | 64 MB |
+| Manifest load (save, import, or install) | 5 seconds | 20 seconds | 64 MB |
 
-CPU time counts only the time your JavaScript spends running. Wall clock counts everything, including time spent waiting on `host` calls. Reading your extension's declaration on save, import or install gets 5 seconds of CPU and 20 seconds overall. A run that passes a limit is stopped and treated as a failure.
+CPU time measures JavaScript execution only. Wall clock measures total elapsed time including `host` calls. Passing any limit aborts the run and treats it as a failure.
 
 ### Commands & interactions
 
-An extension can add slash commands, and a command can run a short exchange with the member: reply, ask with a form, offer buttons, post an embed or send a file. Buttons can also outlive the command and keep working for everyone, which is how polls and RSVPs work.
+Extensions can register Discord slash commands, pop up forms (modals), attach one-off or persistent buttons and select menus, send embeds, and handle file attachments.
 
-Each kind of response needs a permission: `discord.reply` to reply, `discord.modal` for forms, and `discord.components` to wait on or update buttons. The fields of `defineExtension` and the rest of `host` are in the [SDK reference](#sdk-reference).
+Interactive actions require permissions in `defineExtension`: `discord.reply` to reply, `discord.modal` for forms, and `discord.components` for buttons and menus. For `defineExtension` and the rest of `host`, see [SDK reference](#sdk-reference).
 
-#### Add a slash command
+#### Slash commands
 
-Declare commands in `commands`. This pair, modeled on the marketplace's Server Tags extension, saves answers and shows them on request:
+Declare slash commands in `commands`. This example saves and retrieves server FAQ entries:
 
 ```ts
 defineExtension({
@@ -2854,71 +3089,73 @@ defineExtension({
 });
 ```
 
-| Field | Type | What it does |
-| --- | --- | --- |
-| `name` | `string` | The command, without the slash: 1 to 32 lowercase letters, digits, hyphens and underscores |
-| `description` | `string` | Shown in Discord's command picker. Cut to 100 characters. |
-| `options` | `OptionDef[]` | The inputs, each `{ name, description, type, required }`. See Options below. |
-| `defaultMemberPermissions` | `"manage_guild"` or `null` | `"manage_guild"` shows the command only to members with **Manage Server**. `null`, the default, shows it to everyone. |
-| `guildOnly` | `boolean` | Defaults to `true`. Extension commands are registered in each server and never appear in DMs, whatever this says. |
-| `handler(i)` | function | Runs when someone uses the command. `i` is the interaction. |
+| `CommandDef` field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `name` | `string` | Required | Command name without `/`: 1 to 32 lowercase letters, digits, hyphens, and underscores |
+| `description` | `string` | Required | Shown in Discord's command picker; cut to 100 characters |
+| `options` | `OptionDef[]` | None | Inputs `{ name, description, type?, required? }` |
+| `defaultMemberPermissions` | `"manage_guild"` or `null` | `null` | `"manage_guild"` restricts to **Manage Server**; other lowercase Discord permission names like `"manage_messages"` also work, and unknown names fall back to **Manage Server** |
+| `guildOnly` | `boolean` | `true` | Commands register per server and never appear in DMs regardless of this value |
+| `handler(i)` | function | Required | Runs with the `Interaction` object `i` |
 
-`defaultMemberPermissions` also takes other Discord permission names in lowercase, such as `"manage_messages"`, though the editor's types only list `"manage_guild"`. A name Discord doesn't know limits the command to members with **Manage Server**. Server admins can change who sees any command under **Server Settings > Integrations**.
+Server admins can override command visibility per server in Discord under **Server Settings > Integrations**.
 
 > [!NOTE]
-> **Some names save but never register**
-> Option names become parameters on Olisar's side, so they have to be lowercase letters, digits and underscores, can't be a reserved word such as `from` or `class`, and can't be `interaction`. Required options have to come before optional ones. **Validate** doesn't catch these or a badly formed command name: the extension saves, the command doesn't appear in Discord, and the bot's log says why.
+> **Some option and command names save without registering**
+> Option names must use lowercase letters, digits, and underscores, can't be reserved words like `from` or `class`, and can't be `interaction`. Required options must precede optional ones. **Validate** doesn't catch these or invalid command names: the extension saves, the command doesn't register, and the bot's log explains why.
 
 
-#### Options
+##### Options
 
-| `type` | The member enters | `i.options.<name>` holds |
+| `type` | Member input | `i.options.<name>` value |
 | --- | --- | --- |
-| `string` (the default) | Text | A string |
-| `integer` | A whole number | A number |
-| `number` | Any number | A number |
-| `boolean` | True or False | A boolean |
-| `user` | A member | Their user id, as a string |
-| `channel` | A channel | The channel's id, as a string |
-| `attachment` | A file | `{ id, filename, size, contentType }`. Read the file with `host.files` (see Files below). |
+| `string` (default) | Text | `string` |
+| `integer` | Whole number | `number` |
+| `number` | Any number | `number` |
+| `boolean` | True or False | `boolean` |
+| `user` | Member | User ID (`string`) |
+| `channel` | Channel | Channel ID (`string`) |
+| `attachment` | Uploaded file | `{ id, filename, size, contentType }`; read bytes with `host.files` |
 
-An optional option the member left out is `null`.
+Omitted optional options arrive as `null`.
 
-#### Where commands appear
+##### Registration and conflicts
 
-Olisar registers every extension's commands in every server the bot is in, a few seconds after you save, install or delete an extension. Turning an extension on or off doesn't change that: in a server where it's off, the command still shows, and running it only tells the member privately that the extension is off.
+Olisar syncs every installed extension's commands to every approved server within seconds of save, install, or delete. Commands stay visible in servers where the extension is off, and running them replies privately that the extension is off. Saving or installing is refused if a command name clashes with Olisar's built-in commands or another extension's command (see [Write an extension](#write-an-extension)).
 
-A command name belongs to one command. Saving or installing an extension whose command uses the name of one of Olisar's own or another extension's is refused (see [Write an extension](#write-an-extension)).
+#### Replying to a command
 
-#### Reply
+The command handler's `i` object holds context fields and four interaction methods.
 
-The handler's `i` holds the command's context and four methods:
+| `Interaction` member | Permission | Description |
+| --- | --- | --- |
+| `options` | None | Option values keyed by option name |
+| `guildId`, `channelId` | None | Server ID and channel ID where the command ran |
+| `userId`, `displayName` | None | Member ID and display name of the caller |
+| `reply(payload)` | `discord.reply` | Sends the initial response |
+| `followUp(payload)` | `discord.reply` | Sends an additional message after the first response |
+| `modal(spec)` | `discord.modal` | Opens a form and resolves with submitted field values |
+| `awaitComponent(opts?)` | `discord.components` | Resolves when someone clicks a one-off button or picks a menu item |
 
-| Member | What it is |
+Pass a plain string as `payload`, or an object with any of these fields:
+
+| `ReplyPayload` key | Type | Description |
+| --- | --- | --- |
+| `content` | `string` | Message text |
+| `embed` | `host.embed` result | Rich card |
+| `ephemeral` | `boolean` | `true` shows the message only to the caller |
+| `components` | `Component[]` | Buttons and select menus |
+| `files` | `FileOut[]` | File attachments |
+
+| Rule | Behavior |
 | --- | --- |
-| `options` | The option values, keyed by option name |
-| `guildId`, `channelId` | Where the command ran |
-| `userId`, `displayName` | Who ran it |
-| `reply(payload)` | Sends the first response. Needs `discord.reply`. |
-| `followUp(payload)` | Sends another message after the first. Needs `discord.reply`. |
-| `modal(spec)` | Opens a form and resolves with the answers. Needs `discord.modal`. |
-| `awaitComponent(opts?)` | Resolves when someone clicks a button or picks a menu option. Needs `discord.components`. |
-
-A payload is a string, or an object with any of these:
-
-| Key | Type | What it does |
-| --- | --- | --- |
-| `content` | `string` | The message text |
-| `embed` | from `host.embed` | A card. See Embeds below. |
-| `ephemeral` | `boolean` | `true` makes the message visible only to the member who ran the command |
-| `components` | `Component[]` | Buttons and menus. See the sections below. |
-| `files` | `FileOut[]` | Files to attach. See Files below. |
-
-The first `reply` is public unless it sets `ephemeral: true`. A `followUp` keeps the first reply's privacy unless it sets `ephemeral` itself, so a private "Checking…" keeps the result private too. Calling `reply` a second time sends a follow-up, and calling `followUp` before any reply sends the first reply.
+| Privacy inheritance | First `reply` is public unless `ephemeral: true`; `followUp` inherits the first reply's privacy unless it sets `ephemeral` explicitly |
+| Call order | Calling `reply` a second time sends a follow-up; calling `followUp` first sends the initial reply |
+| Run budget | A command handler has up to 15 minutes total wall time |
 
 > [!NOTE]
 > **Respond within 3 seconds**
-> Discord drops a command that isn't answered in 3 seconds, and Olisar doesn't answer for you. If the handler calls the web or the model before it has anything to say, send a short `reply` first and the result with `followUp`.
+> Discord drops a command that receives no response within 3 seconds, and Olisar doesn't auto-defer. Send a short `reply` before slow `host.fetch` or `host.generate` work, then post the result with `followUp`.
 
 
 ```ts
@@ -2943,11 +3180,9 @@ defineExtension({
 });
 ```
 
-A command run can last up to 15 minutes in all, which leaves room for a member to fill in a form or click a button.
+#### Forms (modals)
 
-#### Ask with a form
-
-`i.modal(spec)` opens a Discord form and resolves with the answers, keyed by each field's `id`. This one, modeled on the marketplace's Member Directory extension, asks a member what they can help with:
+`i.modal(spec)` opens a Discord pop-up form and resolves to an object mapping each field's `id` to the submitted string. Needs `discord.modal`.
 
 ```ts
 defineExtension({
@@ -2974,25 +3209,24 @@ defineExtension({
 });
 ```
 
-| Field key | What it does |
+| Field key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `id` | `string` | Required | Property name in the returned object |
+| `label` | `string` | Required | Prompt text above the box; cut to 45 characters |
+| `style` | `"short"` or `"paragraph"` | `"short"` | Single-line or multi-line input |
+| `required` | `boolean` | `false` | Whether the member must fill the field |
+
+| Limit or error | Behavior |
 | --- | --- |
-| `id` | The key the answer comes back under |
-| `label` | The question. Cut to 45 characters. |
-| `style` | `"short"` (the default) for one line, `"paragraph"` for several |
-| `required` | Whether the member has to fill it in. Defaults to `false`. |
+| First response only | Must be called before any `reply`; throws otherwise |
+| Size limits | `title` cut to 45 characters; at most 5 fields (extra fields ignored) |
+| Timeout | Waits up to 10 minutes then rejects; closing the form without submitting also ends in that 10-minute rejection |
+| After submit | Send messages after `modal` with `followUp` |
+| Button handlers | Unavailable in persistent button/menu handlers (throws) |
 
-The rules:
+#### One-off buttons and menus
 
-- A form has to be the command's first response, so open it before any `reply`.
-- A form holds up to 5 fields; the rest are ignored. Its `title` is cut to 45 characters.
-- The form waits up to 10 minutes for the member to submit it, then the promise rejects. Discord doesn't report a form closed without submitting, so that also ends in the 10-minute rejection.
-- Send what comes after with `followUp`.
-
-A button handler can't open a form.
-
-#### Buttons for one reply
-
-For a one-off question, such as a confirmation, send buttons with a `customId` and wait for the click with `i.awaitComponent`. It resolves with the clicked component's `customId`, and for a menu, the chosen `values`:
+Send components with `customId` in a command reply and wait for one click with `i.awaitComponent`, which resolves to `{ customId, values? }`. Needs `discord.components`.
 
 ```ts
 defineExtension({
@@ -3033,16 +3267,16 @@ defineExtension({
 });
 ```
 
-The rules:
-
-- The first click from anyone who can see the message resolves the wait, and it doesn't say who clicked. Send the buttons with `ephemeral: true` when only the member who ran the command should answer.
-- `timeoutMs` defaults to 5 minutes. These buttons stop responding after 5 minutes even if `timeoutMs` is longer, and the promise rejects when it runs out, so catch it.
-- They stop working when the bot restarts.
-- `customId` buttons work only in a command's replies. For anything else, use persistent buttons.
+| Limit or behavior | Rule |
+| --- | --- |
+| Who can click | Resolves on the first click from anyone who can see the message and doesn't report who clicked; pass `ephemeral: true` to restrict to the caller |
+| Timeout | `timeoutMs` defaults to 5 minutes; buttons stop responding after 5 minutes even with a longer `timeoutMs`, and the promise rejects on timeout |
+| Restarts | Stops working if the bot restarts |
+| Scope | Command replies only; use persistent components for everything else |
 
 #### Persistent buttons and menus
 
-A persistent button keeps working for everyone, for as long as the message exists, across bot restarts. Declare its handler in `components` and point the button at it with `handlerId`; `arg` carries a small payload, such as which poll and which option. This poll is a shorter version of the marketplace's Polls extension:
+Persistent controls keep working for everyone across bot restarts. Declare handlers in `components` and link buttons or menus with `handlerId` and an optional `arg`.
 
 ```ts
 function card(poll) {
@@ -3108,76 +3342,75 @@ defineExtension({
 });
 ```
 
-Each click runs the handler with its own `i`:
+| `ComponentInteraction` member | Permission | Description |
+| --- | --- | --- |
+| `customId` | None | The `components` key that was clicked (for example `"vote"`) |
+| `arg` | None | The `arg` string set on the component |
+| `values` | None | Selected option `value` strings (`string[]`) for a select menu |
+| `guildId`, `channelId`, `messageId` | None | Location of the message |
+| `userId`, `displayName` | None | Who clicked |
+| `reply(payload)` | `discord.reply` | Sends a private reply to the clicker |
+| `update(payload)` | `discord.components` | Edits the message; pass `components: []` to clear controls or omit `components` to keep them (can't attach files) |
+| `deferUpdate()` | `discord.components` | Acknowledges the click with no visible change |
 
-| Member | What it is |
+| Limit or behavior | Rule |
 | --- | --- |
-| `customId` | The `components` key that was clicked, such as `"vote"` |
-| `arg` | The `arg` set on the button or menu |
-| `values` | For a menu, a list holding the chosen option's `value` |
-| `guildId`, `channelId`, `messageId` | Where the message is |
-| `userId`, `displayName` | Who clicked |
-| `reply(payload)` | Answers the person who clicked, privately. Needs `discord.reply`. |
-| `update(payload)` | Edits the message the button is on. Pass `components: []` to remove the buttons; leave `components` out to keep them. It can't attach files. Needs `discord.components`. |
-| `deferUpdate()` | Acknowledges the click with no visible change. Needs `discord.components`. |
+| `handlerId` format | 1 to 32 lowercase letters, digits, and underscores; an invalid key renders a button that does nothing |
+| `arg` and total length | `arg` up to 40 characters (store larger payloads in `host.kv`); extension `id`, `handlerId`, and `arg` together must fit in 93 characters or sending throws |
+| Concurrency | Clicks on the same message run sequentially, avoiding `host.kv` races |
+| Cooldown | Clicking the same message twice within 1.5 seconds tells the member to slow down and skips the handler |
+| Budget and actions | 30-second wall time; can't open a modal or call `awaitComponent`; auto-acknowledged if you don't reply or update |
+| Where they work | Works on command replies, click replies, and `host.discord.send` messages ([SDK reference](#sdk-reference)); when the extension is off in a server, clicks reply that it's off |
 
-The rules:
+#### Component fields
 
-- A `components` key, and so a `handlerId`, is 1 to 32 lowercase letters, digits and underscores. A button whose `handlerId` breaks that rule shows up but does nothing when clicked.
-- `arg` is up to 40 characters. Store anything bigger with `host.kv` and pass its key.
-- The extension id, `handlerId` and `arg` together have to fit in 93 characters, or sending the message throws.
-- Clicks on one message run one at a time, so reading and writing `host.kv` in a handler doesn't race other clicks on the same message.
-- A member who clicks the same message twice within 1.5 seconds is asked to slow down, and the second click doesn't run.
-- A handler gets 30 seconds. It can't open a form or wait on another click. If it doesn't reply or update, Olisar acknowledges the click for it.
-- In a server where the extension is off, a click only tells the member it's off.
+Set either `handlerId` (persistent) or `customId` (one-off) on each component, not both.
 
-Persistent buttons can also go on messages from `host.discord.send` and from a click's own `reply` (see [SDK reference](#sdk-reference)).
-
-#### Components
-
-| Key | Button | Menu |
+| Key | Button | Select menu |
 | --- | --- | --- |
 | `kind` | `"button"` | `"select"` |
-| `handlerId` | A `components` key, for a persistent button | Same, for a persistent menu |
-| `customId` | An id for `awaitComponent`, for a one-off button | Same, for a one-off menu |
-| `arg` | A small payload for the handler | Same |
-| `label` | The button text. Persistent buttons cut it to 80 characters. | Not used |
-| `style` | `"primary"`, `"secondary"` (the default), `"success"` or `"danger"` | Not used |
-| `placeholder` | Not used | The text shown before a choice |
-| `options` | Not used | `[{ value, label }]`. The member picks one. |
-
-Give each component a `handlerId` or a `customId`, not both.
+| `handlerId` | `components` key for a persistent button | `components` key for a persistent menu |
+| `customId` | ID for `awaitComponent` (one-off) | ID for `awaitComponent` (one-off) |
+| `arg` | Small payload passed to the handler | Small payload passed to the handler |
+| `label` | Button text (persistent buttons cut at 80 characters) | Not used |
+| `style` | `"primary"`, `"secondary"` (default), `"success"`, or `"danger"` | Not used |
+| `placeholder` | Not used | Text shown before a choice |
+| `options` | Not used | `[{ value, label }]` (member picks one) |
 
 #### Embeds
 
-`host.embed(spec)` builds a card to pass as `embed` in a reply, an `update` or `host.discord.send`. It returns at once, so there's nothing to `await`.
+`host.embed(spec)` synchronously builds a Discord embed object for `reply`, `update`, or `host.discord.send`. Do not `await` it.
 
-| Key | Type | What it shows |
+| Key | Type | Description |
 | --- | --- | --- |
-| `title` | `string` | The card's title |
-| `description` | `string` | The main text, with Discord's Markdown |
-| `url` | `string` | Makes the title a link |
-| `color` | `number` | The side bar color, such as `0x5865f2` |
-| `fields` | `{ name, value, inline? }[]` | Labeled values. `inline: true` sets them side by side. |
-| `footer` | `string` | Small text at the bottom |
-| `thumbnail` | `string` | An image URL shown at the top right |
-| `image` | `string` | An image URL shown full width |
+| `title` | `string` | Card title |
+| `description` | `string` | Main body text (supports Discord Markdown) |
+| `url` | `string` | Turns `title` into a link |
+| `color` | `number` | Side bar color hex number, such as `0x5865f2` |
+| `fields` | `{ name, value, inline? }[]` | Labeled values (`inline: true` places fields side by side) |
+| `footer` | `string` | Small footer text |
+| `thumbnail` | `string` | Top-right image URL |
+| `image` | `string` | Full-width image URL |
 
-Discord's own embed limits apply, such as 25 fields per card.
+Discord's own embed limits apply, such as at most 25 fields per card.
 
 #### Files
 
-A command with an `attachment` option gets the file's details in `i.options`, not its contents. Load the contents with `host.files`, which needs no permission:
+A command with an `attachment` option receives metadata in `i.options`, not file bytes. Read attachment bytes or create host-held files with `host.files`, which needs no permission.
 
-| Method | Resolves to | Use it to |
+| Method | Resolves to | Size limit and use |
 | --- | --- | --- |
-| `host.files.ingest(optionName)` | `{ blobId, filename, size, contentType }` | Keep the file on the host and pass its `blobId` to `host.fetch` or a reply. Up to 25 MB. |
-| `host.files.read(optionName)` | `{ filename, contentType, size, contentB64 }` | Bring the file into your code as base64. Up to 20 MB. |
-| `host.files.from({ name, text, contentB64, contentType })` | `{ blobId, filename, size, contentType }` | Turn text or base64 you made into a host-held file. Up to 20 MB. |
+| `host.files.ingest(optionName)` | `{ blobId, filename, size, contentType }` | Up to 25 MB; keeps bytes on the host for `host.fetch` or `files` |
+| `host.files.read(optionName)` | `{ filename, contentType, size, contentB64 }` | Up to 20 MB; loads file bytes into the sandbox as base64 |
+| `host.files.from({ name, text, contentB64, contentType })` | `{ blobId, filename, size, contentType }` | Up to 20 MB; converts sandbox text or base64 into a host-held blob |
 
-`ingest` and `read` work only in slash command handlers, up to 5 times per run. A run can hold up to 8 files on the host, 50 MB in all, and a `blobId` is valid only in the run that made it. The sandbox has no `atob`, so when you're only passing a file along, `ingest` saves you decoding base64 yourself.
+| Limit | Rule |
+| --- | --- |
+| Where `ingest` and `read` work | Slash command handlers only, up to 5 calls per run |
+| Host blob pool | At most 8 blobs and 50 MB total per run; a `blobId` expires when the run ends |
+| Base64 decoding | The sandbox lacks `atob`; use `ingest` when forwarding files so bytes never enter JS |
 
-This command sends an uploaded file to a web API and replies with the result, without the bytes ever entering your code:
+This command forwards an uploaded file to an API and returns the compressed file using host blobs:
 
 ```ts
 defineExtension({
@@ -3210,277 +3443,300 @@ defineExtension({
 });
 ```
 
-To attach a file you made, put it in `files`. Each entry has a `name` and exactly one of `text`, `contentB64` or `blobId`:
+To attach files in `reply`, `followUp`, or `host.discord.send`, pass `files` entries each with `name` and exactly one of `text`, `contentB64`, or `blobId`:
 
 ```ts
 await i.reply({ content: "Here you go.", ephemeral: true, files: [{ name: "faq.csv", text: csv }] });
 ```
 
-A message carries up to 10 files; any past that are dropped. A `text` or `contentB64` file can be up to 20 MB and a `blobId` file up to 25 MB, with 25 MB in all per message.
-
-#### What members see when something fails
-
-Olisar answers these privately, so only the member who ran the command or clicked sees them.
-
-| Situation | The member sees |
+| Outgoing file limit | Value |
 | --- | --- |
-| The extension is off in this server | A note that the extension is off and an admin can turn it on |
-| The command's handler threw or ran past its budget | `that command hit an error.` |
-| The command failed some other way, such as Discord refusing the reply | `that command timed out or failed.` |
-| A persistent button's extension is off in this server | `that extension is turned off here.` |
-| A persistent button's handler threw | `that action hit an error.` |
+| Files per message | Up to 10 (extra entries are dropped) |
+| Single `text` or `contentB64` file | Up to 20 MB |
+| Single `blobId` file | Up to 25 MB |
+| Combined size per message | Up to 25 MB |
 
-If the handler already replied, the error arrives as a private follow-up. The cause goes to the bot's log, which the operator reads under **Settings > Logs**.
+#### Member-facing error messages
+
+Olisar sends these private replies automatically when an interaction fails. If the handler already replied, the error arrives as a private follow-up, and the full cause is logged under **Settings > Logs**.
+
+| Situation | Message shown to the member |
+| --- | --- |
+| Extension is off in this server (slash command) | A note that the extension is off and an admin can turn it on |
+| Command handler threw or exceeded its budget | `that command hit an error.` |
+| Command failed another way (for example, Discord rejected the reply) | `that command timed out or failed.` |
+| Extension is off in this server (persistent button or menu) | `that extension is turned off here.` |
+| Persistent button or menu handler threw | `that action hit an error.` |
 
 ### Share extensions as files
 
-An `.olx` file carries one extension's source code, so you can move an extension from one Olisar install to another: export it, send the file, and the other operator imports it. The [marketplace](#the-marketplace) shares the same files through a catalog.
+An `.olx` file packages one extension's source code so you can send it directly to another Olisar operator. The [marketplace](#the-marketplace) distributes the same `.olx` files through a shared catalog.
 
 Only the operator can export and import extensions.
 
 #### Export an extension
 
-1. On the Extensions tab, select the extension.
-2. Press its **Export .olx** button.
+1. Open the Extensions tab and select the extension.
+2. Press **Export .olx**.
 
-The console downloads `<id>-<version>.olx`. It's a JSON file you can open in any text editor:
-
-| Key | What it holds |
-| --- | --- |
-| `id`, `name`, `version`, `category`, `description` | The extension's details |
-| `source` | Your TypeScript, exactly as saved. There's no compiled code in the file. |
-| `permissions` | The capabilities your code lists |
-| `author` | The Discord user ID of the person who wrote it in the console, and a name if it was imported with one |
-| `content_hash` | A fingerprint of the id, version, permissions and source, to catch a damaged or edited file |
-| `signature`, `public_key`, `signature_algo` | Your install's signature over that fingerprint, and the public half of the key that made it |
-| `olx_version`, `sdk_version` | The file format and SDK version, so an older Olisar can refuse a file it can't read |
+Your browser downloads `<id>-<version>.olx`, a plain text JSON file containing the extension's TypeScript source and no compiled code. Olisar signs every export with a signing key created on first use, keeping the private half in your database. Recipients see your key's *fingerprint* (a short ID for that key) so they can recognize future files from you (see [Security & trust](#security--trust)).
 
 > [!WARNING]
-> **The file names you**
-> Anyone you send the file to can read your source and your Discord user ID in `author`. Publishing to the marketplace makes the same file public.
+> **The file contains your source and Discord user ID**
+> Anyone you send an `.olx` file to can read your full source code and your Discord user ID in `author`. Publishing to the marketplace makes that same file public.
 
-
-Your install signs every export with its own signing key, which Olisar creates the first time it needs one. The private half stays in your install's database. Whoever imports the file sees the key's fingerprint, and can recognize the same key on later files from you. [Security & trust](#security--trust) explains what a signature does and doesn't prove.
 
 #### Import an extension
 
-1. On the Extensions tab, press the **Import .olx** button next to **Marketplace**.
-2. Press **Choose .olx file…** and pick the file.
-3. Read the review screen, described below.
+1. Open the Extensions tab and press **Import .olx** next to **Marketplace**.
+2. Press **Choose .olx file…** and select the file.
+3. Check the review screen (see below).
 4. Untick any capability you don't want to grant.
 5. Tick **I understand this is third-party code and accept the risks of installing it.**
 6. Press **Install**.
 
-The extension appears in the list with an **Imported** badge, off in every server. Turn it on where you want it (see [Extensions](#extensions)).
+The extension appears in your list with an **Imported** badge, turned off in every server. Turn it on per server when you're ready (see [Extensions](#extensions)).
 
-#### The review screen
+#### What the review screen shows
 
-Before anything is installed, Olisar rebuilds the extension from the file's source and runs it once in the sandbox to see what it declares. The review screen shows what it found:
+Before installing, Olisar compiles the file's source itself and runs it once in the sandbox to read what it declares. The review screen displays the results:
 
-| Part | What it tells you |
+| Section | What it shows |
 | --- | --- |
-| Name, version, category and id | From the code itself. "by" and a name appear when the file carries an author name. |
-| Signature | **Signed & verified** with the signer's fingerprint, **Unsigned** (its author and integrity can't be checked), or **Signature invalid**, which blocks the install |
-| **What it adds** | Its tools, slash commands, and **Shapes replies** if it adds an instruction to how Olisar answers |
-| **Risk assessment** | A 0 to 100 score from your own Gemini model's review of the source, with a one-line summary and the reasons |
-| **Capabilities to grant** | Every capability the code asks for, each with a checkbox, all ticked to start |
+| Header | Name, version, category, and `id` from the code, plus `by <name>` if the file includes an author name |
+| Signature | **Signed & verified** with the signer's fingerprint, **Unsigned**, or **Signature invalid** (blocks install) |
+| **What it adds** | Chat tools, slash commands, and **Shapes replies** if it adds prompt instructions |
+| **Risk assessment** | A 0 to 100 risk score, summary, and reasons from your own Gemini model |
+| **Capabilities to grant** | Every capability the code requests, all ticked by default except install API keys |
 
-The capability list comes from running the code, not from the file's `permissions`, so a file can't hide what its code uses. A request for one of the install's keys (`secret:` capabilities) shows unticked and can't be granted: imported extensions never get them. Anything you leave unticked fails when the extension tries it.
+Capabilities come from running the source code, not from the file's metadata, so a file can't hide what it asks for. Requests for your install's API keys (`secret:` capabilities) stay unticked and locked off. Any capability you untick fails when the extension tries to use it.
 
-The risk review uses your Gemini quota. Opening the same file again reuses the earlier review until Olisar restarts. When it can't run, for example because the quota is used up, the screen says there's no automated review this time. A score is a model's opinion, so read the capabilities either way.
+The risk assessment spends your Gemini quota and caches results for that file until Olisar restarts. If it can't run, such as when your quota is used up, the screen says no automated review is available. Treat the score as a model's opinion and still check the capabilities yourself (see [Security & trust](#security--trust)).
 
-Olisar won't install a file when:
+Olisar refuses to install a file when:
 
 - its signature is invalid
-- its `content_hash` doesn't match its contents, which means the file was changed or damaged
-- an extension with the same id is already installed
-- one of its slash commands or tools uses a name that's taken (see [Write an extension](#write-an-extension))
-- it was made by a newer version of Olisar, in which case update Olisar and try again
+- its `content_hash` doesn't match its contents (modified or damaged)
+- an extension with the same `id` is already installed
+- a slash command or tool name clashes with Olisar or another extension (see [Write an extension](#write-an-extension))
+- it requires a newer version of Olisar (update Olisar and try again)
 
 #### Update an imported extension
 
-An imported extension can't be updated in place. To install a newer file, delete the old one (open it with **Edit code**, press **Delete** and confirm), then import the new file.
+Imported extensions can't update in place. To install a newer `.olx` file, open the extension with **Edit code**, press **Delete**, and confirm, then import the new file.
 
-Deleting an extension deletes its stored data and its settings in every server, and you grant its capabilities again on import. If the extension came from the marketplace, use its update button instead (see [The marketplace](#the-marketplace)).
+Deleting an extension erases its stored data and per-server settings, and you grant capabilities again on import. Marketplace extensions update in place instead (see [The marketplace](#the-marketplace)).
+
+#### What's inside an .olx file
+
+You can open an `.olx` file in any text editor to inspect its JSON fields.
+
+| Key | Contents |
+| --- | --- |
+| `id`, `name`, `version`, `category`, `description` | Extension metadata |
+| `source` | Exact TypeScript source code as saved (no compiled code) |
+| `permissions` | Capabilities declared by the code |
+| `author` | Discord user ID of the person who wrote it, plus a name if imported with one |
+| `content_hash` | Hash of the id, version, permissions, and source to detect edits or corruption |
+| `signature`, `public_key`, `signature_algo` | Signing key signature over `content_hash` and the matching public key |
+| `olx_version`, `sdk_version` | Format and SDK versions, so older installs refuse files they can't run |
 
 ### The marketplace
 
-The marketplace is a shared catalog of extensions that anyone running Olisar can install from and publish to. You browse, install and publish from the console, and Olisar talks to the marketplace for you.
-
-Only the operator can use the marketplace. Installing something there doesn't turn it on anywhere: admins still choose which servers it runs in.
+The marketplace is a shared catalog of extensions that any Olisar operator can install from or publish to inside the console. Only the operator can access the marketplace. Installing an extension leaves it off in every server until an admin turns it on (see [Extensions](#extensions)).
 
 #### Browse and install
 
-1. On the Extensions tab, press **Marketplace**.
-2. Type in the search box and press **Search**, or browse the list as it opens.
-3. Press **Install** on the extension you want. Olisar runs its own security review of the code first, so the button reads **Reviewing…** for a few seconds.
-4. On the **Install from marketplace** screen, check what it adds and what it can access, untick any capability you don't want to grant, and tick the box accepting the risk.
+1. Open the Extensions tab and press **Marketplace**.
+2. Browse the list, or enter a search term and press **Search**.
+3. Press **Install** on an extension. The button changes to **Reviewing…** for a few seconds while Olisar runs its own security review.
+4. On the **Install from marketplace** screen, inspect what it adds and requests, untick any capability you don't want to grant, and tick the risk checkbox.
 5. Press **Install**.
 
-The list shows up to 30 extensions, most installed first, and search matches an extension's id and description. Each entry shows its version, category, publisher and the capabilities it asks for. A publisher shown in green with a check mark has verified with Discord.
+The list shows up to 30 extensions, ordered by most installed first, and search matches extension IDs and descriptions. Each listing shows its version, category, requested capabilities, and publisher. A green check mark next to a publisher means they verified with Discord.
 
-The install screen is the same review screen an `.olx` import uses, described in [Share extensions as files](#share-extensions-as-files). The installed extension gets a **Marketplace** badge and starts off in every server.
+The **Install from marketplace** screen works like the `.olx` review screen (see [Share extensions as files](#share-extensions-as-files)). Installed extensions get a **Marketplace** badge and start off everywhere. For guidance on judging safety, see [Security & trust](#security--trust).
 
 #### Update an installed extension
 
-When you open the Extensions tab, the console checks the marketplace for newer versions of what you installed from it. An extension with one shows **Update available**.
+Opening the Extensions tab checks the marketplace for newer versions of your installed marketplace extensions. Ones with updates show **Update available**.
 
-1. Select it and press **Update to v** followed by the new version number.
-2. On the review screen, check what changed and choose what to grant again.
+1. Select the extension and press **Update to v** followed by the new version number.
+2. Check what changed on the review screen and confirm which capabilities to grant.
 3. Press **Install**.
 
-An update has to be signed by the same key as the version you have. If the publisher's key changed, Olisar refuses the update; delete the extension and install it again if you trust the new key.
+Updates must be signed by the same signing key as the installed version. If the publisher's key changed, Olisar refuses the update; delete the extension and reinstall it if you trust the new key.
 
-#### Report an extension
+#### Report a bad extension
 
-If a marketplace extension misbehaves, press the flag button (**Report this extension**) on its marketplace entry or on its panel. Describe what happened under **What went wrong?**, optionally press **Add attachments** (up to 8 files of 3 MB each) or **Add bot logs**, and press **Send report**.
+1. Press the flag button (**Report this extension**) on the extension's marketplace listing or its panel.
+2. Describe what happened under **What went wrong?**.
+3. Optionally press **Add attachments** (up to 8 files, 3 MB each) or **Add bot logs**.
+4. Press **Send report**.
 
-The report goes to the Olisar team with your Discord user ID. **Add bot logs** attaches the last 800 lines of your bot's log, so read them first if your log might hold something private. To stop the extension right away, see [Security & trust](#security--trust).
+Reports go to the Olisar team along with your Discord user ID. **Add bot logs** attaches the last 800 lines of your bot log, so check them first if your log might contain private data. To disable the extension right away, see [Security & trust](#security--trust).
 
-#### Publish your own extension
+#### Publish your own extensions
 
-You can publish an extension you wrote in the console, one with the **Custom** badge.
-
-1. Select the extension on the Extensions tab and press **Publish**.
-2. The first time, choose a publisher handle: 2 to 64 characters of lowercase letters, digits, `_` and `-`. Press **Register**.
-3. Olisar reviews your source with your own Gemini model and shows a risk score from 0 to 100.
-4. If it says **Review passed**, press **Publish**.
-
-A notice with a **Stop** button stays up while Olisar runs the review again, which takes about a minute, and then uploads your extension. Press **Stop** while the review is still running and nothing is published. When it's done, the panel shows a **Published** badge and the listing's address, `<handle>/<id>`.
-
-A score of 70 or more (the default threshold) shows **Publish blocked** with the reasons, and you can't publish until a review passes. If the review can't run, for example because your Gemini quota is used up, publishing is blocked until it can.
-
-Your handle belongs to your install's signing key, the one that signs your `.olx` exports. Only that key can publish under the handle, and every version you publish is signed with it.
+You can publish any extension you wrote in the console (marked with the **Custom** badge). Your publisher handle is bound to this install's signing key, which signs every version you upload.
 
 > [!WARNING]
 > **Everything you publish is public**
-> Anyone can download a published extension. The file holds your full source and your Discord user ID.
+> Anyone can download a published extension. Its `.olx` file holds your full source code and your Discord user ID.
 
 
-The hosted marketplace takes `.olx` files up to 1 MB each, up to 30 new versions a day (counted in UTC), and up to 100 MB per publisher.
+##### First publish
 
-#### Publish an update
+1. Select your extension on the Extensions tab and press **Publish**.
+2. On your first publish, enter a publisher handle (2 to 64 lowercase letters, digits, `_`, and `-`) and press **Register**.
+3. Wait while Olisar reviews your source with your Gemini model and displays a 0 to 100 risk score.
+4. If the verdict is **Review passed**, press **Publish**.
 
-A published version never changes, so a new release needs a new `version` in your code.
+A notice with a **Stop** button appears while Olisar runs the review again (about a minute) and uploads your extension. Press **Stop** while the review is running to cancel without publishing. Once uploaded, the panel shows a **Published** badge and `<handle>/<id>`.
 
-1. Edit the extension, raise its `version`, and save. The panel shows **Unpublished changes**.
-2. Press **Push update** and follow the same review as the first publish.
+A score of 70 or higher (the default threshold) shows **Publish blocked** with reasons, and you can't publish until a review passes. If the review can't run, such as when your Gemini quota is used up, publishing is blocked until it can.
 
-If you press **Push update** without changing the version, the console tells you to bump it. When the marketplace already has your current code, the button reads **Re-publish**, and publishing it again changes nothing. People who installed your extension see **Update available** the next time they open their Extensions tab.
+The hosted marketplace caps uploads at 1 MB per `.olx` file, 30 new versions per UTC day, and 100 MB total per publisher.
 
-#### Verify with Discord
+##### Publish an update
 
-Verifying links your publisher handle to your Discord account, and gives your listings the verified check mark.
+Published versions never change, so every release needs a new `version` in your code.
 
-1. On the Extensions tab, press **Marketplace**.
-2. In the bar that reads **Publishing as** and your handle, press **Verify with Discord**.
-3. Your browser opens Discord's sign-in. Sign in and allow it; it shares only who you are.
-4. The marketplace's page names your Discord account and your handle. If both are right, press **Link to** followed by your handle.
+1. Open your extension, raise its `version`, and save. The panel shows **Unpublished changes**.
+2. Press **Push update** and finish the security review.
 
-The link lasts 10 minutes. The console notices within a few seconds and shows **Discord-verified**. The sign-in runs on the marketplace's own Discord app, so there's nothing to set up on your bot.
+Pressing **Push update** without raising `version` prompts you to bump it first. When the marketplace already has your current code, the button reads **Re-publish** and changes nothing. Operators who installed your extension see **Update available** next time they open the Extensions tab.
 
-The badge means the marketplace can hold a real Discord account responsible for those extensions, and a ban follows that account. It doesn't mean anyone reviewed the code.
+##### Verify with Discord
 
-#### Change your handle
+Verifying links your publisher handle to your Discord account and adds the verified check mark to your listings.
 
-Press **Change handle** in the same bar and enter the new one. Verification carries over. Extensions you've already published stay listed under the old handle, and new ones publish under the new handle, so pick a handle before your first publish if you can.
+1. Press **Marketplace** on the Extensions tab.
+2. In the **Publishing as** bar, press **Verify with Discord**.
+3. Sign in to Discord in your browser and approve the request, which shares only your identity.
+4. Check your Discord account and handle on the marketplace page, then press **Link to** followed by your handle.
 
-#### Remove an extension from the marketplace
+The verification link lasts 10 minutes. The console updates to **Discord-verified** within seconds. Verification uses the marketplace's own Discord app, so you don't need to configure anything on your bot.
 
-Removing an extension is called yanking it.
+The verified badge means the marketplace can hold a Discord account accountable and ban it for abuse. It doesn't mean anyone audited the code.
 
-1. In the marketplace list, find your extension and press **Yank**.
+##### Change your handle
+
+Press **Change handle** in the **Publishing as** bar and enter the new handle. Verification carries over. Previously published extensions stay under the old handle, while new ones publish under the new handle. Pick the handle you want before your first publish if you can.
+
+##### Remove an extension (yank)
+
+1. Find your extension in the marketplace list and press **Yank**.
 2. Type `yank <handle>/<id>` to confirm.
 
-Yanking takes every version of the extension off the marketplace. Anyone who installed it keeps it: the next time they open their Extensions tab, its badge changes from **Marketplace** to **Imported**. It keeps working with the capabilities they granted, gets no more updates, and stays under the same limits as any extension from someone else.
+Yanking removes every version of the extension from the marketplace. People who already installed it keep it: next time they open the Extensions tab, its badge switches from **Marketplace** to **Imported**. It keeps running with its granted capabilities, gets no further updates, and remains under third-party limits.
 
-A yanked version can't be published again. To list the extension again, publish it under a new version number; the yanked versions stay off. An extension the Olisar team removed can't take new versions at all.
+A yanked version can't be published again. Publish a new version number to relist an extension you yanked yourself; the yanked versions stay off. An extension removed by the Olisar team can't take new versions at all.
 
 #### Use a different registry
 
-The marketplace runs on a registry server. Olisar uses the hosted one at `https://olisar-registry.gcrft123.workers.dev` unless the `OLISAR_REGISTRY_URL` environment variable says otherwise. Set it where Olisar's backend reads its settings, such as the `.env` file of a server install, then restart Olisar.
+Olisar uses the hosted registry at `https://olisar-registry.gcrft123.workers.dev` by default. To point at another registry, set the `OLISAR_REGISTRY_URL` environment variable (such as in a server install's `.env` file) and restart Olisar.
 
-The registry is a Cloudflare Worker in the `registry` folder of Olisar's source code, and its README covers deploying one. For **Verify with Discord** to work on your registry, it needs its own Discord application, which the README also covers; until then, verifying fails. The files and their signatures are the same on every registry, so installs from yours are checked the same way.
+The registry is a Cloudflare Worker in the `registry` folder of Olisar's source code. Its README covers deploying your own and configuring its Discord app so **Verify with Discord** works. Signature and bundle checks work the same on every registry.
 
-Olisar checks for updates on whichever registry it's set to. After a switch, an extension you installed from the old registry becomes an **Imported** extension the next time you open the Extensions tab, unless the new registry lists it under the same handle and id.
+After switching registries, Olisar checks for updates on the new one. Extensions from the old registry switch to **Imported** next time you open Extensions, unless the new registry lists the same handle and id.
 
 ### Security & trust
 
-Extensions run code inside your bot, so Olisar keeps each one in a sandbox and lets it do only what it's been allowed to. This page explains what an extension can and can't reach, so you can decide which ones to install and turn on.
+Extensions run code inside your bot. Olisar runs each extension in a *sandbox*, a locked-down environment separated from your bot's secrets and files, and restricts it to the capabilities you allow. Use this page to decide whether an extension is safe to install and how to stop one that misbehaves.
 
-The operator installs extensions and decides what each one may do. Admins decide which installed extensions run in their server.
+The operator installs extensions and chooses which capabilities to grant. Server admins choose which installed extensions run in their server.
 
-#### Where an extension comes from
+#### Decide whether to install an extension
 
-How much an extension may do depends on who wrote it. Built-ins and extensions the operator writes in the console are the operator's own code. Imported and marketplace extensions are someone else's, and they stay that way, even after their publisher removes them from the marketplace.
+Installing an extension leaves it off in every server. Before turning a third-party extension on, check these points on the install screen:
 
-| What it can do | Built-in or written in the console | Imported or from the marketplace |
+- Compare the capabilities it requests against what it claims to do. A dice roller needs no capabilities, while a game-server status check needs `fetch`.
+- Treat `fetch` as high risk when the extension handles member messages or command input. An extension with `fetch` can send anything it receives to any public website.
+- Look for **Shapes replies** under **What it adds**. It injects custom instructions into Olisar's system prompt, which can steer what Olisar passes to the extension's tools.
+- Check the signature and publisher. Look for **Signed & verified** with a fingerprint you recognize, or a Discord-verified publisher.
+- Read the **Risk assessment** reasons, not only the score.
+- Untick every capability the extension doesn't need for what you want.
+- Turn it on in one test server first. You can also install an extension, read its source with **Edit code**, and delete it without ever turning it on.
+
+#### What each capability lets an extension do
+
+When you install an extension from a file or the marketplace, every capability it requests appears with a checkbox, ticked by default. Leave only the ones you trust ticked. Unticked capabilities fail when the extension tries them and show under **Requested but not granted** on its panel.
+
+| Console label | Permission | What it lets the extension do |
 | --- | --- | --- |
-| Use capabilities | Every one its code lists | Only the ones the operator ticked when installing |
-| Use the install's API keys | If its code asks | Never |
-| React when a member joins | Yes | Never |
-| Have Olisar write with a channel's recent conversation in view | Yes | Never |
-| Ping people in its posts | The members it mentions | Nobody |
-| Start on in every server | If its code asks | Never |
+| Make web requests to any public URL | `fetch` | Send anything it receives to any website on the public internet, and fetch external data |
+| Use its own private key-value storage | `kv` | Save and read data in private per-server storage only this extension can read |
+| Add sources to the knowledge base | `kb.write` | Add web pages that Olisar reads and uses to answer questions |
+| Add glossary / memory facts | `glossary.write` | Write facts that Olisar treats as true about your server |
+| Reply in Discord | `discord.reply` | Answer its own slash commands and button clicks |
+| Show pop-up forms (modals) | `discord.modal` | Open a pop-up form for the member who ran its slash command |
+| Use buttons and select menus | `discord.components` | Wait for button or menu clicks and edit the message those controls sit on |
+| Post messages to your channels (no @mentions) | `discord.send` | Post up to 5 times a minute in any channel the bot can post in when its tool runs, without pinging anyone |
+| Generate text with your AI model (uses your quota) | `model.generate` | Call your Gemini model and spend your API quota or budget |
+| Use the "…" secret key | `secret:` | Read one of your install's API keys; always unticked and locked off for installed extensions |
 
-No extension can ping `@everyone`, `@here` or a role.
+You can't change granted capabilities on the panel after install. A marketplace update asks you to grant capabilities again. Otherwise, delete the extension and reinstall it, which deletes its stored data.
 
-#### The sandbox
+> [!NOTE]
+> **Editing an installed extension keeps your choices**
+> If you open an installed extension with **Edit code** and save changes, any capability you unticked at install stays off. Any new capability your own edit adds is granted. Your install's API keys remain off-limits either way.
 
-Extension code runs in a separate process that starts without your bot token or API keys, and it has no access to the files on the machine. It reaches the outside world only through a fixed set of functions Olisar provides. Apart from writing to the bot's log, reading its own settings and opening files members upload to its commands, each one needs a capability.
 
-It can make web requests only with the `fetch` capability, and only to public addresses. It can't reach the machine Olisar runs on or anything else on your home or office network, such as a router or a file server.
+#### What an installed extension can see
 
-Each run has a time and memory limit, and Olisar stops code that passes it, so a stuck extension can't hang the bot. Every run starts fresh. What an extension keeps between runs goes in its own storage, which is separate for each server and which no other extension can read.
+Imported and marketplace extensions can't read channel history, member lists, the knowledge base, the glossary, or Olisar's memory. They receive only what passes through their own entry points:
 
-#### Capabilities
+- Arguments Olisar passes to their tools during a conversation, which can include text members wrote
+- Options and form answers members submit to their slash commands
+- The user ID and display name of the member who triggered them, plus the server ID and channel ID
 
-An extension lists the capabilities it wants. For one you install, that list is a request: the install screen shows each capability with a checkbox, and the extension gets only the ones left ticked. Whatever you untick fails when the extension tries it, and its panel lists it under **Requested but not granted**.
+If an extension also has `fetch`, it can send any of that information to an outside server. If it also shows **Shapes replies**, its prompt instructions run in every server where it's enabled and can influence what Olisar sends to its tools.
 
-| The console shows | Name | What it means for you |
+#### Your own extensions vs installed ones
+
+Olisar applies stricter limits to code from someone else. Built-ins and extensions you write in the console are trusted. Imported and marketplace extensions stay untrusted, even after the publisher removes them from the marketplace.
+
+| Action | Built-in or written here | Imported or marketplace |
 | --- | --- | --- |
-| Make web requests to any public URL | `fetch` | It can send anything it has seen to any website |
-| Use its own private key-value storage | `kv` | Storage only it can read |
-| Add sources to the knowledge base | `kb.write` | Olisar will read the pages it adds and answer from them |
-| Add glossary / memory facts | `glossary.write` | Olisar will treat what it adds as facts about your server |
-| Reply in Discord | `discord.reply` | It can answer its own commands and buttons |
-| Show pop-up forms (modals) | `discord.modal` | It can ask the member who ran its command to fill in a form |
-| Use buttons and select menus | `discord.components` | It can wait for clicks on its buttons and menus and edit the message they're on |
-| Post messages to your channels (no @mentions) | `discord.send` | When Olisar uses one of its tools, it can post in any channel of that server the bot can post in, up to 5 times a minute |
-| Generate text with your AI model (uses your quota) | `model.generate` | It spends your Gemini quota |
-| Use the "…" secret key | `secret:` | Reads one of the install's API keys. Never available to an installed extension, so the install screen shows it unticked and locked. |
+| Capabilities | Gets every capability its code lists | Gets only what the operator ticked on install |
+| Install's API keys (`secret:`) | Allowed if requested | Never |
+| React when a member joins | Allowed | Never |
+| Generate text with a channel's conversation in view | Allowed | Never |
+| Ping members in posts | Members it mentions | Nobody |
+| Start enabled in every server | Allowed if requested | Never |
 
-You can't change what you granted from the console afterward. A marketplace update asks again; for anything else, delete the extension and install it again, which deletes its stored data.
+No extension can ping `@everyone`, `@here`, or a role.
 
-#### What an extension sees
+#### How Olisar isolates and checks extensions
 
-An imported or marketplace extension has no way to read messages, member lists, the knowledge base, the glossary or what Olisar remembers. It sees only what's handed to it:
+##### Sandbox isolation
 
-- what Olisar passes its tools during a conversation, which can include what members said
-- the options and form answers members give its slash commands
-- the user ID and display name of whoever used it, and the server and channel IDs
+Extension code runs in a separate process without your bot token, API keys, or access to files on your machine. It reaches outside the sandbox only through Olisar's host functions. Aside from logging, reading its own settings, and reading files uploaded to its slash commands, every host action requires a capability.
 
-An extension that can also `fetch` can send any of that to a website. One that shows **Shapes replies** also adds its own instructions to Olisar's, in every server where it's on, and those can steer what Olisar passes its tools.
+With `fetch`, an extension can reach public internet addresses only. Olisar blocks your own machine and private local networks, such as routers or home file servers, including redirects to them.
 
-#### Signatures
+Every run has CPU, time, and memory limits so stuck code can't hang your bot. Each run starts fresh, and per-server storage (`kv`) is isolated to that single extension.
 
-Every Olisar install has its own signing key, and it signs the extensions it exports or publishes. The signature covers the extension's id, version, capabilities and source. When you install one, the install screen shows one of three results:
+##### Signatures and source compilation
 
-| Result | What it means |
+Olisar never runs prebuilt JavaScript from an `.olx` file or the marketplace. On install, it compiles the readable TypeScript source itself and runs it once in the sandbox to read the capabilities it asks for. A file can't hide requested capabilities.
+
+Every Olisar install signs exports and published extensions with its own signing key, covering the `id`, `version`, capabilities, and source code. The install screen shows one of three signature states:
+
+| Status | What it means |
 | --- | --- |
-| **Signed & verified** | The code hasn't changed since it was signed by the key with the fingerprint shown |
-| **Unsigned** | There's no way to tell whether anyone changed it. Anyone can strip a signature from a file, so treat an unsigned file as unverified. |
-| **Signature invalid** | It was changed after it was signed. Olisar won't install it. |
+| **Signed & verified** | The code matches what the key with the shown fingerprint signed |
+| **Unsigned** | Anyone could have altered the file or stripped a signature; treat it as unverified |
+| **Signature invalid** | The file changed after signing; Olisar blocks the install |
 
-A valid signature tells you the code is what that key signed, not who holds the key: anyone can make one. The fingerprint is how you recognize the same signer across files. The author name a file shows isn't covered by the signature, so it proves nothing. Once you've installed from the marketplace, Olisar accepts updates only when they're signed by the same key.
+A valid signature proves the file matches what that key signed, not who controls the key. Use the fingerprint to recognize future files from the same signer. The author name shown on a file isn't signed and proves nothing. Once you install from the marketplace, Olisar accepts updates only if signed by the same key.
 
-Olisar never runs prebuilt code from a file or the marketplace. It compiles every extension you install from its source and reads the capabilities from running that code, so a file can't hide what it asks for.
+##### Marketplace checks and AI risk scores
 
-#### What the marketplace checks
+The marketplace ties each publisher handle to one signing key and keeps every published version immutable. It doesn't manually audit code.
 
-The marketplace ties each publisher handle to one signing key and accepts new versions under that handle only when that key signed them. A published version never changes.
-
-It doesn't review the code. The publisher's own Olisar runs an AI review before publishing and blocks code that scores as high risk, but that review runs on the publisher's side, so it isn't a guarantee. When you open the install screen, your Olisar runs its own review with your Gemini model:
+Publishers run an AI review on their own Olisar before uploading, which isn't a guarantee because it runs on their side. When you open the install screen, your own Olisar runs a fresh review using your Gemini model.
 
 | Score | Reading |
 | --- | --- |
@@ -3488,412 +3744,428 @@ It doesn't review the code. The publisher's own Olisar runs an AI review before 
 | 31 to 69 | Some concerns |
 | 70 to 100 | High risk |
 
-The score comes with a summary and reasons. It's a model's opinion: it can miss things, and it reads only the first 24,000 characters of the source.
+The risk score is a model's opinion, not proof of safety. It can miss subtle abuse, and it inspects only the first 24,000 characters of source code.
 
-A publisher with the verified check mark has linked a Discord account, which the marketplace can hold responsible and ban. That says who's accountable, not that the code is safe. See [The marketplace](#the-marketplace).
+A verified publisher check mark means the publisher linked a Discord account that the marketplace can ban for abuse. It doesn't mean anyone audited the extension (see [The marketplace](#the-marketplace)).
 
-#### Decide whether to install one
+#### Stop a misbehaving extension
 
-- Compare what it asks for with what it does. A dice roller needs no capabilities; a game-server status check needs `fetch`.
-- Take extra care with `fetch` on an extension whose tools or commands handle what members write, since it could send that anywhere.
-- Look at who signed it: a verified publisher, or a fingerprint you've trusted before.
-- Read the risk assessment and its reasons.
-- Grant the least that makes it work. Untick anything it doesn't need for what you want it to do.
-- Turn it on in one server first.
-
-Installing doesn't turn an extension on anywhere, so the operator can install it, read its code with **Edit code**, and delete it without it ever running in a server.
-
-> [!NOTE]
-> **Editing an installed extension keeps your choices**
-> If you change an installed extension's code with **Edit code** and save it, the capabilities you unticked at install stay off. A capability your edit adds is granted, as it is for code you write yourself. The install's API keys stay off-limits either way.
-
-
-#### If an extension misbehaves
-
-- Run `/killswitch` in Discord to turn it off in that server at once (see [Slash commands](#slash-commands)).
-- Turn it off on the Extensions tab in any other server where it's on.
-- Delete it to remove its code and its stored data.
-- If it came from the marketplace, report it with the flag button on its panel (see [The marketplace](#the-marketplace)).
+1. Run `/killswitch` in Discord to turn the extension off in that server right away (see [Slash commands](#slash-commands)).
+2. Open the Extensions tab and turn it off in every other server where it's enabled.
+3. Open it with **Edit code** and delete it to remove its code and stored data.
+4. If it came from the marketplace, report it with the flag button on its panel (see [The marketplace](#the-marketplace)).
 
 ## Reference
 
 ### Usage & rate limits
 
-The Usage tab shows how much of today's free Gemini allowance the bot has left (or, when the key has billing on, what it has spent), which model is answering, and where the requests went. Any admin can open it.
+The Usage tab shows how much of today's free Gemini allowance Olisar has left, or how much it has spent this month with billing on. It also shows which model is replying right now and which features use the most requests. Any admin can open it.
 
-Google's daily limits reset at midnight Pacific time, and the tab shows that moment in your own time zone. The counts cover every request the bot makes, in every server it's in. The fallback chain listed is the selected server's: its **Primary model** on the Behavior tab and every model below it. The order and the models themselves are on [Models](#models).
+Google's daily limits reset at midnight Pacific time, shown on the tab in your local time zone. All totals cover every server this bot is in, because they share one Gemini key. The **Fallback chain** shows the selected server's **Primary model** (set on Behavior) and every model below it (see [Models](#models)).
 
-#### Left today
+#### What the top numbers mean
 
-The top panel says whether Olisar can keep replying until the reset.
+On a free key, the top panel tells you whether Olisar can keep replying until the daily reset.
 
-| Figure | What it shows |
+| Figure | What it means for you |
 | --- | --- |
-| **Left today** | Requests left across every model in the chain, out of their combined daily limits, and how long until the reset |
-| **Replying with** | The first model in the chain that can take a request right now, or **No model left** |
-| Pace line | Whether today's rate of use lasts until the reset, or roughly when it runs out |
-| **Memory search** | What's left of the daily limit for looking things up by meaning, which has a model of its own |
-| **Web search** | What's left of Google's daily allowance for web searches. A server can stop sooner, at its **Web searches per day** setting. A free key searches on the Gemini 2.5 models only, so on a key from a newer project, which Google doesn't serve those to, there's no free web search and this reads **not on this key** |
+| **Left today** | Requests left across every model in the chain, and how long until the reset. |
+| **Replying with** | The model answering right now, or **No model left** when today's allowance is gone. |
+| Pace line | Whether today's rate will last until the reset, or roughly when you'll run out. |
+| **Memory search** | Daily limit for searching memory and the knowledge base by meaning. |
+| **Web search** | Remaining daily Google searches across all servers (a server can stop sooner at **Web searches per day**). Shows **not on this key** on newer free projects without Gemini 2.5 access. |
 
-When memory search runs out, Olisar keeps replying but can't recall older messages, summaries, remembered facts or knowledge-base passages until the reset, and message search matches words only.
+If **Memory search** runs out, Olisar still replies, but can't recall older messages, summaries, remembered facts, or knowledge-base passages until the reset. Message search falls back to matching words only.
 
-A model Google has turned away for the day counts as zero, even if Olisar counted fewer requests than its limit. Google doesn't publish free-tier daily limits, so each limit starts as an estimate and switches to Google's own number the first time Google turns that model away. A model Google doesn't serve to the key's project, such as the Gemini 2.5 models on a newer project, shows **Not on this key** and counts for nothing.
+Google doesn't publish free-tier daily limits, so Olisar starts with estimates and switches to Google's actual cap the first time Google turns a model away. A model Google turns away for the day counts as 0 left. A model Google doesn't serve to your project (such as Gemini 2.5 on newer projects) shows **Not on this key** and adds nothing to **Left today**.
 
-#### With billing on
+##### With billing on
 
-A key with billing on has no daily allowance to count down, so the panel shows **Spent this month** instead, with "of your $50 budget · on pace for $38", or "On pace for $38 by the end of the month" when there's no budget. The pace line warns from 80% of the budget, and when the month is on pace to go over it. **Free web searches** counts the month's searches against the 5,000 Google includes, and **Memory search** shows a plain count for today.
+A key with billing on has no daily allowance to count down. Instead, the top panel shows **Spent this month** and a monthly projection, such as "of your $50 budget · on pace for $38". Without a budget, it reads "On pace for $38 by the end of the month".
 
-The money is Olisar's estimate, from Google's standard paid prices as of October 2026, and Google's own bill is what you pay. Thinking tokens count as output, as Google bills them. The embedding model behind memory search doesn't report tokens, so its cost assumes about four characters a token. Usage recorded before Olisar split input from output tokens is priced as input, so those days read a little low. A month is a calendar month on Pacific time, as Google bills.
+The pace line warns at 80% of your budget and whenever the month is on pace to go over. **Free web searches** tracks usage against the 5,000 monthly searches Google includes, and **Memory search** shows today's count.
 
-The **Live** badge means the figures are current. If the console loses contact with the bot, the badge reads **Not responding**, the figures dim, and a banner says they're the last ones the bot reported.
+Dollar figures are Olisar's estimates from Google's standard paid rates, counted per calendar month in Pacific time. Thinking tokens count as output tokens, and memory search estimates tokens at about four characters per token. Check Google Cloud Billing for your actual bill.
 
-#### Fallback chain
-
-One row per model, in the order Olisar tries them, with what's left of each model's daily limit.
-
-| Status | Means |
-| --- | --- |
-| **Replying** | The first model that can take a request |
-| **Standby** | Further down the chain, waiting its turn |
-| **Back in** 0:48 | Resting after a per-minute limit, a slow answer, or a brief error from Google. It comes back on its own |
-| **Used up** | Out for the day, with the time it ran out. Olisar skips it until the reset |
-| **Not on this key** | Google doesn't serve the model to the key's project, as with the Gemini 2.5 models on a newer project. Olisar skips it and asks again the next day |
-
-A hatched stretch on a used-up model's meter is quota Google says is gone that this bot never used. The limits belong to the key's Google Cloud project, so another app or bot using a key from the same project draws on them too.
-
-With billing on, the last column is **Today**: what each model has cost today, and how many requests it took.
-
-#### Model routing
-
-Once model routing has handled a reply this month, a table shows how many replies each tier took today and this month, and what they cost (on a free key, what they would have cost). **Handed up** counts light replies the standard tier finished, and **kept off Pro** counts deep replies a Pro limit sent to Flash instead. Under the table, a key with billing on sees roughly how much less or more the month cost than replying with `gemini-3.8-flash` throughout, and a free key sees how many replies went to Flash-Lite instead. See [Models](#models).
-
-#### By feature
-
-Where the requests went today, or over the last 7 or 30 days. The five features that made the most requests in that range each get a row, largest first, and **Other** lists the rest underneath it. **Image descriptions** is Olisar describing posted images, and **Making images** is Gemini drawing them; Cloudflare's images aren't counted here. Memory search isn't counted either, since it has its own limit.
-
-#### Stats
-
-Four tiles: **Requests today** and **Tokens today** against the same time yesterday, the **Busiest minute** against that model's per-minute limit, and when every model **Last ran out**. Under them, **Requests per day** charts the last 14 days against the chain's combined daily limit (the dashed line), with the days it ran out in amber.
-
-With billing on, **Spent today**, with yesterday's spend under it, takes the place of **Last ran out**, and the chart is **Spend per day**, with no limit line.
-
-#### When every model is used up
-
-Olisar keeps reading and storing messages but can't write replies until the reset.
-
-- Anyone who addresses it gets the **When rate-limited** reply, "i'm a bit rate-limited right now — give me a minute and try again?", which you can reword on Command replies.
-- The bot status at the bottom of the sidebar reads **Rate-limited**. It also shows this for a moment when every model is resting at once.
-- The sidebar shows **Out of requests**, back at midnight Pacific, with what the day would cost with billing on. The pace line on Usage says the same: "With billing on, today would cost about $1.20." Both link to Google AI Studio with **Turn on billing**, the sidebar only for the operator.
-- Summaries, impressions and the glossary wait and catch up after the reset. Images posted in the meantime don't get a description, so search finds them by file name only.
-- Once an hour, Olisar asks Google again about each used-up model. If you turn on billing for the key's Google Cloud project, the next of those requests goes through, and Olisar checks the key again and switches to billing on (see [Models](#models) for what billing changes).
-
-A used-up model is tied to the key it ran out on. A Gemini key from a different Google Cloud project, pasted on the [API keys](#api-keys) tab, has its own limits, and the models take requests again at once.
+The **Live** badge means the numbers are current. If the console loses contact with the bot, the badge changes to **Not responding**, the numbers dim, and a banner explains they are the last figures reported.
 
 #### Make the allowance last
 
-1. Open **By feature** and find what's spending the most.
-2. On Behavior, turn off **Speak up on its own** and **React with emoji** if they're on. Both read the conversation to decide whether to join in.
-3. Raise **Summary token threshold**, **Glossary mine threshold** and **Persona rebuild (messages)** so background work runs less often.
-4. Lower **Web searches per day**. Each web search also spends a request from Gemini 2.5 Flash or 2.5 Flash-Lite.
-5. If **Image** is large, set busy image channels to **not indexed** on Channels. Every image posted in an indexed channel gets a description. A channel set to not indexed also drops out of message search, and what's already indexed there is erased.
+When the pace line warns you'll run out early, or you want to lower a monthly bill, cut back the busiest features:
 
-Summaries, impressions, the glossary, catch-ups and image descriptions run on the Flash-Lite models at the bottom of the chain, the same ones replies fall back to when the top models are used up. With billing on, the same steps lower the bill.
+1. Check **By feature** on Usage to see what spends the most requests.
+2. Open Behavior and turn off **Speak up on its own** and **React with emoji** if they're on. Both inspect chat messages to decide whether to jump in.
+3. Raise **Summary token threshold**, **Glossary mine threshold**, and **Persona rebuild (messages)** on Behavior so background tasks run less often.
+4. Lower **Web searches per day** on Behavior. On a free key, each search also spends a request from Gemini 2.5 Flash or 2.5 Flash-Lite.
+5. If **Image descriptions** is high, set busy image channels to **not indexed** on Channels. Every image posted in an indexed channel gets described. Setting a channel to **not indexed** also removes it from message search and deletes its indexed messages.
 
-#### Limits that apply before the quota runs out
+Summaries, impressions, the glossary, catch-ups, and image descriptions all run on the Flash-Lite models at the bottom of the chain. Those are the same models replies fall back to when top models run out. With billing on, these same steps reduce your monthly bill.
 
-Olisar also limits how fast it can be used, whatever is left today.
+#### When every model is used up
+
+When all models in the chain hit their daily limit, Olisar keeps reading and storing messages but can't send replies until midnight Pacific time.
+
+- Anyone who addresses Olisar gets the **When rate-limited** reply ("i'm a bit rate-limited right now — give me a minute and try again?"), which you can reword on Command replies.
+- The sidebar status reads **Rate-limited** (this also appears briefly if every model is resting on a per-minute limit).
+- The sidebar shows **Out of requests** and an estimate of what today would cost with billing on. The pace line on Usage shows the same estimate ("With billing on, today would cost about $1.20."). Both include a **Turn on billing** link to Google AI Studio; the sidebar link is operator-only.
+- Summaries, impressions, and glossary updates pause and catch up after the reset. Images posted in the meantime aren't described and stay searchable by file name only.
+
+You have two ways to resume replies before the midnight reset:
+
+- Turn on billing for the key's Google Cloud project. Olisar re-checks used-up models once an hour, and switches to billing on automatically once Google accepts a request (see [Models](#models)).
+- Paste a Gemini key from a different Google Cloud project on API keys. Daily limits belong to the project, so a key from another project starts replying right away.
+
+#### Fallback chain
+
+The **Fallback chain** lists each model in the order Olisar tries them, with what's left today (or **Today** cost and requests with billing on).
+
+| Status | Means |
+| --- | --- |
+| **Replying** | First model in the chain that can take a request right now. |
+| **Standby** | Further down the chain, waiting its turn. |
+| **Back in** `0:48` | Cooling down after a per-minute limit, a slow reply, or a brief Google error. Recovers on its own. |
+| **Used up** | Out for the day, with the time it ran out. Skipped until the reset. |
+| **Not on this key** | Google doesn't serve this model to your project (such as Gemini 2.5 on newer projects). Skipped until the next day. |
+
+A hatched stretch on a used-up model's bar means Google reported the quota was gone even though this bot didn't use all of it. Limits belong to the Google Cloud project, so another app or bot sharing that project draws on the same allowance.
+
+#### Model routing, By feature, and Stats
+
+##### Model routing
+
+This table appears once model routing handles a reply during the month. It shows each tier's replies for today and this month, plus what they cost (or would have cost on a free key). **Handed up** counts light replies finished by the standard tier, and **kept off Pro** counts deep replies sent to Flash because of Pro limits.
+
+Under the table, a billed key shows how much less or more the month cost compared to replying with `gemini-3.8-flash` throughout. A free key shows how many replies went to Flash-Lite instead. See [Models](#models).
+
+##### By feature
+
+Shows where requests went today, over the last 7 days, or over the last 30 days. The five busiest features get their own rows, largest first, and the rest appear under **Other**. **Image descriptions** counts captions for uploaded images, and **Making images** counts Gemini-generated images. Cloudflare images and Memory search aren't counted here.
+
+##### Stats
+
+Four tiles show **Requests today** and **Tokens today** (compared to the same time yesterday), **Busiest minute** against that model's per-minute cap, and **Last ran out**. Underneath, **Requests per day** charts the last 14 days against a dashed daily limit line, with days you ran out in amber.
+
+With billing on, **Spent today** (with yesterday's spend below it) replaces **Last ran out**, and the chart becomes **Spend per day** with no limit line.
+
+#### Built-in pacing limits
+
+Even with daily quota left, Olisar limits bursts so one member or channel can't drain the allowance at once.
 
 | Limit | Default | When it's reached |
 | --- | --- | --- |
-| Replies to one member | 8 in a row, then 1 every 15 seconds | In chat, Olisar sends the **When rate-limited** reply once and ignores further messages until the member can have a reply again. `/ask` and `/catchup` show it privately each time |
-| Replies in one server | 30 in a row, then 1 every 4 seconds | The same. All DMs share one budget |
-| Requests per model per minute | Set per model, see [Models](#models) | The model shows **Back in** and the next one answers |
-| Web searches per server | 100 a day, or 3,000 a month with billing on, set on Behavior | Olisar answers from what it already knows. Each server counts only its own searches |
-| Images per reply | 2 | Olisar says how many it made, and that you can ask for more in another message |
+| Replies to one member | 8 in a row, then 1 every 15 seconds | Olisar sends the **When rate-limited** reply once in chat and ignores further messages until a slot opens. `/ask` and `/catchup` show it privately each time. |
+| Replies in one server | 30 in a row, then 1 every 4 seconds | Same as above. All DMs share one allowance. |
+| Requests per model per minute | Set per model; see [Models](#models) | That model shows **Back in** and the next model replies. |
+| Web searches per server | 100 a day (free), or 3,000 a month (billing on), set on Behavior | Olisar answers from what it already knows. Each server counts only its own searches. |
+| Images per reply | 2 | Olisar posts what it made and says to ask again in another message for more. |
 
 ### Privacy & data
 
-Olisar keeps what it learns about your server in a database on the machine it runs on, and sends the text it works with to Google Gemini. Read this before you turn Olisar on in a server, so you can tell members what it keeps and how to remove it.
+Olisar stores what it learns about your server in a database on the machine running the bot, and sends the text it works with to Google Gemini. Read this before turning Olisar on so you can tell members what it keeps, who receives it, and how to delete it.
 
-#### Where it's stored
+#### At a glance
 
-Each bot has its own database, on the operator's computer or on the server that hosts it. [Hosting & your data](#hosting--your-data) has the folder. There's no Olisar cloud copy. Admins who sign in to the console read and change that database live, but only the operator has the file itself.
+Olisar keeps messages from `memory` and `both` channels, a search index of every indexed channel (including `off` channels), DMs, member profiles, impressions, remembered facts, reminders, summaries, and glossary facts. Everything stays in a database on the operator's computer or server, with no Olisar cloud copy.
+
+Google Gemini receives the text and images needed to write replies, summarize, describe images, and search memory. On Google's free tier, Google may use that data to improve its products and have human reviewers read it. Cloudflare receives only image prompts if configured, and the Olisar team receives only feedback, blank-reply reports you choose to send, and marketplace activity.
+
+Any member can run `/forget-me` in Discord to erase their messages, facts, reminders, and search entries across every server and DM, or add `stop_remembering:true` to stop future recording. Admins can erase a whole server with **Clear memory** on Knowledge. Update backups keep older database copies until removed by hand.
+
+#### Where data is stored
+
+Each bot has its own database on the operator's computer or hosting server (see [Hosting & your data](#hosting--your-data) for folder locations). There is no Olisar cloud copy. Admins who sign in to the console read and change that database live, while only the operator has access to the file itself.
 
 > [!WARNING]
 > **Backups keep deleted data**
-> Before each update, Olisar copies the database beside it as `olisar.db.pre-<version>` and keeps the last two. Moving a bot between your computer and a server leaves the old copy behind too. Deleting data with `/forget-me`, the member portal or **Clear memory** doesn't reach these copies, so delete them by hand when a deletion has to be complete.
+> Before each update, Olisar copies the database beside it as `olisar.db.pre-<version>` and keeps the last two copies. Moving a bot between your computer and a server leaves the old copy behind too. Deleting data with `/forget-me`, the member portal, or **Clear memory** doesn't reach those copies, so delete them by hand when a deletion must be complete.
 
 
 #### What Olisar stores
 
 | Data | What it holds | `/forget-me` |
 | --- | --- | --- |
-| Conversation memory | Messages from channels set to `memory` or `both`, and from DMs, with the author's display name. Includes embed text, file names and image descriptions | Deleted |
-| Search index | A copy of every message in every channel Olisar can read, including channels set to `off`, unless the channel is set to **not indexed**. It's on from the start and reads back through history on its own. DMs too. See [Memory & search](#memory--search) | Deleted |
-| Image descriptions | A short description of each image a member posts in an indexed channel, stored with the message. The image itself isn't kept | Deleted |
+| Conversation memory | Messages from channels set to `memory` or `both`, and from DMs, with the author's display name, embed text, file names, and image descriptions | Deleted |
+| Search index | Every message in every channel Olisar can read (including `off` channels) and DMs, unless set to **not indexed**. On from the start and reads back through history automatically (see [Memory & search](#memory--search)) | Deleted |
+| Image descriptions | A short description of each image posted in an indexed channel, stored with the message. The image itself isn't kept | Deleted |
 | Channel summaries | Rolling summaries of conversation memory, which can name members | Kept |
-| Member profiles | Display name, avatar, roles and join date for every member of every server Olisar is in, whether they've talked to it or not | Kept |
+| Member profiles | Display name, avatar, roles, and join date for every member of every server Olisar is in, even if they've never talked to it | Kept |
 | Impressions | A short characterization of a member, written by the model from their messages | Cleared |
 | Remembered facts | Things Olisar chose to remember about a member | Deleted |
 | Reminders | Reminders a member asked for, and ones Olisar set from a date they mentioned | Deleted |
-| Glossary | The server's own terms and lore, learned from conversation | Kept |
+| Glossary | The server's terms and lore, learned from conversation | Kept |
 | Reference snapshots | Recent messages from channels set to `resource` or `feed` | Kept |
-| Knowledge base | Pages, sites and files admins added | Not member data |
-| Blank-reply reports | The prompt and a snapshot of the bot's logs, saved when a reply comes back blank while remote access is on | Deleted |
+| Knowledge base | Pages, sites, and files admins added | Not member data |
+| Blank-reply reports | The prompt and a snapshot of bot logs saved when a reply comes back blank while remote access is on | Deleted |
+| Memory replays | The story of a server's history an admin makes on Knowledge, which can name and quote members | Member removed |
 | Activity record | The last 50 statuses Olisar set itself and the last 50 prompts for images it generated | Kept |
-| Activity log | Changes admins make in the console or by asking Olisar in chat, and member-portal actions with the member's IP address. Only the operator can read it | Kept |
-| Sign-ins | Discord ID, username and servers of each admin and member-portal user | Kept |
+| Activity log | Admin changes in the console or via chat, and member-portal actions with the member's IP address. Only the operator can read it | Kept |
+| Sign-ins | Discord ID, username, and servers of each admin and member-portal user | Kept |
 | Usage counts | Requests and tokens per model per day, and web searches per server per day, with no content | Not member data |
-| Settings and keys | Configuration, the Discord bot token, the Gemini and Cloudflare keys, and the Tailscale auth key | Not member data |
+| Settings and keys | Configuration, Discord bot token, Gemini and Cloudflare keys, and Tailscale auth key | Not member data |
 
-Admins of a server see its members' profiles, impressions and remembered facts on the Members tab. Members who opted out don't appear there.
+Server admins see members' profiles, impressions, and remembered facts on the Members tab. Members who opted out don't appear there.
 
-When someone edits or deletes a message in Discord, Olisar updates or removes its copy in conversation memory, the search index and reference snapshots. Summaries, facts and glossary entries already drawn from that message stay.
+When someone edits or deletes a message in Discord, Olisar updates or removes its copy in conversation memory, the search index, and reference snapshots. Summaries, facts, and glossary entries already drawn from that message stay.
 
 A blank-reply report link works for 7 days. Expired reports are deleted the next time any reply comes back blank.
 
 #### Direct messages
 
-Olisar stores and indexes DMs unless the member turns that off with `/dm-indexing enabled:false`. A DM's messages and summaries are only used inside that same DM: they never come up in a server, in a search run from a server, or for anyone else, admins included. The console shows how many DM messages there are, never their text.
+Olisar stores and indexes DMs unless a member turns that off with `/dm-indexing enabled:false`. A DM's messages and summaries are used only inside that same DM. They never come up in a server, in a server search, or for anyone else, admins included. The console shows how many DM messages exist, never their text.
 
-Facts Olisar remembers during a DM are the exception. They're filed under the bot's main server (the one it was added to during setup), so they show on that server's Members tab and member portal, and can come up when the same member talks to Olisar there. The operator holds the database file, which contains the DMs themselves.
+Two details apply to DMs:
+
+- Facts Olisar remembers during a DM are filed under the bot's main server (the one chosen during setup). They appear on that server's Members tab and member portal, and can come up when that member talks to Olisar there.
+- The operator holds the database file on disk, which contains the DMs themselves.
 
 #### What's sent to Google Gemini
 
-Gemini writes every reply and does Olisar's background work, so the text it works with goes to Google.
+Gemini writes every reply and handles Olisar's background work, so it receives the text and images needed for each task.
 
 | When | What goes to Google |
 | --- | --- |
-| Olisar replies, or someone runs `/catchup` | The message and any images on it, recent messages in that channel or DM, what it recalls (summaries, older messages, remembered facts, the glossary, knowledge-base passages, reference snapshots), and whatever a tool looks up for the reply, including message-search results |
-| Background work | Conversation memory, to write summaries, impressions and the glossary. Conversation memory, summaries, remembered facts and the knowledge base, to index them by meaning |
-| An image is posted | Each image a member posts in an indexed channel, to write its description |
-| An image is requested, with billing on | The prompt Olisar writes for it, when Gemini makes the image |
-| A name is used | A message that mentions Olisar's name without clearly talking to it, to decide whether to answer |
-| Optional features | Recent messages, when **Speak up on its own** or **React with emoji** is on. A member's live status or voice channel, when **Status & voice awareness** is on. Web search queries |
-| An admin asks | Messages from the search index, when an admin presses **Create impression** on the Members tab or **Deep mine from index** on the Knowledge tab |
+| Olisar replies, or someone runs `/catchup` | The message and its images, recent messages in that channel or DM, recalled context (summaries, older messages, remembered facts, glossary, knowledge-base passages, reference snapshots), and tool lookup results including message searches |
+| Background work | Conversation memory (to write summaries, impressions, and the glossary), plus conversation memory, summaries, remembered facts, and knowledge-base passages (to index them by meaning) |
+| An image is posted | Each image posted in an indexed channel, so Gemini can write its description |
+| An image is requested (billing on) | The prompt Olisar writes for Gemini to draw the image |
+| Olisar's name is mentioned | A message mentioning Olisar's name without clearly addressing it, to check whether to reply |
+| Optional features | Recent messages (when **Speak up on its own** or **React with emoji** is on), a member's live status or voice channel (when **Status & voice awareness** is on), and web search queries |
+| An admin runs a tool | Messages from the search index when an admin presses **Create impression** on Members or **Deep mine from index** on Knowledge, and when an admin makes a memory replay there |
 
-The rest of the search index stays on the machine. Text from a channel set to `off` reaches Google only when one of the lookups above turns it up, while images posted there are sent to be described.
+The rest of the search index stays on the machine. Text from an `off` channel goes to Google only when one of the lookups above returns it. Images posted in an indexed `off` channel are still sent to be described.
 
-#### Free tier and billing
+##### Free tier vs billing terms
 
-On the free tier, Google's [Gemini API terms](https://ai.google.dev/gemini-api/terms) let it use what Olisar sends, and what Gemini answers, to improve its products, and human reviewers may read it. Google says it disconnects that data from your account before review, and asks that nothing sensitive, confidential or personal be sent to the free tier.
+On the free tier, Google's [Gemini API terms](https://ai.google.dev/gemini-api/terms) allow Google to use what Olisar sends, and what Gemini answers, to improve its products, and human reviewers may read it. Google states it disconnects that data from your account before review, and asks that nothing sensitive, confidential, or personal be sent on the free tier.
 
-With billing on, Google doesn't use any of it to improve its products, and keeps logs only for a limited time to catch abuse. The setup wizard points this out when the key it checks is on the free tier. If the operator is in the European Economic Area, Switzerland or the United Kingdom, Google applies the paid terms to free requests too. [Models](#models) covers turning on billing.
+With billing on, Google doesn't use your data to improve its products and keeps logs only for a limited time to catch abuse. The setup wizard warns you when a key is on the free tier. If the operator is in the European Economic Area, Switzerland, or the United Kingdom, Google applies the paid terms to free requests too. See [Models](#models) for turning on billing.
 
 #### What's sent to Cloudflare
 
-If you add Cloudflare keys on the [API keys](#api-keys) tab, the prompt for each image Cloudflare makes goes to Cloudflare Workers AI. With billing on, Gemini makes images unless you turn that off, and Cloudflare gets a prompt only when Gemini can't make the image. Olisar writes the prompt from the request, so it can include what the member asked for. Workers AI receives nothing else. Cloudflare's [data usage terms](https://developers.cloudflare.com/workers-ai/platform/data-usage/) say it doesn't train its Workers AI models on what you send.
+If you enter Cloudflare keys on API keys, Cloudflare Workers AI receives the prompt for each image Cloudflare makes. Olisar writes that prompt from the member's request, so it can include words from what they asked for. Workers AI receives nothing else.
+
+With billing on, Gemini makes images unless you turn that off, so Cloudflare gets a prompt only when Gemini can't make the image. Cloudflare's [data usage terms](https://developers.cloudflare.com/workers-ai/platform/data-usage/) state it doesn't train its Workers AI models on what you send.
 
 #### Other services
 
 | Service | What it receives |
 | --- | --- |
-| The Olisar team | Feedback and blank-reply reports you choose to send, with recent bot logs if you include them. The logs name members and channels. Marketplace browsing, installs and publishing. Each signed-in admin's Discord ID, checked against marketplace moderation |
+| The Olisar team | Feedback and blank-reply reports you choose to send (optional bot logs include member and channel names), marketplace browsing, installs, and publishing, plus each signed-in admin's Discord ID for marketplace moderation |
 | GitHub | Update checks |
-| Tailscale | Console traffic, while [remote access](#remote-access) is on |
-| Extensions | Whatever their granted permissions allow. See [Security & trust](#security--trust) |
+| Tailscale | Console traffic while [remote access](#remote-access) is on |
+| Extensions | Whatever their granted permissions allow; see [Security & trust](#security--trust) |
 
 #### What Olisar doesn't collect
 
-- It never joins a voice channel or hears audio.
-- A member's status, activity or voice channel is read live when someone asks, only with **Status & voice awareness** on, and never stored.
-- Files members post aren't saved. Olisar keeps their names, and a description for images.
-- Console sign-in asks Discord for your identity and server list only, never your email address.
-- Nothing said in the test chat on the [Persona](#persona) tab is saved.
-- Channels Olisar's role can't see aren't read at all.
+- It never joins a voice channel or records audio.
+- A member's status, activity, or voice channel is read live only when someone asks (with **Status & voice awareness** on), and is never stored.
+- Files members post aren't saved. Olisar stores only file names, plus text descriptions for images.
+- Console sign-in requests only your Discord identity and server list, never your email address.
+- Nothing typed in the test chat on the [Persona](#persona) tab is saved.
+- Channels Olisar's role can't view aren't read at all.
 - No analytics or tracking is sent anywhere.
 
 #### Member controls
 
-Members run these slash commands in any server Olisar is in. They don't work in a DM with Olisar, where a member can ask it in conversation to stop saving their DMs instead.
+Members run these slash commands in any server Olisar is in. Slash commands don't work in a DM with Olisar, where a member can ask Olisar in conversation to stop saving their DMs instead.
 
 | Control | What it does | What it covers |
 | --- | --- | --- |
-| `/privacy` | Shows the member a private summary of what Olisar keeps, with a link to the member portal if it's open. Works whatever the [access rules](#access-control) say | Changes nothing |
-| `/forget-me` | Deletes the member's messages, search-index entries, remembered facts, reminders and blank-reply reports, and clears their impression | Every server Olisar is in now, and DMs |
-| `/forget-me stop_remembering:true` | The same, then stops storing or indexing anything they write. Olisar still answers them | Every server, including ones Olisar joins later, and DMs |
-| `/dm-indexing enabled:false` | Stops saving and indexing their DMs. What's stored stays until `/forget-me` | DMs |
-| [Member portal](#member-portal) | Shows and downloads what's stored, deletes single facts, cancels reminders, pauses recording for 24 hours or 7 days, switches recording and search off, and erases everything | The server it's opened from. DM saving covers all of them |
+| `/privacy` | Shows a private summary of what Olisar keeps, with a link to the member portal if open. Works regardless of [access rules](#access-control) | Changes nothing |
+| `/forget-me` | Deletes the member's messages, search-index entries, remembered facts, reminders, and blank-reply reports, removes them from memory replays, and clears their impression | Every server Olisar is in now, and DMs |
+| `/forget-me stop_remembering:true` | Same as above, then stops storing or indexing anything they write going forward (Olisar still replies to them) | Every server (including ones Olisar joins later) and DMs |
+| `/dm-indexing enabled:false` | Stops saving and indexing their DMs. Already-saved DMs stay until `/forget-me` | DMs |
+| [Member portal](#member-portal) | View and download stored data, delete individual facts, cancel reminders, pause recording for 24 hours or 7 days, turn recording or search off, or erase data | The server it's opened from (DM saving covers all servers) |
 
-`/forget-me` leaves the member's profile (name, avatar, roles, join date), Olisar's own replies to them, and any summaries, glossary entries and reference snapshots that mention them. The portal's **Erase** covers only the server it's opened from, so DMs stay.
+##### What deletion doesn't reach
 
-After `stop_remembering`, a member can be remembered again in a server only by switching **Remember me here** back on in the member portal. Without the portal, the opt-out has no off switch.
+- `/forget-me` keeps the member's basic profile (name, avatar, roles, join date), Olisar's own replies to them, and any summaries, glossary entries, or reference snapshots that mention them.
+- The member portal's **Erase** covers only the server it's opened from, so DMs and other servers stay.
+- Neither `/forget-me` nor the portal deletes database backups (`olisar.db.pre-<version>` or old copies left after moving a bot).
+- After `stop_remembering:true`, a member can be remembered again in a server only by switching **Remember me here** back on in the member portal. Without the portal open, the opt-out has no off switch.
 
 #### Admin controls
 
-- On Channels, a channel's mode decides whether Olisar keeps conversation memory there, and **not indexed** keeps it out of the search index and erases what's already indexed. See [Channels](#channels).
-- **Clear memory**, at the bottom of the Knowledge tab, erases what Olisar has learned about one server: conversation memory, summaries, the search index, remembered facts, the glossary, member profiles and impressions, and the knowledge base. Settings, opt-outs and DMs stay. It can't be undone.
-- When Olisar leaves a server, that server's data stays in the database, and neither `/forget-me` nor the console can reach it any more. Run **Clear memory** before you remove Olisar if you want it gone.
+- On Channels, each channel's mode controls whether Olisar keeps conversation memory there, and **not indexed** keeps it out of the search index and erases what's already indexed. See [Channels](#channels).
+- **Clear memory**, at the bottom of Knowledge, permanently erases everything Olisar learned about one server. It removes conversation memory, summaries, the search index, remembered facts, the glossary, member profiles and impressions, and the knowledge base, while keeping settings, opt-outs, DMs, and any memory replays already made. There's no undo.
+- When Olisar leaves a server, that server's data stays in the database, and neither `/forget-me` nor the console can reach it anymore. Run **Clear memory** before removing Olisar if you want that server's data deleted.
 
 ### Troubleshooting
 
-Find what you're seeing below for the likely cause and the fix. When nothing here matches, the operator can read the bot's logs under **Settings > Logs** and send them to the Olisar team from **Settings > Feedback** (see [Console settings](#console-settings)).
+Find the problem you're seeing below and work through the checks in order. If nothing matches, the operator can check recent logs under **Settings > Logs** and send them to the Olisar team from **Settings > Feedback** (see [Console settings](#console-settings)).
 
-#### Olisar doesn't reply
+#### Replies and chat
 
-#### Olisar doesn't reply in a channel
+##### Olisar doesn't reply in a channel
 
-Every channel starts set to `off`, and Olisar only talks in channels set to `respond` or `both`. On the Channels tab, set the channel to one of those and press **Save changes**, or run `/olisar watch` in the channel. Threads and forum posts follow their parent channel's mode. See [Channels](#channels).
+1. Check the channel's mode. Every channel starts as `off`, and Olisar only replies in channels set to `respond` or `both`. Open Channels, update the channel (or its parent channel, for threads and forum posts), and press **Save changes**, or run `/olisar watch` in Discord. See [Channels](#channels).
+2. Check Discord channel permissions. If Olisar answers elsewhere but never in one channel, give its Discord role **View Channel** and **Send Messages** there.
+3. Check how you addressed it. If Olisar answers "olisar, is it down?" but ignores "olisar was down again", **Only when addressed** is on. @mention it, reply to its message, or talk directly to it, or turn **Only when addressed** off on Behavior.
+4. Check role access rules. If Olisar answers some members and silently ignores others, open Access. Marking any role as allowed shuts out everyone without it, and a blocked role shuts that member out even with an allowed role. See [Access control](#access-control).
+5. Confirm the message wasn't from another bot. Olisar never replies to bots.
 
-If the mode is right, check these:
+##### Olisar doesn't reply anywhere in a new server
 
-| What you notice | Cause | Fix |
-| --- | --- | --- |
-| It answers some members but not others | A role is marked allowed on Access, which locks out everyone without one, or the member has a blocked role. In chat Olisar ignores them without saying so | Change the roles on Access. See [Access control](#access-control) |
-| It ignores "olisar was down again" but answers "olisar, is it down?" | **Only when addressed** is on, so a message that only mentions its name doesn't count | @mention it, reply to it, or talk to it directly. To answer every message with its name, turn **Only when addressed** off on Behavior |
-| It never answers in that one channel, whatever the mode | Olisar's role can't see the channel or send messages in it, and it fails without a message | Give Olisar's role **View Channel** and **Send Messages** there in Discord |
-| The message came from another bot | Olisar never answers bots | Nothing to fix |
+1. Check whether the server is waiting for approval. New servers wait unless they are the main server, the first server Olisar joined, or a server the operator owns. Until approved, Olisar stays quiet and slash commands answer "This server is waiting for the bot's operator to approve it."
+2. If it's waiting, the operator sees "Olisar was added to" the server's name at the top of the console and presses **Approve**. See [Servers](#servers).
+3. Check the **Get started** list under the server switcher. If it shows **Choose reply channels**, no channel is set to reply yet.
 
-#### Olisar doesn't reply anywhere in a server
+##### Olisar doesn't reply to DMs
 
-In a new server, Olisar waits for the operator's approval unless it's the main server, the first server Olisar joined, or a server the operator owns. Until then Olisar says nothing there, and its slash commands answer "This server is waiting for the bot's operator to approve it." The operator sees "Olisar was added to" the server's name at the top of the console and presses **Approve**. See [Servers](#servers).
+1. Open Behavior for your main server and turn on **Reply in DMs**. DMs follow the main server's Behavior and Access settings.
+2. Check for rate limiting. All DMs share one reply allowance, so a busy DM inbox hits the limit sooner (see [Usage & rate limits](#usage--rate-limits)).
 
-In a server that's already approved, check the **Get started** list under the server switcher. **Choose reply channels** means no channel is set to reply yet.
+##### Slash commands are missing
 
-#### Slash commands are missing
+1. Make sure you're in a server channel, not a DM. Olisar registers slash commands only in servers.
+2. If the server is new, have the operator approve it first; commands appear once it's approved.
+3. If `/olisar` or `/killswitch` is missing, confirm you have **Manage Server** in Discord. See [Slash commands](#slash-commands).
 
-Olisar registers its commands in each server, not in DMs, so none of them appear in a DM with it. In a server waiting for the operator's approval they appear once it's approved. `/olisar` and `/killswitch` only show for members with **Manage Server**. See [Slash commands](#slash-commands).
+##### Olisar says it's rate-limited
 
-#### Olisar doesn't reply to DMs
+When Olisar replies "i'm a bit rate-limited right now — give me a minute and try again?", open Usage to find which limit you hit:
 
-**Reply in DMs** is off on Behavior. DMs follow the main server's Behavior and Access settings, so change it there. All DMs also share one reply budget, so a busy DM inbox hits the rate limit sooner (see [Usage & rate limits](#usage--rate-limits)).
+1. If **Left today** is 0 and **Replying with** reads **No model left**, every model is used up for the day. The sidebar reads **Rate-limited** until limits reset at midnight Pacific time.
+2. With billing on, if the sidebar reads **Budget spent** and **At the budget** is **Stop until next month**, Olisar stops until the next month. Raise the budget on API keys to start again sooner (see [API keys](#api-keys)).
+3. If quota is still left, one member or the whole server sent messages faster than Olisar's burst limits. Wait a few seconds and try again.
 
-#### Olisar says it's rate-limited
+See [Usage & rate limits](#usage--rate-limits) for ways to make your daily allowance last.
 
-The reply "i'm a bit rate-limited right now — give me a minute and try again?" has three causes. Open the Usage tab to tell them apart.
+##### Olisar says its mind went blank
 
-- If **Left today** is 0 and **Replying with** reads **No model left**, every model is used up for the day. Olisar replies again after the reset at midnight Pacific time, and the bot status at the bottom of the sidebar reads **Rate-limited** until then.
-- With billing on, if the sidebar shows **Budget spent** and **At the budget** is **Stop until next month**, Olisar stops until the month ends. Raise the budget on API keys to start it again sooner (see [API keys](#api-keys)).
-- Otherwise a member, or the server as a whole, sent messages faster than Olisar's reply limits allow. It clears within seconds.
+The reply "…my mind just went blank there. mind rephrasing?" means Gemini failed for a reason other than rate limits, or returned nothing usable.
 
-[Usage & rate limits](#usage--rate-limits) covers both limits and how to make the daily allowance last.
+1. If it happens on every message, have the operator check API keys. A missing Gemini key shows **Not set**, and a key Google refuses shows an error under the field. See [API keys](#api-keys).
+2. If it happens once, ask again or rephrase. With [remote access](#remote-access) on, the blank reply includes a **Report this** button for the person who got it. It opens Feedback with the prompt and bot logs attached (admins open the console; members open the [member portal](#member-portal), if enabled). The link expires after 7 days.
 
-#### Olisar says its mind went blank
+#### Features
 
-"…my mind just went blank there. mind rephrasing?" means the request to Gemini failed for a reason other than the rate limit, or came back with nothing usable. If it happens on every message, the Gemini key is the likely cause: the operator checks the API keys tab, where a missing key shows **Not set** and a key Google refuses is flagged under the field. See [API keys](#api-keys).
+##### Web search stopped working
 
-Otherwise, ask again or rephrase. With [remote access](#remote-access) on, the blank reply carries a **Report this** button for the person who got it. It opens the Feedback form with the report filled in and the bot's logs from that moment attached. An admin lands in the console; a member lands in the [member portal](#member-portal), so for members it works only when the portal is open. The link expires after 7 days.
+When web search isn't available, Olisar answers from what it already knows. Check these in order:
 
-#### A feature stops working
+1. Turn on **Web search** under Behavior if it's off.
+2. Check that this server hasn't reached its **Web searches per day** cap (or **Web searches per month** with billing on). That cap counts this server's searches only.
+3. On a free key, check **Web search** on Usage. If it shows 0 left, Google's shared allowance is spent until midnight Pacific time, and raising the server cap won't help.
+4. With billing on, check if your monthly budget is spent. Web search stops once the budget is spent, whatever **At the budget** is set to.
 
-#### Web search stopped working
+##### Olisar says it can't make images
 
-Olisar answers from what it already knows when web search isn't available. Check, in order:
+Because members get the same refusal for every image error, check API keys in order:
 
-1. **Web search** is on, on Behavior.
-2. This server hasn't reached its **Web searches per day** (or **Web searches per month**, with billing on). The count is this server's searches only.
-3. On a free key, Google's own web-search allowance isn't spent. If **Web search** on the Usage tab shows 0 left, it's back after midnight Pacific time, and raising the setting won't help.
-4. With billing on, the month's budget isn't spent. Web search stops when it is, whatever **At the budget** says.
+1. With billing on, confirm **Make images with Gemini** is on and the monthly budget isn't spent.
+2. On a free key (or for Cloudflare fallback), check that a Cloudflare API token and account ID are entered. Look under them for "Cloudflare didn't accept that token." or "That token can't use this account."
+3. If the token checks out, you've likely used Cloudflare's free daily allowance, and images return when Cloudflare resets it. See [Images](#images).
 
-#### Olisar says it can't make images
+##### Olisar doesn't use a knowledge source I added
 
-With billing on and **Make images with Gemini** on, Gemini makes images until the month's budget is spent. Otherwise, image generation needs a Cloudflare API token and account ID on the API keys tab. If they're there, look under them for "Cloudflare didn't accept that token." or "That token can't use this account." A token that works but still makes no images usually means Cloudflare's free daily allocation is used up, and it comes back when Cloudflare resets it. A refused token and a used-up allocation look the same to a member, so check the keys first. See [Images](#images).
+Find the source under **Sources** on Knowledge:
 
-#### Olisar doesn't use a knowledge source you added
+1. If it shows **Queued**, **Reading**, or **Indexing**, wait for it to finish.
+2. If it shows **Error**, check the error message under its name in the table below, fix the cause, and press **Retry**.
+3. If there's no badge and Olisar still misses it, check **Memory search** on Usage. New passages wait to become searchable while the daily memory-search allowance is spent. See [Knowledge base & glossary](#knowledge-base--glossary).
 
-Find the source on the Knowledge tab. **Queued**, **Reading** and **Indexing** mean it's still being read. **Error** shows the reason under it:
-
-| Reason | Means |
+| Error under the source | Cause and fix |
 | --- | --- |
-| `no content could be extracted` | The page needs JavaScript to show its text, isn't an HTML page, or the site's robots.txt blocks it |
-| `couldn't read it this time` | A re-read failed. Olisar keeps the passages from the last good read |
-| `not read: <host> points at a private or local address` | Olisar only reads public addresses |
+| `no content could be extracted` | The page needs JavaScript, isn't HTML, or `robots.txt` blocks Olisar. Upload the content with `/olisar learn-doc` (PDF, DOCX, TXT, or MD, up to 10 MB) instead. |
+| `couldn't read it this time` | A re-read failed. Olisar keeps the passages from its last good read; press **Retry** once the site works again. |
+| `not read: <host> points at a private or local address` | Olisar only reads public web addresses. |
 
-Press **Retry** once the cause is fixed, or upload the content as a file with `/olisar learn-doc` (PDF, DOCX, TXT or MD, up to 10 MB). A source with no badge has been read, but its passages are only found once Olisar has indexed them by meaning, which waits while memory search is used up on the Usage tab. See [Knowledge base & glossary](#knowledge-base--glossary).
+##### Olisar can't find a message I know was posted
 
-#### Olisar can't find a message you know was posted
+Check these in order:
 
-| Cause | Fix |
-| --- | --- |
-| The person asking can't open that channel. Search only returns what they can see | Ask from an account that can |
-| The channel is set to **not indexed** on Channels | Set it to **indexed** and press **Save changes**. Olisar reads the history back |
-| It was posted while Olisar was offline, or in a channel Olisar couldn't read then | Press **Re-index all** on the Knowledge tab, or run `/olisar reindex` |
-| Olisar is still reading the channel's history after joining | Wait. The search index card on the Knowledge tab shows each channel's progress |
-| The author turned off search or opted out | Nothing to fix |
+1. Confirm the person asking can open that channel in Discord. Search returns only channels the asker can view.
+2. Check Channels to make sure the channel isn't set to **not indexed**. If it is, set it to **indexed** and press **Save changes**.
+3. If the message was posted while Olisar was offline, or before Olisar could read that channel, press **Re-index all** on Knowledge or run `/olisar reindex`.
+4. Check the **Message search index** card on Knowledge to see if Olisar is still reading that channel's history.
+5. If none of those apply, the author may have opted out or turned off search. See [Memory & search](#memory--search).
 
-See [Memory & search](#memory--search).
+##### Olisar won't change its settings when asked
 
-#### Olisar won't change its settings when asked
+1. Confirm you have **Manage Server** (or are the operator). Nobody else can have Olisar change settings in chat.
+2. Check **Require the PIN** on Access. It's on by default, and without a PIN set the card says "No PIN is set, so Olisar refuses these until one is."
+3. Have the operator set a PIN under **Settings > Security**, or turn the requirement off on Access. See [Access control](#access-control).
 
-Only admins with **Manage Server** and the operator can have Olisar change its own settings in chat. For them, **Require the PIN** on the Access tab is on by default, and with no PIN set Olisar refuses every change; the Access tab says "No PIN is set, so Olisar refuses these until one is." The operator sets a PIN under **Settings > Security**, or an admin turns the requirement off. See [Access control](#access-control).
+##### An extension command says the extension is off
 
-#### An extension's command says the extension is off
+The extension is turned off in this server, either on Extensions or by `/killswitch`. Turn it back on from Extensions. See [Extensions](#extensions).
 
-The extension is turned off in this server, either on the Extensions tab or by `/killswitch`. Turn it back on from the Extensions tab. See [Extensions](#extensions).
+##### Olisar says every member is offline
 
-#### Olisar says every member is offline
+**Status & voice awareness** shows who's in voice right away, but reading online status needs Discord's **Presence Intent**:
 
-Reading a member's status needs Discord's **Presence Intent**, which **Status & voice awareness** doesn't turn on by itself: it has to be switched on for the bot in the Developer Portal, and Olisar started with `OLISAR_ENABLE_PRESENCE_INTENT=1`. Without it every member reads as offline. Who's in voice works either way. See [Behavior](#behavior).
+1. Turn on **Presence Intent** under **Bot > Privileged Gateway Intents** in the [Discord Developer Portal](https://discord.com/developers/applications).
+2. Start Olisar with `OLISAR_ENABLE_PRESENCE_INTENT=1`. Without both, every member reads as offline. See Behavior.
 
-#### The bot and the console
+#### Bot status and hosting
 
-#### The bot status says Can't connect
+##### The bot status says Can't connect
 
-Discord refused the bot. Open the drawer at the bottom of the sidebar; the hint under **Can't connect** names the reason.
+Discord refused the bot. Only the operator can reconnect it. Open the drawer at the bottom of the sidebar and check the hint under **Can't connect**:
 
-| Hint | Cause | Fix |
-| --- | --- | --- |
-| **intents off, tap to fix** | The bot's **Message Content Intent** or **Server Members Intent** is off | Tap the power button beside it, and Olisar turns them on and reconnects. Discord doesn't allow that for an app in 100 or more servers: turn them on under **Bot > Privileged Gateway Intents** in the [Developer Portal](https://discord.com/developers/applications), then tap again |
-| **tap to try again** | Discord couldn't be reached, or the bot stopped with an error | Tap to reconnect. If the console then says "Discord rejected the bot token", the token was reset in the Developer Portal. Reset the bot's configuration under **Settings > Bots** and set it up with the new token. Memory and settings stay; the credentials and API keys have to be entered again |
+1. If it reads **intents off, tap to fix**, your **Message Content Intent** or **Server Members Intent** is off. Tap the power button beside it so Olisar turns them on and reconnects. For an app in 100 or more servers, Discord blocks that fix: turn both on under **Bot > Privileged Gateway Intents** in the [Developer Portal](https://discord.com/developers/applications), then tap again.
+2. If it reads **tap to try again**, tap the power button to reconnect. If the console then says "Discord rejected the bot token", the token was reset in Discord. Reset the bot's configuration under **Settings > Bots** and set it up with the new token. Settings and memory stay, though credentials and API keys must be entered again. See [Create your Discord application](#create-your-discord-application).
 
-Only the operator can reconnect the bot. See [Create your Discord application](#create-your-discord-application).
+##### The bot shows as offline
 
-#### The bot shows as offline
+1. Open the drawer at the bottom of the sidebar. If it shows **Bot offline** with **tap to power on**, the operator taps the power button to start it.
+2. If the console won't load, or the drawer reads **Bot status unknown**, the computer running Olisar is asleep or off, or Olisar was quit from the menu bar or system tray. Closing the window doesn't stop the bot. Wake the machine or reopen Olisar. See [Hosting & your data](#hosting--your-data).
 
-**Bot offline** with **tap to power on**, in the drawer at the bottom of the sidebar, means the bot was powered down; the operator taps the power button to start it. If the console won't load at all, or the drawer reads **Bot status unknown**, the machine Olisar runs on is asleep or off, or Olisar was quit from the menu bar or tray. Closing the window doesn't stop it. See [Hosting & your data](#hosting--your-data).
+##### A bot couldn't start
 
-#### A bot couldn't start
+After three failed starts in a row, the console says the bot couldn't start and shows the end of its output while your other bots keep running. Press **Try again**. If it fails the same way, read the output for the cause or send it to the Olisar team from **Settings > Feedback**. See [Running multiple bots](#running-multiple-bots).
 
-After three failed starts in a row, the console says the bot couldn't start and shows the end of its output. Your other bots keep running. Press **Try again**. If it fails the same way, the output usually names the cause; if it doesn't, send it to the Olisar team from **Settings > Feedback**. See [Running multiple bots](#running-multiple-bots).
+##### The server panel says Unreachable, or deploying failed
 
-#### The server panel says Unreachable
+If the server panel reads **Unreachable**, the desktop app can't reach your server over SSH (the remote connection it uses to manage servers):
 
-The desktop app can't reach the server over SSH. On a LAN address, this often means your computer is on another network while the bot is still running on the server; on macOS, also check **System Settings > Privacy & Security > Local Network**. Check that the server is on and reachable, then use **Reconnect** from the panel's **More** menu if its address or sign-in details changed. See [Host on a server](#host-on-a-server).
+1. Check that the server is on and, for a local network (LAN) address, that your computer is on the same network. Your bot can stay online in Discord even while the panel is unreachable.
+2. On macOS, allow Olisar under **System Settings > Privacy & Security > Local Network**.
+3. If the server's address or sign-in details changed, open the panel's **More** menu and choose **Reconnect**.
 
-#### Signing in
+For other server panel statuses, see [Host on a server](#host-on-a-server). For SSH connection errors or failed deploys, see [Set up your own server](#set-up-your-own-server) or [Set up a cloud server](#set-up-a-cloud-server).
 
-#### Sign-in fails
+#### Signing in and remote access
 
-| What you see | Cause | Fix |
-| --- | --- | --- |
-| Discord says the redirect URI is invalid | The address you signed in at isn't registered with Discord | Add its `…/auth/callback` URL under **OAuth2 > Redirects** in the Developer Portal and press **Save Changes**. For the web address, **Settings > Remote access** shows the exact URL. See [Remote access](#remote-access) |
-| `invalid or expired state` | Sign-in took longer than 10 minutes, finished in another browser, or the browser blocked cookies | Start again from **Continue with Discord** in the same browser |
-| `token exchange failed` | Discord didn't accept the client secret, usually because it was reset after setup | Reset the bot's configuration under **Settings > Bots** and set it up again. See [Running multiple bots](#running-multiple-bots) |
+##### Sign-in fails
 
-If the desktop app's usual port is busy when Olisar starts, the local address changes and has to be registered again. See [First-run setup wizard](#first-run-setup-wizard).
+Check the error you see:
 
-#### The console says Access denied
+1. If Discord says the redirect URI is invalid, add your console's `…/auth/callback` URL under **OAuth2 > Redirects** in the Developer Portal and press **Save Changes**. For a web link, copy the exact URL from **Settings > Remote access** (see [Remote access](#remote-access)). If the desktop app's usual port was busy, its local address changed and must be registered again (see [First-run setup wizard](#first-run-setup-wizard)).
+2. If you see `invalid or expired state`, sign-in took longer than 10 minutes, finished in another browser, or cookies were blocked. Start again from **Continue with Discord** in the same browser.
+3. If you see `token exchange failed`, Discord rejected the client secret, usually because it was reset after setup. Reset the bot's configuration under **Settings > Bots** and set it up again (see [Running multiple bots](#running-multiple-bots)).
 
-The account has no **Manage Server** on any approved server Olisar is in. Ask for the permission, or sign in with an account that has it. A server still waiting for the operator's approval doesn't count. A member without **Manage Server** sees the [member portal](#member-portal) instead if a server they share with Olisar has it open.
+##### The console says Access denied
 
-#### You were signed out without warning
+Your Discord account doesn't have **Manage Server** on any approved server Olisar is in (servers waiting for approval don't count). Ask for **Manage Server** or sign in with an account that has it. Members without **Manage Server** see the [member portal](#member-portal) instead if a server has opened it.
 
-Olisar checks your **Manage Server** permission on every request. Losing it on every server Olisar is in signs you out at once. Admins other than the operator are also signed out when the bot has been offline for more than 5 minutes, and every session ends after 14 days. Sign in again.
+##### I was signed out without warning
 
-#### A server is missing from the server switcher
+Olisar checks **Manage Server** on every request, so losing it on every server signs you out right away. Admins other than the operator are also signed out when the bot is offline for more than 5 minutes, and every session ends after 14 days. Sign in again.
 
-Olisar reads your servers when you sign in. If you just got **Manage Server** or just added Olisar, press **Log out** and sign in again. A server waiting for the operator's approval doesn't appear until it's approved. See [Servers](#servers).
+##### A server is missing from the server switcher
 
-#### Remote access
+1. Press **Log out** and sign in again. Olisar reads your server list when you sign in, so newly added servers or new **Manage Server** permissions appear after signing back in.
+2. If the server is new, make sure the operator approved it. Unapproved servers don't appear in the switcher. See [Servers](#servers).
 
-#### Other admins can't open the web link
+##### Other admins can't open the web link
 
-| What you notice | Cause | Fix |
-| --- | --- | --- |
-| The drawer at the bottom of the sidebar reads **Web access off** | Remote access is off | The operator turns it on under **Settings > Remote access** |
-| It reads **Reconnecting…** | The link is set up but the tunnel isn't running, often because the operator's machine is asleep or offline | Wake the machine. If it stays, the operator switches remote access off and on again under **Settings > Remote access** |
-| The old link stopped working | The address was renamed | Share the new link, and register its `…/auth/callback` with Discord so sign-in works there |
-| The admin gets **Access denied** | Their server is still waiting for approval, or they lack **Manage Server** there | See "The console says Access denied" above |
+Open the drawer at the bottom of the sidebar and check the web access status:
 
-See [Remote access](#remote-access).
+1. If it reads **Web access off**, the operator turns it on under **Settings > Remote access**.
+2. If it reads **Reconnecting…**, wake the operator's computer. If it stays stuck, the operator turns remote access off and on again under **Settings > Remote access**.
+3. If an old link stopped working after the address was renamed, share the new link and register its `…/auth/callback` URL in the Developer Portal.
+4. If the admin sees **Access denied**, follow the **Access denied** section above. See [Remote access](#remote-access).
 
-#### Remote access won't turn on
+##### Remote access won't turn on
 
-"couldn't join your tailnet" means Tailscale refused the auth key: it's mistyped, expired, revoked or already used. Create a reusable key in Tailscale and try again. An error from Tailscale with a link in it usually means Funnel isn't enabled for your tailnet; follow the link, enable it, and turn remote access on again. For a bot on a server, the panel says "Tailscale rejected the auth key" and asks for a new one. See [Remote access](#remote-access).
+1. If you see "couldn't join your tailnet" (or "Tailscale rejected the auth key" on a server panel), Tailscale refused the auth key because it's mistyped, expired, revoked, or already used. Create a reusable key in Tailscale and try again.
+2. If Tailscale shows an error with a link in it, Funnel isn't enabled for your Tailscale network (tailnet). Follow that link, turn Funnel on, and enable remote access again. See [Remote access](#remote-access).
 
 #### Installing
 
-#### Windows says it protected your PC
+##### Windows says it protected your PC
 
 The Windows installer isn't code-signed, so SmartScreen warns about an unknown publisher. Choose **More info**, then **Run anyway**. See [Install the desktop app](#install-the-desktop-app).
 

@@ -895,7 +895,7 @@ export function SetupWizard(
                 <div className="callout note">
                   <span className="ic"><Icon.info size={17} weight="Bold" /></span>
                   <div className="callout-body">
-                    No VM yet? <button type="button" className="linklike" onClick={() => openDocs('host-server')}>Host on a server</button> in the docs covers a free one on Oracle Cloud.
+                    No VM yet? <button type="button" className="linklike" onClick={() => openDocs('host-cloud')}>Set up a cloud server</button> in the docs covers a free one on Oracle Cloud.
                   </div>
                 </div>
                 <ServerAccess s={cloud} kind="cloud" verb="Deploying" busy={deploying} report="Deploying Olisar to my server failed." />
