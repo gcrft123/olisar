@@ -82,16 +82,16 @@ case "$1" in
   inspect)
     case "$3" in
       *State.StartedAt*) echo 'running|healthy|2026-09-26T08:15:02.123456789Z|"2026-09-26T09:14:32.4Z""2026-09-26T09:15:02.5Z"' ;;
-      *Config.Image*) echo "|$(pinned)" ;;
+      *Config.Image*) echo "|$(pinned)|running|healthy|" ;;
       *State.Status*) echo running ;;
-      *State.Health*) echo healthy ;;
+      *.Image*) echo "sha256:$(pinned | sed 's/.*@sha256://')" ;;
     esac
     exit 0 ;;
   image)
     [ "$2" = "inspect" ] || exit 0
-    # docker image inspect --format <fmt> <ref>, the ref by tag or by digest
+    # docker image inspect --format <fmt> <ref>, the ref by tag, by digest or by image ID
     case "$5" in
-      *@sha256:*) digest="${5##*@sha256:}" ;;
+      *sha256:*) digest="${5##*sha256:}" ;;
       *) digest="$(digest_of "${5##*:}")" ;;
     esac
     tag="$(cat "$IMAGES/$digest" 2>/dev/null)"
@@ -140,7 +140,7 @@ async def _run_command(process, *, home: Path, env: dict) -> None:
     """Run the client's command with bash in the fake home. Only the commands remote.py
     feeds input to read stdin; for the rest it's left alone, as on a real shell."""
     cmd = process.command or ""
-    wants_input = cmd == "bash -s" or cmd.startswith("cat >")
+    wants_input = cmd == "bash -s" or "cat > " in cmd
     data = (await process.stdin.read()) if wants_input else ""
     proc = await asyncio.create_subprocess_exec(
         "bash", "-c", cmd,
