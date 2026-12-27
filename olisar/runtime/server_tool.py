@@ -57,6 +57,8 @@ STOP_TIMEOUT = 30      # for a bot to exit by itself
 SERVICE_DOWN = "Olisar's service isn't running on that computer, so the bot can't start. Restart the computer, or set the server up again."
 STOPPED = "was stopped"
 
+# The file a Tailscale device's keys are in, in its state directory.
+NODE_STATE = "tailscaled.state"
 _FUNNEL_LINES = re.compile(r"olisar\.tunnel|olisar\.api\.tunnel|tailscale|funnel|ts\.net|OLISAR_FUNNEL_(URL|ERROR)", re.I)
 
 
@@ -389,8 +391,8 @@ class Install:
         return activity.collect(port=self.run_info().get("port"))
 
     def import_data(self) -> dict:
-        """Put the database and documents in ``import/`` in place of the bot's, which is left
-        stopped: the app that sent them may have given up on the move by now."""
+        """Put the database, documents and Tailscale device in ``import/`` in place of the bot's,
+        which is left stopped: the app that sent them may have given up on the move by now."""
         new = self.dir / "import"
         if not (new / "olisar.db").is_file():
             return {"ok": False, "error": "The bot's data didn't reach the server."}
@@ -404,6 +406,9 @@ class Install:
         shutil.rmtree(kb, ignore_errors=True)
         if (new / "kb_uploads").is_dir():
             shutil.copytree(new / "kb_uploads", kb, dirs_exist_ok=True)
+        if (new / "tailscale" / NODE_STATE).is_file():
+            shutil.rmtree(self.data / "tailscale", ignore_errors=True)
+            shutil.copytree(new / "tailscale", self.data / "tailscale", dirs_exist_ok=True)
         shutil.rmtree(new, ignore_errors=True)
         return {"ok": True}
 

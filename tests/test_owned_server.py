@@ -103,6 +103,20 @@ class _Machine(asyncssh.SSHServer):
         return responses[0] == PASSWORD
 
 
+class _Files(asyncssh.SFTPServer):
+    """SFTP that starts in the fake home, as sshd's does."""
+
+    def __init__(self, chan, home: Path) -> None:
+        super().__init__(chan)
+        self.home = str(home)
+
+    def map_path(self, path: bytes) -> bytes:
+        return os.path.join(self.home.encode(), path)
+
+    def realpath(self, path: bytes) -> bytes:
+        return os.path.realpath(self.map_path(path))
+
+
 async def _run(process, *, test: "OwnedServerTests") -> None:
     test.commands.append(process.command or "")
     env = dict(test.env)
@@ -147,6 +161,7 @@ class OwnedServerTests(unittest.IsolatedAsyncioTestCase):
         self.server = await asyncssh.create_server(
             lambda: _Machine(self), "127.0.0.1", 0, server_host_keys=[asyncssh.generate_private_key("ssh-ed25519")],
             process_factory=functools.partial(_run, test=self),
+            sftp_factory=functools.partial(_Files, home=self.home),
         )
         self.port = self.server.sockets[0].getsockname()[1]
 
