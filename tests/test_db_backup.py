@@ -14,10 +14,13 @@ that needs it most.
 
 from __future__ import annotations
 
+import functools
 import sqlite3
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from olisar.runtime import dbbackup
 
@@ -124,6 +127,55 @@ class DbBackupTests(unittest.TestCase):
         out = dbbackup.before_migration(self.db, "1.3.1")
         self.assertIsNotNone(out)
         self.assertEqual(Path(str(out)).parent, self.dir)
+
+    def test_a_snapshot_has_what_was_only_in_the_wal(self) -> None:
+        """The app keeps its database in WAL mode, and a crash leaves commits in the -wal."""
+        live = sqlite3.connect(self.db)
+        self.addCleanup(live.close)
+        live.execute("PRAGMA journal_mode=WAL")
+        live.execute("PRAGMA wal_autocheckpoint=0")
+        live.execute("CREATE TABLE t (id INTEGER PRIMARY KEY)")
+        live.executemany("INSERT INTO t VALUES (?)", [(i,) for i in range(500)])
+        live.commit()
+        self.assertGreater((self.dir / "olisar.db-wal").stat().st_size, 0)
+        out = dbbackup.before_migration(self.db, "1.3.1")
+        snap = sqlite3.connect(out)
+        self.addCleanup(snap.close)
+        self.assertEqual(snap.execute("SELECT count(*) FROM t").fetchone()[0], 500)
+        self.assertEqual(snap.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+
+    def test_a_database_in_use_is_still_snapshotted(self) -> None:
+        """A reader holding an old view stops the -wal from being emptied, so the file alone
+        isn't the whole database and it's copied through SQLite instead."""
+        writer = sqlite3.connect(self.db, isolation_level=None)
+        self.addCleanup(writer.close)
+        writer.execute("PRAGMA journal_mode=WAL")
+        writer.execute("CREATE TABLE t (id INTEGER PRIMARY KEY)")
+        reader = sqlite3.connect(self.db, isolation_level=None)
+        self.addCleanup(reader.close)
+        reader.execute("BEGIN")
+        reader.execute("SELECT count(*) FROM t").fetchone()
+        writer.execute("INSERT INTO t VALUES (1), (2)")
+        with mock.patch.object(dbbackup.sqlite3, "connect", functools.partial(sqlite3.connect, timeout=0.1)):
+            self.assertFalse(dbbackup._clone_snapshot(self.db, self.dir / "x"))
+            out = dbbackup.before_migration(self.db, "1.3.1")
+        snap = sqlite3.connect(out)
+        self.addCleanup(snap.close)
+        self.assertEqual(snap.execute("SELECT count(*) FROM t").fetchone()[0], 2)
+
+    def test_a_snapshot_does_not_change_with_the_database(self) -> None:
+        make_db(self.db, rows=2)
+        out = dbbackup.before_migration(self.db, "1.3.1")
+        with sqlite3.connect(self.db) as con:
+            con.execute("DROP TABLE t")
+        self.assertEqual(row_count(Path(str(out))), 2)
+        self.assertEqual([p.name for p in self.dir.glob("*snapshot-tmp*")], [])
+
+    @unittest.skipUnless(sys.platform == "darwin", "APFS clones")
+    def test_the_file_is_cloned_on_a_mac(self) -> None:
+        make_db(self.db, rows=2)
+        self.assertTrue(dbbackup._clone_snapshot(self.db, self.dir / "clone.db"))
+        self.assertEqual(row_count(self.dir / "clone.db"), 2)
 
     def test_failure_to_snapshot_does_not_raise(self) -> None:
         """A precaution that can fail a boot is worse than the risk it guards against."""

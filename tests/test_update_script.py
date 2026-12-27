@@ -59,13 +59,6 @@ if [ "$1" = "compose" ]; then
       exit 0 ;;
     stop) rm -f "$STATE_DIR/running"; exit 0 ;;
     logs) echo "fake container log line"; exit 0 ;;
-    exec)
-      # `compose exec -T olisar <cmd…>` runs in the container, whose data directory is
-      # $STUB_DIR/data here.
-      shift; [ "$1" = "-T" ] && shift; shift
-      mkdir -p "$STATE_DIR/data"
-      set -- "${@//\/var\/lib\/olisar/$STATE_DIR/data}"
-      "$@"; exit $? ;;
     *) exit 0 ;;
   esac
 fi
@@ -76,13 +69,26 @@ case "$1" in
     [ -f "$STATE_DIR/data/updating.json" ] && cp "$STATE_DIR/data/updating.json" "$STATE_DIR/updating_during_pull.json"
     [ -f "$STATE_DIR/pull_fails" ] && { echo "manifest unknown" >&2; exit 1; }
     exit 0 ;;
+  exec)
+    # `docker exec <id> <cmd…>` runs in the container, whose data directory is
+    # $STUB_DIR/data here.
+    shift 2
+    mkdir -p "$STATE_DIR/data"
+    set -- "${@//\/var\/lib\/olisar/$STATE_DIR/data}"
+    "$@"; exit $? ;;
   inspect)
-    # `docker inspect --format <fmt> <id>` — the script asks for status then health.
+    # `docker inspect --format <fmt> <id>`: the health gate reads everything at once, and
+    # other callers only whether it's running.
     fmt="$3"
+    status="$(cat "$STATE_DIR/status" 2>/dev/null || echo running)"
     case "$fmt" in
-      *Config.Image*) ref="$(cat "$STATE_DIR/container_ref" 2>/dev/null)"; echo "$(id_of "$ref")|$ref" ;;
-      *State.Status*) cat "$STATE_DIR/status" 2>/dev/null || echo running ;;
-      *State.Health*) cat "$STATE_DIR/health" 2>/dev/null || echo healthy ;;
+      *Config.Image*)
+        ref="$(cat "$STATE_DIR/container_ref" 2>/dev/null)"
+        health="$(cat "$STATE_DIR/health" 2>/dev/null || echo healthy)"
+        # crash_loops: it comes up, answers, dies and is restarted, over and over.
+        started=t0; [ -f "$STATE_DIR/crash_loops" ] && started="t$SECONDS$RANDOM"
+        echo "$(id_of "$ref")|$ref|$status|$health|$started|10.9.8.7 10.9.8.8 " ;;
+      *State.Status*) echo "$status" ;;
     esac
     exit 0 ;;
   image)
@@ -102,7 +108,10 @@ exit 0
 """
 
 CURL_STUB = r"""#!/usr/bin/env bash
-# Only ever called for the GitHub releases API.
+# Called for the GitHub releases API, and for the container's own health endpoint.
+case "$*" in
+  *10.9.8.7:8000/api/health*) [ -f "$STUB_DIR/answers" ]; exit $? ;;
+esac
 if [ -f "$STUB_DIR/no_release" ]; then exit 1; fi
 printf '{"tag_name": "%s", "name": "%s"}\n' "$RELEASE_TAG" "$RELEASE_TAG"
 """
@@ -340,6 +349,53 @@ class UpdateScriptTests(unittest.TestCase):
         self.assertFalse(out["updated"])
         self.assertEqual(self.deployed_ref(), f"{IMAGE}@{OLD_DIGEST}")
         self.assertFalse((self.stub_dir / "pruned").exists())
+
+    def test_a_backend_that_answers_counts_as_healthy_before_docker_says_so(self) -> None:
+        """Docker's first verdict comes seconds after the backend is up. The script asks the
+        backend's health URL itself, on the container's first address."""
+        self.write_compose(OLD_DIGEST)
+        self.set_running(True)
+        self.set_health("starting")
+        (self.stub_dir / "answers").touch()
+        r = self.run_script()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.last_update()["status"], "updated")
+
+    def test_a_release_that_answers_and_then_dies_is_rolled_back(self) -> None:
+        self.write_compose(OLD_DIGEST)
+        self.set_running(True)
+        self.set_health("starting")
+        (self.stub_dir / "answers").touch()
+        (self.stub_dir / "crash_loops").touch()
+        r = self.run_script(OLISAR_HEALTH_TIMEOUT="8")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertTrue(self.last_update()["rolled_back"])
+        self.assertFalse((self.stub_dir / "pruned").exists())
+
+    def test_a_backend_that_is_still_starting_is_not_healthy(self) -> None:
+        self.write_compose(OLD_DIGEST)
+        self.set_running(True)
+        self.set_health("starting")
+        r = self.run_script(OLISAR_HEALTH_TIMEOUT="2")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertTrue(self.last_update()["rolled_back"])
+
+    def test_docker_calling_it_unhealthy_wins_over_an_answer(self) -> None:
+        self.write_compose(OLD_DIGEST)
+        self.set_running(True)
+        self.set_health("unhealthy")
+        (self.stub_dir / "answers").touch()
+        self.assertNotEqual(self.run_script().returncode, 0)
+
+    def test_an_answer_from_the_old_container_is_not_the_new_image_s(self) -> None:
+        self.write_compose(OLD_DIGEST)
+        self.set_running(True)
+        self.set_health("starting")
+        (self.stub_dir / "answers").touch()
+        (self.stub_dir / "up_keeps_old").touch()
+        r = self.run_script(OLISAR_HEALTH_TIMEOUT="2")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertFalse(self.last_update()["updated"])
 
     def test_a_failed_start_on_the_current_release_is_reported(self) -> None:
         """A redeploy onto the release the VM already runs: a failed `up` means its new .env

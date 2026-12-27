@@ -391,39 +391,38 @@ async def _read_json(conn, path: str, *, timeout: float = 30.0) -> dict:
     return parsed if isinstance(parsed, dict) else {}
 
 
+def _install_script(app_dir: str) -> str:
+    """Write the update script from stdin into ``~/<app_dir>``, and retire the systemd timer an
+    older client installed, all in one command: each one costs a round trip or two to the VM.
+
+    The timer part can't fail the install. A host without systemd never had one, and a VM that
+    keeps it doesn't break, it just updates on a schedule nobody asked for any more. It's
+    skipped unless a unit file is there, since `daemon-reload` is slow on a small VM."""
+    script = f"~/{app_dir}/{UPDATE_SCRIPT}"
+    units = [f"/etc/systemd/system/{unit}" for unit in _RETIRED_UNITS]
+    present = " || ".join(f"[ -e {unit} ]" for unit in units)
+    return (
+        f"cat > {script}.new.$$ && chmod +x {script}.new.$$ && mv -f {script}.new.$$ {script} || exit 1; "
+        f"if command -v systemctl >/dev/null 2>&1 && {{ {present}; }}; then "
+        "  sudo systemctl disable --now olisar-update.timer >/dev/null 2>&1; "
+        f"  sudo rm -f {' '.join(units)}; "
+        "  sudo systemctl daemon-reload; "
+        "fi; "
+        f"rm -f {' '.join(f'~/{app_dir}/{unit}' for unit in _RETIRED_UNITS)}; exit 0"
+    )
+
+
 async def _install_managed(conn, app_dir: str) -> None:
     """Install/refresh the update script in ``~/<app_dir>``, and retire the old daily timer.
 
     Idempotent, and run on connect as well as deploy — this is what brings a VM that an
     older client set up onto the current layout."""
-    await _run(conn, f"mkdir -p ~/{app_dir}", timeout=30)
-    await asyncio.wait_for(
-        conn.run(f"cat > ~/{app_dir}/{UPDATE_SCRIPT}", input=_asset(UPDATE_SCRIPT), check=True),
-        timeout=60,
+    r = await asyncio.wait_for(
+        conn.run(f"mkdir -p ~/{app_dir} && {{ {_install_script(app_dir)}; }}", input=_asset(UPDATE_SCRIPT), check=False),
+        timeout=120,
     )
-    await _run(conn, f"chmod +x ~/{app_dir}/{UPDATE_SCRIPT}", timeout=30)
-    await _retire_timer(conn, app_dir)
-
-
-async def _retire_timer(conn, app_dir: str) -> None:
-    """Disable and delete the systemd update timer an older client installed.
-
-    Best-effort: a host without systemd never had one, and a VM that keeps it doesn't
-    break — it just updates on a schedule nobody asked for any more."""
-    units = " ".join(f"/etc/systemd/system/{unit}" for unit in _RETIRED_UNITS)
-    try:
-        await _run(
-            conn,
-            "if command -v systemctl >/dev/null 2>&1; then "
-            "  sudo systemctl disable --now olisar-update.timer >/dev/null 2>&1 || true; "
-            f"  sudo rm -f {units}; "
-            "  sudo systemctl daemon-reload || true; "
-            "fi; "
-            f"rm -f ~/{app_dir}/olisar-update.timer ~/{app_dir}/olisar-update.service",
-            timeout=90,
-        )
-    except Exception as exc:  # noqa: BLE001 — a leftover timer must not fail a deploy
-        log.warning("could not retire the VM's update timer: %s", exc)
+    if r.exit_status != 0:
+        raise RuntimeError(f"couldn't install {UPDATE_SCRIPT}:\n{((r.stdout or '') + (r.stderr or '')).strip()[-800:]}")
 
 
 async def deploy(host: str, user: str, env_text: str) -> dict:
@@ -912,7 +911,8 @@ _FMT_IMAGE = (
 _PROBE_TEMPLATE = """set +e
 cd ~/@APP_DIR@ || exit 0
 CID=$(sudo docker compose ps -q 2>/dev/null | head -1)
-IMG=$(sudo docker compose images -q 2>/dev/null | head -1)
+if [ -n "$CID" ]; then IMG=$(sudo docker inspect --format '{{.Image}}' "$CID" 2>/dev/null)
+else IMG=$(sudo docker compose images -q 2>/dev/null | head -1); fi
 STATE=""
 [ -n "$CID" ] && STATE=$(sudo docker exec "$CID" cat @DATA@/state.json 2>/dev/null)
 echo '__OLISAR_CONTAINER__'
@@ -922,7 +922,7 @@ echo '__OLISAR_IMAGE__'
 echo '__OLISAR_STATE__'
 printf '%s\\n' "$STATE"
 echo '__OLISAR_PS__'
-sudo docker compose ps 2>/dev/null
+[ -n "$CID" ] || sudo docker compose ps 2>/dev/null
 echo '__OLISAR_LOGS__'
 sudo docker compose logs --tail 40 --no-color 2>/dev/null
 echo '__OLISAR_URL__'
@@ -1189,8 +1189,11 @@ async def _apply_update(conn, host: str, app_dir: str, server_version: str) -> d
         )
         out = ((r.stdout or "") + (r.stderr or "")).strip()
         script_ok = r.exit_status == 0
-        result = await _read_json(conn, f"~/{app_dir}/last-update.json")
-    state = await _probe(conn, app_dir)
+        result, state = await asyncio.gather(
+            _read_json(conn, f"~/{app_dir}/last-update.json"), _probe(conn, app_dir)
+        )
+    else:
+        state = await _probe(conn, app_dir)
 
     # Stamp the build that reconciled this VM, so ``decide`` doesn't keep repeating a run
     # that already said its piece — a retry belongs to a *newer* client build, not to every
@@ -1324,13 +1327,16 @@ async def _reconcile() -> dict:
     # An install deployed before installs were marked has no mark, and nothing but a deploy
     # or an adoption used to write one; without it, a reset and a setup onto a new Discord
     # application can't tell the install is this bot's. This bot runs from it, so claim it,
-    # on every launch until that's done, never over another bot's mark.
+    # on every launch until that's done, never over another bot's mark. Side by side with the
+    # probe, over the one connection.
+    async def claim() -> None:
+        try:
+            await _mark_owner(conn, app_dir, owner_of(cfg), if_unmarked=True)
+        except Exception as exc:  # noqa: BLE001 — the update doesn't depend on it
+            log.warning("couldn't mark ~/%s as this bot's: %s", app_dir, exc)
+
     try:
-        await _mark_owner(conn, app_dir, owner_of(cfg), if_unmarked=True)
-    except Exception as exc:  # noqa: BLE001 — the update doesn't depend on it
-        log.warning("couldn't mark ~/%s as this bot's: %s", app_dir, exc)
-    try:
-        state = await _probe(conn, app_dir)
+        _, state = await asyncio.gather(claim(), _probe(conn, app_dir))
         reason = decide(
             client=client,
             server=state.get("version") or "",

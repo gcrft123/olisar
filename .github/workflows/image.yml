@@ -82,5 +82,13 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # Two caches. GitHub's drops anything unused for a week, and a release cut after a
+          # quiet week then rebuilt every layer, so each server downloaded all of them again.
+          # The copy in the registry stays. A new base image still rebuilds what sits on it.
+          # A cache that fails to upload never fails the build.
+          cache-from: |
+            type=gha
+            type=registry,ref=ghcr.io/${{ github.repository }}:buildcache
+          cache-to: |
+            type=gha,mode=max,ignore-error=true
+            type=registry,ref=ghcr.io/${{ github.repository }}:buildcache,mode=max,image-manifest=true,oci-mediatypes=true,ignore-error=true

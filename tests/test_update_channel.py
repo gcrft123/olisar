@@ -15,6 +15,8 @@ import tempfile
 import unittest
 from unittest import mock
 
+from aiohttp import web
+
 from olisar import updates
 from olisar.runtime.remote import hold
 
@@ -131,6 +133,47 @@ class HoldTests(unittest.TestCase):
         """Digits in an odd label would otherwise read as a version far ahead of any release."""
         self.assertIsNone(hold(target="v2.0", server="sha-abc123", channel="stable"))
         self.assertIsNone(hold(target="v2.0", server="main", channel="stable"))
+
+
+class NewestReleaseTests(unittest.IsolatedAsyncioTestCase):
+    """The release list is asked for again and again and seldom changes."""
+
+    async def asyncSetUp(self) -> None:
+        self.releases, self.etag, self.sent = [_rel("v2.0")], '"a"', []
+
+        async def answer(request: web.Request) -> web.Response:
+            if request.headers.get("If-None-Match") == self.etag:
+                self.sent.append(304)
+                return web.Response(status=304)
+            self.sent.append(200)
+            return web.json_response(self.releases, headers={"ETag": self.etag})
+
+        app = web.Application()
+        app.router.add_get("/releases", answer)
+        runner = web.AppRunner(app)
+        await runner.setup()
+        self.addAsyncCleanup(runner.cleanup)
+        site = web.TCPSite(runner, "127.0.0.1", 0)
+        await site.start()
+        port = site._server.sockets[0].getsockname()[1]
+        for patch in (
+            mock.patch.object(updates, "_RELEASES_API", f"http://127.0.0.1:{port}/releases"),
+            mock.patch.dict(updates._answers, clear=True),
+        ):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    async def test_an_unchanged_list_is_not_sent_twice(self) -> None:
+        first = await updates.newest_release("beta")
+        self.assertEqual(await updates.newest_release("beta"), first)
+        self.assertEqual(first["tag"], "v2.0")
+        self.assertEqual(self.sent, [200, 304])
+
+    async def test_a_new_release_is_seen(self) -> None:
+        await updates.newest_release("beta")
+        self.releases, self.etag = [_rel("v2.1"), _rel("v2.0")], '"b"'
+        self.assertEqual((await updates.newest_release("beta"))["tag"], "v2.1")
+        self.assertEqual(self.sent, [200, 200])
 
 
 if __name__ == "__main__":
