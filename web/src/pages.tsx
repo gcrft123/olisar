@@ -1960,7 +1960,7 @@ function ExtensionDetail(props: { e: any; isOperator?: boolean; onToggle: (k: st
       if (!info.registered) {
         const handle = (await promptDialog({
           title: 'Choose a publisher handle',
-          message: 'Your marketplace namespace (a-z 0-9 _ -).',
+          message: 'Your marketplace namespace: 2 to 64 characters, a-z 0-9 _ -.',
           prompt: { placeholder: 'handle' },
           confirmLabel: 'Register',
         }))?.trim()
@@ -2750,7 +2750,7 @@ function Marketplace(props: { onBack: () => void; onInstalled: (key: string) => 
   const changeHandle = async () => {
     const h = (await promptDialog({
       title: 'Change publisher handle',
-      message: 'Your new namespace in the marketplace (a-z 0-9 _ -). Verification carries over.',
+      message: 'Your new namespace in the marketplace: 2 to 64 characters, a-z 0-9 _ -. Verification carries over.',
       prompt: { defaultValue: pubInfo?.handle || '', placeholder: 'handle' },
       confirmLabel: 'Change handle',
     }))?.trim()
