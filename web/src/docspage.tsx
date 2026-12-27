@@ -4,6 +4,8 @@ import { hasFeedbackHost, openFeedback } from './feedback'
 import { Icon } from './icons'
 import { Markdown } from './ui'
 
+const SITE_DOCS = 'https://gcrft123.github.io/olisar/docs.html'
+
 // ── Docs (OpenClaw-style: left nav · content · on-this-page) ─────────────────
 
 export default function Docs(props: { onNavigate?: (tab: string) => void; embedded?: boolean; start?: string }) {
@@ -71,8 +73,11 @@ export default function Docs(props: { onNavigate?: (tab: string) => void; embedd
   const goLink = (url: string) => {
     if (url.startsWith('tab:')) { props.onNavigate?.(url.slice(4)); return }
     const id = url.replace(/^#/, '')
+    const heading = document.getElementById(id)
     if (DOCS.some((s) => s.id === id)) setActive(id)
-    else document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    else if (heading) heading.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    // The Setup pages are only on the public site, so a link to one opens it there.
+    else window.open(SITE_DOCS + '#' + id, '_blank', 'noreferrer')
   }
 
   return (
