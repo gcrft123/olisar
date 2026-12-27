@@ -89,6 +89,26 @@ class ContextTests(unittest.TestCase):
         js = _tool("try { await host.log('x'); } catch (e) { return e.message.length; }")
         self.assertEqual(_invoke(js, fail), len("bad \ud800 name"))
 
+    def test_a_getter_that_never_returns_is_held_to_the_cpu_limit(self) -> None:
+        for name in ("__DONE", "__QUEUED", "__ERROR", "__RESULT", "__state", "__settle"):
+            with self.subTest(name=name):
+                host = engine._Host()
+                self.addCleanup(host.kill)
+                host.send({
+                    "op": "invoke", "kind": "tool", "name": "t", "payload": {}, "cpu": 0.3,
+                    "memory": 64 << 20, "js": _tool(
+                        f"Object.defineProperty(globalThis, '{name}', {{ get() {{ for (;;) {{}} }} }});"
+                        "await host.log('x'); return 1;"
+                    ),
+                })
+                reply = host.receive(60)
+                if isinstance(reply, dict) and reply.get("op") == "calls":
+                    host.send({"op": "settle", "results": [[c["id"], True, "null"] for c in reply["calls"]]})
+                    reply = host.receive(60)
+                # The host stopped it, rather than being killed from outside or left running.
+                self.assertIn(reply["op"], ("done", "error"))
+                self.assertTrue(host.alive())
+
     def test_a_call_nobody_awaits_is_still_made(self) -> None:
         calls: list = []
         _invoke(_tool("host.log('a'); await null; host.log('b'); return 1;"), lambda *a: calls.append(a[2]))
@@ -277,7 +297,38 @@ class FetchTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(engine.SandboxError, "after"):
                 await runner._invoke(self.inv, js, "tool", "t", {})
         self.assertEqual(len(self.connections), 1)
-        self.assertEqual(self.inv.transports, {})
+        await self.closed()
+
+    async def test_connections_close_when_the_caller_is_cancelled_mid_run(self) -> None:
+        second, go = asyncio.Event(), asyncio.Event()
+        lookups: list[str] = []
+
+        async def resolve(host: str) -> str:
+            lookups.append(host)
+            if len(lookups) == 2:
+                second.set()
+                await go.wait()
+            return "127.0.0.1"
+
+        url = f"http://public.test:{self.port}/"
+        js = _tool(f"await host.fetch('{url}'); await host.fetch('{url}'); await host.fetch('{url}');")
+        with patch.object(netguard, "resolve_public", resolve):
+            task = asyncio.create_task(runner._invoke(self.inv, js, "tool", "t", {}))
+            await asyncio.wait_for(second.wait(), 60)
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+            go.set()
+            async with asyncio.timeout(60):
+                while len(lookups) < 3:  # the run carries on without its caller
+                    await asyncio.sleep(0.01)
+            await self.closed()
+        self.assertEqual(len(self.connections), 1)
+
+    async def closed(self) -> None:
+        async with asyncio.timeout(60):
+            while self.inv.transports or not all(c.is_closing() for c in self.connections):
+                await asyncio.sleep(0.01)
 
 
 def _pkg(key: str, **kw) -> ExtensionPackage:
