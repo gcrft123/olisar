@@ -257,11 +257,17 @@ class ServerToolTests(unittest.TestCase):
         console, before = self.bot.logs / "console.log", self.bot.logs / "console-before.log"
         self.assertTrue(wait_for(lambda: before.exists() and "it broke" in before.read_text()))
         self.end()
-        console.write_text(before.read_text()[:4])  # the next try, on its way to the same crash
+        crash = before.read_text()
+        for mid_try in ("", crash[:4], crash):
+            console.write_text(mid_try)
+            for log in (self.bot.status()["logs"], self.bot.read_logs("bot", 50)["logs"]):
+                self.assertEqual(log.count("it broke"), 1, log)
+        self.bot.off.touch()  # stopped partway through a try
+        console.write_text(crash[:4])
         self.assertIn("it broke", self.bot.status()["logs"])
-        self.assertIn("it broke", self.bot.read_logs("bot", 50)["logs"])
-        self.bot.off.touch()  # stopped: the latest run has printed all it will
-        self.assertNotIn("it broke", self.bot.status()["logs"])
+        before.write_text("a run that went well, and printed more than the crash after it\n")
+        console.write_text(crash)
+        self.assertIn("it broke", self.bot.status()["logs"])
 
     def test_a_bot_stopped_during_an_update_stays_stopped(self) -> None:
         """A move that failed stops the bot it had started, whatever the server is still doing."""

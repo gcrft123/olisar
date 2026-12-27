@@ -327,19 +327,14 @@ class Install:
         }
 
     def _console(self, lines: int) -> list[str]:
-        """The end of what the latest run printed. Windows keeps its errors in a second file.
-
-        A bot that keeps crashing may be in the middle of a new try, which has printed little or
-        nothing yet, so of that one and the one before it, this is whichever printed more."""
-        def printed(when: str) -> list[Path]:
-            return [self.logs / f"console{when}.log", self.logs / f"console-error{when}.log"]
-
-        def size(files: list[Path]) -> int:
-            return sum(f.stat().st_size for f in files if f.exists())
-
-        latest, before = printed(""), printed("-before")
-        files = before if not self.off.exists() and size(before) > size(latest) else latest
-        return [line for f in files for line in _tail(f, lines)]
+        """The end of what the latest run printed, after the end of what the one before it did:
+        a bot that keeps crashing may only be starting on its next try. Windows keeps errors in
+        a second file."""
+        before, latest = (
+            _tail(self.logs / f"console{run}.log", lines) + _tail(self.logs / f"console-error{run}.log", lines)
+            for run in ("-before", "")
+        )
+        return latest if before == latest else before + latest
 
     def read_logs(self, which: str, lines: int) -> dict:
         found = _tail(self.logs / "olisar.log.1", 20000) + _tail(self.logs / "olisar.log", 20000)
