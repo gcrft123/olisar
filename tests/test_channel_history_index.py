@@ -33,7 +33,7 @@ CHANNEL = 42
 
 class ChannelHistoryIndexTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
-        from scripts.init_db import create_schema
+        from tests.schema import create_schema
 
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -97,7 +97,7 @@ class ChannelHistoryIndexTests(unittest.IsolatedAsyncioTestCase):
         self._assert_walks_the_index(await self._plans([(str(compiled), params)]))
 
     async def test_an_existing_database_gets_the_index_on_upgrade(self):
-        from scripts.init_db import create_schema
+        from tests.schema import create_schema
 
         # The message table as a database created before the index existed has it.
         async with session_scope() as s:

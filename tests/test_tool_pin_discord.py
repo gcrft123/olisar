@@ -22,7 +22,8 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from bot import replies
 from bot import toolpin as discord_pin
 from olisar import toolpin
-from olisar.db.models import Base, GuildConfig
+from olisar.db.models import GuildConfig
+from tests.schema import create_tables
 
 GUILD = 1234
 
@@ -97,8 +98,7 @@ class PinFlowTests(unittest.IsolatedAsyncioTestCase):
         self._tmp = tempfile.TemporaryDirectory()
         path = Path(self._tmp.name) / "test.db"
         self.engine = create_async_engine(f"sqlite+aiosqlite:///{path}")
-        async with self.engine.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
+        await create_tables(self.engine)
         self.Session = async_sessionmaker(self.engine, expire_on_commit=False)
 
         @contextlib.asynccontextmanager

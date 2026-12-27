@@ -25,9 +25,10 @@ from bot import replies
 from bot.cogs import members as members_cog
 from bot.cogs import presence as presence_cog
 from olisar import tools
-from olisar.db.models import Base, BotActivity, Guild, Message, UserMemory, UserProfile
+from olisar.db.models import BotActivity, Guild, Message, UserMemory, UserProfile
 from olisar.memory import writer
 from olisar.tools import STATUS_OK, ToolContext
+from tests.schema import create_tables
 
 GUILD = 6001
 CHANNEL = 21
@@ -41,8 +42,7 @@ class _Db(unittest.IsolatedAsyncioTestCase):
         self._tmp = tempfile.TemporaryDirectory()
         path = Path(self._tmp.name) / "test.db"
         self.engine = create_async_engine(f"sqlite+aiosqlite:///{path}")
-        async with self.engine.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
+        await create_tables(self.engine)
         self.Session = async_sessionmaker(self.engine, expire_on_commit=False)
 
     async def asyncTearDown(self) -> None:

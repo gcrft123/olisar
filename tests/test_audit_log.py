@@ -19,8 +19,9 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from olisar.audit import record_audit
-from olisar.db.models import AuditLog, Base, Persona
+from olisar.db.models import AuditLog, Persona
 from olisar.guild_setup import ensure_guild_defaults
+from tests.schema import create_tables
 
 GUILD = 6001
 
@@ -30,8 +31,7 @@ class _DbCase(unittest.IsolatedAsyncioTestCase):
         self._tmp = tempfile.TemporaryDirectory()
         path = Path(self._tmp.name) / "test.db"
         self.engine = create_async_engine(f"sqlite+aiosqlite:///{path}")
-        async with self.engine.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
+        await create_tables(self.engine)
         self.Session = async_sessionmaker(self.engine, expire_on_commit=False)
 
     async def asyncTearDown(self):

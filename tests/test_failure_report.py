@@ -30,10 +30,11 @@ from google.genai import errors as genai_errors
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from olisar.db.models import Base, FailureReport, utcnow
+from olisar.db.models import FailureReport, utcnow
 from olisar.failures import PER_USER_CAP, claim, open_report
 from olisar.gemini.rate_limiter import RateLimitExceeded
 from olisar.pipeline import Reply
+from tests.schema import create_tables
 
 def _api_error(code: int, message: str) -> genai_errors.APIError:
     return genai_errors.APIError(code, {"error": {"code": code, "message": message}})
@@ -50,8 +51,7 @@ class _DbCase(unittest.IsolatedAsyncioTestCase):
         self._tmp = tempfile.TemporaryDirectory()
         path = Path(self._tmp.name) / "test.db"
         self.engine = create_async_engine(f"sqlite+aiosqlite:///{path}")
-        async with self.engine.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
+        await create_tables(self.engine)
         self.Session = async_sessionmaker(self.engine, expire_on_commit=False)
 
     async def asyncTearDown(self):

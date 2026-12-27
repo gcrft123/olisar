@@ -52,7 +52,7 @@ def _near(base: list[float], seed: int, noise: float) -> list[float]:
 
 class _Db(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
-        from scripts.init_db import create_schema
+        from tests.schema import create_schema
 
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -228,7 +228,7 @@ class RebuildTests(_Db):
         self.assertAlmostEqual(hits[0][1], 0.0, places=4)  # the same vector came across
 
     async def test_startup_files_existing_vectors_by_guild(self):
-        from scripts.init_db import create_schema
+        from tests.schema import create_schema
 
         await create_schema()
         await self._assert_rebuilt()
@@ -236,7 +236,7 @@ class RebuildTests(_Db):
         await self._assert_rebuilt()
 
     async def test_a_rebuild_cut_off_partway_resumes(self):
-        from scripts.init_db import create_schema
+        from tests.schema import create_schema
 
         # What a process killed after its first committed batch (of three) leaves behind.
         con = self._raw()
