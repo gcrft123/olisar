@@ -30,6 +30,12 @@ from olisar.message_links import ChannelFilter, message_link
 
 log = logging.getLogger("olisar.recall")
 
+UNSEARCHED = (
+    "Past conversations and what you remember about people couldn't be searched right now "
+    "(rate limited or slow). That says nothing about what's in them: don't say there's "
+    "nothing, say you couldn't check."
+)
+
 
 async def recall(
     session: AsyncSession,
@@ -45,6 +51,7 @@ async def recall(
     k_facts: int = 4,
     member: bool = True,
     dm: bool = False,
+    asked: bool = False,
 ) -> str:
     """``channel_id`` is where the reply is going and ``readable`` is the asker's
     ChannelFilter (olisar.message_links.channel_filter). ``dm`` says that channel is a DM,
@@ -53,7 +60,10 @@ async def recall(
     ``member`` is False for a DM from someone who isn't a member of ``cfg_guild`` (they
     share another server with the bot). They get none of the server's own knowledge: the
     glossary and the knowledge base are left out, as ``readable`` already leaves out its
-    channels."""
+    channels.
+
+    ``asked`` is for a search somebody asked for: when the message can't be embedded, the
+    result says so (UNSEARCHED) rather than reading as a search that found nothing."""
     blocks: list[str] = []
     used: list[str] = []  # what memory pieces went into the context (for logging)
     # The vector partitions in_scope can keep anything from: this server's, plus the DM
@@ -115,6 +125,8 @@ async def recall(
         qvec = None
     if not qvec:
         log.info("recall: %s (no query vector)", ", ".join(used) or "nothing")
+        if asked and query_text.strip():
+            blocks.append(UNSEARCHED)
         return _memory_block(blocks)
 
     # Relevant past-conversation summaries.

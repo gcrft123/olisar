@@ -131,8 +131,17 @@ async def embed_query(text: str, *, max_wait: float = QUERY_MAX_WAIT) -> list[fl
     if cached is not None:
         _QUERY_CACHE.move_to_end(key)
         return cached
-    # Shielded, so a caller that gives up doesn't take the answer away from the others.
-    return await asyncio.shield(_start_query(key, max_wait))
+    joined = key in _IN_FLIGHT
+    task = _start_query(key, max_wait)
+    try:
+        # Shielded, so a caller that gives up doesn't take the answer away from the others.
+        async with asyncio.timeout(max_wait + QUERY_TIMEOUT):
+            return await asyncio.shield(task)
+    except RateLimitExceeded:
+        if not joined:
+            raise
+    # That was as long as whoever started it would wait. This caller may have longer.
+    return await embed_query(text, max_wait=max_wait)
 
 
 def prefetch_query(text: str) -> None:

@@ -131,6 +131,27 @@ class Sharing(_Embedding):
         self.assertEqual(self.google.texts, ["hello"])
 
 
+    async def test_each_caller_waits_as_long_as_it_would_alone(self):
+        """Joining another caller's request doesn't mean taking on its limit."""
+        self.limiter.penalize(MODEL, seconds=0.3)
+        brief, patient = await asyncio.gather(
+            embeddings.embed_query("hello", max_wait=0.1),
+            embeddings.embed_query("hello", max_wait=5.0),
+            return_exceptions=True,
+        )
+        self.assertIsInstance(brief, RateLimitExceeded)
+        self.assertEqual(patient, [0.6, 0.8])
+
+    async def test_a_brief_caller_doesnt_wait_out_a_patient_one(self):
+        self.limiter.penalize(MODEL, seconds=1.5)
+        patient = asyncio.create_task(embeddings.embed_query("hello", max_wait=5.0))
+        await asyncio.sleep(0.01)
+        with patch.object(embeddings, "QUERY_TIMEOUT", 0.1), self.assertRaises(TimeoutError):
+            await embeddings.embed_query("hello", max_wait=0.1)
+        self.assertFalse(patient.done())
+        self.assertEqual(await patient, [0.6, 0.8])
+
+
 class FailingGoogle(_Embedding):
     google_args = {"error": RuntimeError("boom")}
 
@@ -173,7 +194,7 @@ class Degrading(unittest.IsolatedAsyncioTestCase):
         await self.engine.dispose()
         self._tmp.cleanup()
 
-    async def _recall(self, error: Exception) -> str:
+    async def _recall(self, error: Exception, **kwargs) -> str:
         async def readable(ids):
             return ids
 
@@ -181,13 +202,19 @@ class Degrading(unittest.IsolatedAsyncioTestCase):
             async with self.Session() as s:
                 return await retriever.recall(
                     s, cfg_guild=GUILD, user_id=USER, query_text="what's ICA?",
-                    recent_ids=set(), channel_id=CHANNEL, readable=readable,
+                    recent_ids=set(), channel_id=CHANNEL, readable=readable, **kwargs,
                 )
 
     async def test_recall_keeps_the_glossary_whatever_went_wrong(self):
         for error in (RateLimitExceeded(MODEL, "cooldown"), TimeoutError(), RuntimeError("boom")):
             with self.subTest(error=error):
                 self.assertIn("Ironclad Assault", await self._recall(error))
+
+    async def test_the_memory_tool_says_it_couldnt_look(self):
+        out = await self._recall(TimeoutError(), asked=True)
+        self.assertIn(retriever.UNSEARCHED, out)
+        self.assertIn("Ironclad Assault", out)
+        self.assertNotIn(retriever.UNSEARCHED, await self._recall(TimeoutError()))
 
     async def test_the_knowledge_tool_says_it_couldnt_look(self):
         """Not that it found nothing, which the model would pass on as fact."""

@@ -749,6 +749,7 @@ async def _dispatch(name: str, args: dict, ctx: ToolContext) -> str:
                 readable=ctx.readable(),
                 member=await _asker_in_guild(ctx),
                 dm=ctx.is_dm,
+                asked=True,
             )
             return block or "Nothing relevant found in memory."
 
