@@ -11,6 +11,7 @@ chat and back.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import tempfile
@@ -20,7 +21,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 import httpx
-from sqlalchemy import insert, select
+from sqlalchemy import delete, insert, select
 
 from api.auth import deps
 from api.auth.sessions import COOKIE_NAME, create_session, sign_sid
@@ -380,6 +381,87 @@ class RedactionTests(_Case):
         text = json.dumps((await self.run_row(rid)).report, ensure_ascii=False)
         self.assertNotIn("promised snacks", text)
         self.assertNotIn(f'"{BRAM}"', text)
+
+
+class ClearMemoryTests(_Case):
+    async def clear(self) -> dict:
+        from olisar.memory.purge import wipe_brain
+
+        async with session_scope() as s:
+            return await wipe_brain(s, guild_ids=[HOME])
+
+    async def runs(self) -> list[ReplayRun]:
+        async with session_scope() as s:
+            return list(await s.scalars(select(ReplayRun).order_by(ReplayRun.id)))
+
+    async def test_clearing_memory_deletes_that_servers_replays(self) -> None:
+        done = await self.new_run()
+        await runner.advance(done, FakeRoster())
+        await self.new_run(state={"calls": {"moment:1": {"what": "a candle"}}})
+        async with session_scope() as s:
+            s.add(ReplayRun(guild_id=OTHER, status="done", report={"people": {}}))
+        self.assertEqual((await self.clear())["replays"], 2)
+        self.assertEqual([(r.guild_id, r.report) for r in await self.runs()], [(OTHER, {"people": {}})])
+
+    async def test_a_replay_being_made_stops_and_writes_nothing_back(self) -> None:
+        """Wherever the wipe lands, and even when the next replay is given the same id."""
+        for step in ("gather", "moments", "write", "media"):
+            for ending in (None, ValueError("boom"), RateLimitExceeded("m", "daily")):
+                with self.subTest(step=step, ending=ending):
+                    rid = await self.new_run()
+
+                    async def cleared_during(ctx) -> None:
+                        ctx.report["first"] = {"text": "WIPED-WORDS"}
+                        async with session_scope() as s:
+                            await s.execute(delete(ReplayRun).where(ReplayRun.guild_id == HOME))
+                        async with session_scope() as s:
+                            s.add(ReplayRun(id=rid, guild_id=OTHER, status="queued"))
+                        if ending is not None:
+                            raise ending
+
+                    with mock.patch.dict(runner.STEP_FN, {step: cleared_during}):
+                        self.assertEqual(await runner.advance(rid, FakeRoster()), "gone")
+                    (run,) = await self.runs()
+                    self.assertEqual((run.id, run.guild_id, run.status, run.step, run.requests), (rid, OTHER, "queued", "gather", 0))
+                    self.assertEqual((run.state, run.progress, run.report), ({}, {}, None))
+                    async with session_scope() as s:
+                        await s.execute(delete(ReplayRun))
+
+    async def test_the_bot_closing_still_cancels_a_deleted_run(self) -> None:
+        rid = await self.new_run()
+
+        async def cleared_then_cancelled(ctx) -> None:
+            await self.clear()
+            raise asyncio.CancelledError
+
+        with mock.patch.dict(runner.STEP_FN, {"count": cleared_then_cancelled}):
+            with self.assertRaises(asyncio.CancelledError):
+                await runner.advance(rid, FakeRoster())
+        self.assertEqual(await self.runs(), [])
+
+    async def test_a_replay_started_during_the_wipe_goes_too(self) -> None:
+        from olisar.memory import purge
+
+        await self.new_run()
+        purged, real = [], purge._purge
+
+        async def start_one_midway(session, model, *where, **kw) -> int:
+            total = await real(session, model, *where, **kw)
+            purged.append(model)
+            if model is Message:   # the search index is still there to be read
+                async with session_scope() as s:
+                    s.add(ReplayRun(guild_id=HOME, status="queued"))
+            return total
+
+        with mock.patch.object(purge, "_purge", start_one_midway):
+            await self.clear()
+        self.assertEqual(purged[0], ReplayRun)
+        self.assertEqual(await self.runs(), [])
+
+    async def test_an_id_another_server_has_since_been_given(self) -> None:
+        rid = await self.new_run()
+        self.assertEqual(await runner.advance(rid, FakeRoster(), guild_id=OTHER), "gone")
+        self.assertEqual((await self.run_row(rid)).status, "queued")
 
 
 class ApiTests(_Case):

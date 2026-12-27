@@ -1349,7 +1349,7 @@ function ClearMemoryCard({ serverName }: { serverName?: string }) {
       message: (
         <>
           This erases everything {botName()} has learned about this server: conversation memory, summaries, the
-          search index, remembered facts, the glossary, its read on each member, and the knowledge base. Its persona, behavior, channel modes, and command replies are kept.{' '}
+          search index, remembered facts, the glossary, its read on each member, memory replays, and the knowledge base. Its persona, behavior, channel modes, and command replies are kept.{' '}
           <strong style={{ color: 'var(--danger)' }}>This can't be undone.</strong>
         </>
       ),
@@ -1381,7 +1381,7 @@ function ClearMemoryCard({ serverName }: { serverName?: string }) {
       <Field
         plain
         label="Clear memory"
-        desc={`Erases everything on this page and everything ${botName()} remembers about this server — the glossary, the search index, and its read on each member. Persona, behavior, channel modes and command replies are kept. This can't be undone.`}
+        desc={`Erases everything on this page and everything ${botName()} remembers about this server — the glossary, the search index, memory replays, and its read on each member. Persona, behavior, channel modes and command replies are kept. This can't be undone.`}
       >
         <button className="danger" onClick={clearMemory} disabled={busy}>
           {busy ? <><span className="spinner" /> Clearing…</> : 'Clear memory'}

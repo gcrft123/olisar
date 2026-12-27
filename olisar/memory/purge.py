@@ -24,6 +24,7 @@ from olisar.db.models import (
     Message,
     ProactivityState,
     Reminder,
+    ReplayRun,
     SearchMessage,
     UserMemory,
     UserProfile,
@@ -264,9 +265,9 @@ async def _count(session: AsyncSession, model, guild_ids: list[int]) -> int:
 async def wipe_brain(session: AsyncSession, *, guild_ids: list[int]) -> dict:
     """The ``/self-destruct`` brain-wipe: erase everything Olisar has *learned* —
     conversation memory, channel summaries, the server-wide search index,
-    remembered facts, the guild glossary, resource/feed snapshots, usage stats, the
-    admin-curated knowledge base, and its synthesized read on each person — along
-    with the vectors behind them.
+    remembered facts, the guild glossary, resource/feed snapshots, the admin-curated
+    knowledge base, memory replays (finished or not), and its synthesized read on each
+    person — along with the vectors behind them.
 
     Deliberately KEEPS Olisar's "personality": persona, behaviour/command-reply
     config, proactivity config, channel roles (the allowlist), and dashboard auth.
@@ -285,6 +286,7 @@ async def wipe_brain(session: AsyncSession, *, guild_ids: list[int]) -> dict:
         "indexed": await _count(session, SearchMessage, guild_ids),
         "snapshots": await _count(session, ChannelContextItem, guild_ids),
         "knowledge": await _count(session, KBSource, guild_ids),
+        "replays": await _count(session, ReplayRun, guild_ids),
     }
 
     # Halt the search backfill so it doesn't re-index history back into the index being
@@ -296,6 +298,11 @@ async def wipe_brain(session: AsyncSession, *, guild_ids: list[int]) -> dict:
         .values(backfill_done=True, last_indexed_message_id=None)
     )
     await session.commit()
+
+    # Memory replays quote members. First, so one being made stops at its next write
+    # (store.RunGone) instead of reading on through what's being deleted.
+    replays = ReplayRun.guild_id.in_(guild_ids)
+    await _purge(session, ReplayRun, replays)
 
     # Conversation memory, summaries, search index, facts, glossary, snapshots,
     # proactivity runtime state, and the knowledge base (chunks before sources so
@@ -315,6 +322,8 @@ async def wipe_brain(session: AsyncSession, *, guild_ids: list[int]) -> dict:
         KBSource,
     ):
         await _purge(session, model, model.guild_id.in_(guild_ids), vectors=vectors.get(model))
+    # And any replay started since, which could have read messages that weren't gone yet.
+    await _purge(session, ReplayRun, replays)
 
     # Forget people, but keep opt-out promises: drop non-opted-out profiles
     # entirely (they re-register on next activity), and blank the learned fields

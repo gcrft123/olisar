@@ -118,7 +118,7 @@ class Replay(commands.Cog):
         try:
             if not guild.chunked:
                 await guild.chunk(cache=True)
-            await runner.advance(run_id, DiscordRoster(self.bot, guild))
+            await runner.advance(run_id, DiscordRoster(self.bot, guild), guild_id=guild.id)
         except asyncio.CancelledError:
             raise
         except Exception:  # noqa: BLE001 — runner.advance records its own failures

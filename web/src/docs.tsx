@@ -1860,7 +1860,8 @@ Each row names the admin who made the change. Changes requested from Discord sho
 | The search index | Access rules and extensions |
 | Every member's impression and remembered facts | Members' opt-outs |
 | The glossary | DMs, and every other server's data |
-| The knowledge base | Usage stats, and memory replays already made |
+| The knowledge base | Usage stats |
+| Memory replays, including one being made | |
 
 After clearing memory, Olisar indexes new messages as they arrive, but doesn't read back through older history until you press **Re-index all**. The Activity log records one line with the counts of what was erased.
 
@@ -3629,7 +3630,7 @@ Members run these slash commands in any server Olisar is in. Slash commands don'
 ## Admin controls
 
 - On [Channels](tab:channels), each channel's mode controls whether Olisar keeps conversation memory there, and **not indexed** keeps it out of the search index and erases what's already indexed. See [Channels](#channels).
-- **Clear memory**, at the bottom of [Knowledge](tab:knowledge), permanently erases everything Olisar learned about one server. It removes conversation memory, summaries, the search index, remembered facts, the glossary, member profiles and impressions, and the knowledge base, while keeping settings, opt-outs, DMs, and any memory replays already made. There's no undo.
+- **Clear memory**, at the bottom of [Knowledge](tab:knowledge), permanently erases everything Olisar learned about one server. It removes conversation memory, summaries, the search index, remembered facts, the glossary, member profiles and impressions, the knowledge base, and memory replays, while keeping settings, opt-outs, and DMs. There's no undo.
 - When Olisar leaves a server, that server's data stays in the database, and neither \`/forget-me\` nor the console can reach it anymore. Run **Clear memory** before removing Olisar if you want that server's data deleted.
 `,
   },

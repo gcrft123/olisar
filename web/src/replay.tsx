@@ -136,6 +136,8 @@ export function ReplayOverlay({ fresh, onClose }: { fresh: boolean; onClose: () 
     const st: { run: Run | null; latest: Latest | null } = await api.replayStatus()
     setRun(st.run)
     if (!st.run && st.latest) await toPlay(true)
+    // Deleted with the server's memory: back to the start sheet.
+    else if (!st.run) await load()
   }, halted ? 15000 : 1500, stage === 'remember')
 
   const [summary, setSummary] = useState<{ chapters: number; minutes: number } | null>(null)
