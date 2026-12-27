@@ -11,7 +11,6 @@ from discord.ext import commands
 from bot.replies import SAFE_MENTIONS
 from olisar import guild_approval
 from olisar.config import settings
-from olisar.gemini.client import get_gemini
 
 log = logging.getLogger("olisar.bot")
 
@@ -85,10 +84,6 @@ class OlisarBot(commands.Bot):
             log.info("loaded cog %s", ext)
         # Slash commands are synced per guild by the guilds cog on_ready (the guild
         # list isn't known until we've connected), which keeps multi-server in sync.
-
-    async def close(self) -> None:
-        await super().close()
-        await get_gemini().aclose()
 
     async def on_ready(self) -> None:
         log.info("Olisar is online as %s (id=%s)", self.user, self.user and self.user.id)

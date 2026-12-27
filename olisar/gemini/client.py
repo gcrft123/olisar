@@ -52,6 +52,10 @@ log = logging.getLogger("olisar.gemini")
 # briefly skip the failing one — rather than hammering an overloaded model.
 _TRANSIENT_5XX = {500, 502, 503, 504}
 _SERVER_ERROR_COOLDOWN = 15.0  # short skip of a model that just returned a 5xx
+# A model that kept a request waiting this long is skipped for COOLDOWN_SECONDS. One that ran
+# out a shorter timeout, like the 5 seconds a quick check allows, may only be a bit slow, and
+# replies use the same models.
+_LONG_WAIT = 15.0
 
 
 # How long an idle connection to Google is kept for the next request. The SDK's default is 15
@@ -365,13 +369,14 @@ class GeminiClient:
 
         ``timeout`` gives each model that many seconds to answer before it's treated like a
         5xx: briefly skipped, and the next model asked. Background work that would rather
-        have a lesser model's answer than wait out an overload passes it; None waits. The skip
-        is as long as after a 429: at 15 seconds, a slow model was asked again, and waited out
-        again, by nearly every reply.
+        have a lesser model's answer than wait out an overload passes it; None waits. After a
+        timeout of _LONG_WAIT or more the skip is as long as after a 429: at 15 seconds, a slow
+        model was asked again, and waited out again, by nearly every reply.
 
         ``hedge_after`` is for a reply someone is waiting on: when a model hasn't answered in
         that many seconds, the next one is asked as well, and whichever answers first is used.
         At most two are asked at once. The one overtaken is skipped like one that timed out.
+        If one says the request itself is wrong, the other can still answer it.
 
         On a billed key past its monthly budget (olisar.gemini.spend), this raises
         ``BudgetSpent`` if the operator chose to stop there, and otherwise answers on the
@@ -468,7 +473,11 @@ class GeminiClient:
                 # Google gave up on the request.
                 last_error = exc
                 log.warning("gemini %s; falling back to next model", exc)
-                _rest_overloaded(limiter, candidate, "a timeout", COOLDOWN_SECONDS)
+                long = (timeout or 0) >= _LONG_WAIT
+                _rest_overloaded(
+                    limiter, candidate, "a timeout",
+                    COOLDOWN_SECONDS if long else _SERVER_ERROR_COOLDOWN,
+                )
                 return None
             except genai_errors.APIError as exc:
                 code = getattr(exc, "code", None)
@@ -590,6 +599,7 @@ class GeminiClient:
 
         # Requests that have gone hedge_after seconds without an answer.
         overdue: set[asyncio.Task] = set()
+        rejected: BaseException | None = None  # one model's word that the request is wrong
         up = next_up()
         try:
             while up is not None or asked:
@@ -602,7 +612,7 @@ class GeminiClient:
                 )
                 if not done:
                     overdue |= waiting
-                    if len(asked) == 1:
+                    if len(asked) == 1 and rejected is None:
                         slow = next(iter(asked.values()))[0]
                         up = next_up()
                         if up is not None:
@@ -614,8 +624,9 @@ class GeminiClient:
                 answers = []
                 for task in [t for t in asked if t in done]:
                     name, probing = asked.pop(task)
-                    resp = task.result()  # raises when the request itself is wrong
-                    if resp is not None:
+                    if (exc := task.exception()) is not None:
+                        rejected = rejected or exc
+                    elif (resp := task.result()) is not None:
                         answers.append((name, probing, resp))
                 if answers:
                     for task, (name, _) in asked.items():
@@ -624,7 +635,10 @@ class GeminiClient:
                     for i, answer in enumerate(answers):
                         await settle(*answer, used=i == 0)
                     return answers[0][2]
-                if not asked.keys() - overdue:
+                if rejected is not None:
+                    if not asked:
+                        raise rejected
+                elif not asked.keys() - overdue:
                     up = next_up()  # nothing left but, at most, a model that's already slow
         finally:
             for task in asked:

@@ -304,11 +304,22 @@ class ChainWalkTests(unittest.IsolatedAsyncioTestCase):
     async def test_a_model_that_timed_out_isnt_asked_by_the_next_reply(self):
         """It used to be skipped for 15 seconds, so on most servers the next message waited
         out the same slow model again."""
+        from unittest.mock import patch
+
+        from olisar.gemini.rate_limiter import RateLimiter
+
+        limiter = RateLimiter()
+        with patch("olisar.gemini.client._LONG_WAIT", 0.05):
+            await self._walk({"stuck": SLOW, "alive": None}, limiter=limiter, timeout=0.05)
+        self.assertGreater(limiter.back_in("stuck"), 60)
+
+    async def test_a_quick_checks_timeout_rests_the_model_only_briefly(self):
+        """Replies use the same models, and 5 seconds is an ordinary wait for one."""
         from olisar.gemini.rate_limiter import RateLimiter
 
         limiter = RateLimiter()
         await self._walk({"stuck": SLOW, "alive": None}, limiter=limiter, timeout=0.05)
-        self.assertGreater(limiter.back_in("stuck"), 60)
+        self.assertTrue(0 < limiter.back_in("stuck") <= 15)
 
     async def test_a_slow_model_is_overtaken_by_the_next(self):
         from olisar.gemini.rate_limiter import RateLimiter
@@ -364,12 +375,23 @@ class ChainWalkTests(unittest.IsolatedAsyncioTestCase):
         served, _ = await self._walk({"only": 0.15}, hedge_after=0.05)
         self.assertEqual(served, "only")
 
-    async def test_a_wrong_request_still_raises_while_two_are_asked(self):
-        with self.assertRaises(_Err):
+    async def test_a_rejection_by_the_second_model_leaves_the_first_to_answer(self):
+        served, _ = await self._walk(
+            {"slow": 0.3, "rejects": _Err(400, "Role 'tool' is not supported.")},
+            hedge_after=0.05,
+        )
+        self.assertEqual(served, "slow")
+
+    async def test_a_wrong_request_still_raises_when_neither_answers(self):
+        with self.assertRaises(_Err) as raised:
             await self._walk(
-                {"slow": SLOW, "rejects": _Err(400, "Role 'tool' is not supported.")},
-                hedge_after=0.05,
+                {
+                    "slow": SLOW, "rejects": _Err(400, "Role 'tool' is not supported."),
+                    "never asked": None,
+                },
+                hedge_after=0.05, timeout=0.3,
             )
+        self.assertEqual(raised.exception.code, 400)
 
     async def test_a_reply_moves_on_from_a_model_that_doesnt_answer_in_time(self):
         """2026-11-09: Gemini 3.8 Flash took up to 6.5 minutes on each DM reply while 3.6
