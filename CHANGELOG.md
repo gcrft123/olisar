@@ -42,6 +42,10 @@ Trying this on a slow machine showed that a server got three minutes to start a 
 
 [d127215] — Moving a bot from a server on an older release to this computer no longer fails with a database error.
 
+[0757ddd] — Losing the connection partway through a move no longer leaves a second copy of the bot starting on the new server. When Olisar can't stop that copy, it says where to.
+
+[0757ddd] — A move that fails shows its log.
+
 ## [2.1] — 2026-11-11
 
 Six things said or did something other than what Olisar actually does. The worst was a security one: the install screen lets you leave an imported extension's capabilities unticked, and saving its code in the editor quietly granted them all back. A waiting server's history was still read and its images described on the operator's Gemini quota, and a few lines in the console and docs described behavior Olisar doesn't have. Separately, when Olisar wrote a reply as two lines, it arrived as one message with a line break in it instead of two messages. Welcome messages did the same with every break, because an extension had no way to send generated text as more than one message.
