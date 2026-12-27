@@ -32,6 +32,7 @@ from bot.client import INITIAL_COGS
 from bot.cogs import sdk_commands
 from bot.cogs.killswitch import KillSwitch
 from bot.cogs.sdk_commands import SdkCommands
+from bot.command_sync import CommandSync
 from olisar.db.models import Base, ExtensionPackage
 from olisar.extensions import bundle, command_names, user_registry
 
@@ -65,6 +66,7 @@ class RebuildTests(unittest.IsolatedAsyncioTestCase):
         self.bot = commands.Bot(command_prefix="!", intents=discord.Intents.none())
         self.killswitch = KillSwitch(self.bot)
         await self.bot.add_cog(self.killswitch)
+        self.bot.command_sync = CommandSync(self.bot)
         self.cog = SdkCommands(self.bot)
 
     async def rebuild(self, specs: list[tuple[str, dict]]) -> None:

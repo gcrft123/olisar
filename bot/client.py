@@ -8,6 +8,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
+from bot.command_sync import CommandSync
 from bot.replies import SAFE_MENTIONS
 from olisar import guild_approval
 from olisar.config import settings
@@ -28,11 +29,12 @@ INITIAL_COGS = [
     "bot.cogs.events",
     "bot.cogs.proactive",
     "bot.cogs.reminders",
-    "bot.cogs.sdk_commands",
     "bot.cogs.sdk_events",  # dispatches gateway events (member join, …) to SDK extensions
     "bot.cogs.killswitch",  # /killswitch — instantly disable an extension in a guild
     "bot.cogs.moderation",  # syncs + enforces the global ban list from the registry
     "bot.cogs.canary",  # daily tool round-trip self-test — see olisar/gemini/canary.py
+    # Last: it adds the extensions' commands as it loads, after every cog's own are in.
+    "bot.cogs.sdk_commands",
 ]
 
 
@@ -75,6 +77,7 @@ class OlisarBot(commands.Bot):
             # Nothing the bot sends pings @everyone, @here or a role unless that send says so.
             allowed_mentions=SAFE_MENTIONS,
         )
+        self.command_sync = CommandSync(self)
 
     async def setup_hook(self) -> None:
         # Before any cog's on_ready: which servers wait for the operator's approval.

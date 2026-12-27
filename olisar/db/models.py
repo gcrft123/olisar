@@ -129,6 +129,8 @@ class Guild(Base):
     # found. NULL until the first sync after this column existed.
     roster_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     roster_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Digests of the slash commands last put up here (bot/command_sync.py). NULL until then.
+    commands_synced: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
     config: Mapped["GuildConfig"] = relationship(back_populates="guild", uselist=False)
     persona: Mapped["Persona"] = relationship(back_populates="guild", uselist=False)
