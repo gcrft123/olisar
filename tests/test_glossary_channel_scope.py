@@ -29,7 +29,6 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from olisar.db.models import (
-    Base,
     ChannelAllowlist,
     ChannelMode,
     Guild,
@@ -40,6 +39,7 @@ from olisar.db.models import (
 )
 from olisar.memory import facts, maintenance, retriever
 from olisar.pipeline import channel_task_prompt
+from tests.schema import create_tables
 
 GUILD = 1001
 PUBLIC = 3003
@@ -56,8 +56,7 @@ class _Db(unittest.IsolatedAsyncioTestCase):
         self._tmp = tempfile.TemporaryDirectory()
         path = Path(self._tmp.name) / "test.db"
         self.engine = create_async_engine(f"sqlite+aiosqlite:///{path}")
-        async with self.engine.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
+        await create_tables(self.engine)
         self.Session = async_sessionmaker(self.engine, expire_on_commit=False)
         async with self.scope() as s:
             s.add(Guild(id=GUILD, name="Home"))

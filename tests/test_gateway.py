@@ -691,9 +691,12 @@ def _isolated_env(data_dir: str, **extra: str) -> dict[str, str]:
     return env
 
 
-def _workers() -> list[int]:
-    out = subprocess.run(["pgrep", "-f", "olisar.runtime --worker"], capture_output=True, text=True).stdout
-    return [int(p) for p in out.split()]
+def _workers(gateway: int | None = None) -> set[int]:
+    """The bot processes ``gateway`` started, or every one on this machine. Another test run or
+    a bot in use can start its own at any moment, so count only a gateway's."""
+    of = [] if gateway is None else ["-P", str(gateway)]
+    out = subprocess.run(["pgrep", *of, "-f", "olisar.runtime --worker"], capture_output=True, text=True).stdout
+    return {int(p) for p in out.split()}
 
 
 @unittest.skipIf(sys.platform == "win32", "uses pgrep and SIGKILL")
@@ -704,7 +707,6 @@ class RealProcessesTest(unittest.TestCase):
         port = _free_port()
         base = f"http://127.0.0.1:{port}"
         env = _isolated_env(tmp.name, OLISAR_LOCAL_TOKEN=SHELL_TOKEN)
-        before = set(_workers())
         gw = subprocess.Popen(
             [sys.executable, "-m", "olisar.runtime", "--gateway", "--port", str(port)],
             cwd=tmp.name, env=env,
@@ -728,7 +730,7 @@ class RealProcessesTest(unittest.TestCase):
         self.assertTrue(wait_for(lambda: all(
             p["state"] == "ready" for p in _get(base + "/api/bots")[1]["profiles"]
         )), "the second bot never came up")
-        mine = set(_workers()) - before
+        mine = _workers(gw.pid)
         self.assertEqual(len(mine), 2)
 
         # Without the shell's token, loopback alone reaches neither the gateway's routes nor a
@@ -754,7 +756,7 @@ class RealProcessesTest(unittest.TestCase):
         # Killed outright — no chance to clean up — its bots notice and leave.
         os.kill(gw.pid, signal.SIGKILL)
         gw.wait(10)
-        self.assertTrue(wait_for(lambda: not (set(_workers()) & mine), timeout=30), "bots outlived the gateway")
+        self.assertTrue(wait_for(lambda: not (_workers() & mine), timeout=30), "bots outlived the gateway")
 
     def test_a_gateway_no_shell_started_signs_a_browser_in_with_its_own_token(self) -> None:
         """Run from source with no desktop shell, the gateway mints its own token, keeps it in a
@@ -808,7 +810,6 @@ class RealProcessesTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         port = _free_port()
         env = _isolated_env(tmp.name, OLISAR_PARENT_PIPE="1")
-        before = set(_workers())
         gw = subprocess.Popen(
             [sys.executable, "-m", "olisar.runtime", "--gateway", "--port", str(port)],
             cwd=tmp.name, env=env, stdin=subprocess.PIPE,
@@ -822,11 +823,11 @@ class RealProcessesTest(unittest.TestCase):
                     break
             except Exception:  # noqa: BLE001 — not up yet
                 time.sleep(0.5)
-        mine = set(_workers()) - before
+        mine = _workers(gw.pid)
         self.assertEqual(len(mine), 1)
         gw.stdin.close()
         self.assertEqual(gw.wait(40), 0)  # it waited for its bot, then left on its own
-        self.assertFalse(set(_workers()) & mine)
+        self.assertFalse(_workers() & mine)
 
 
 if __name__ == "__main__":

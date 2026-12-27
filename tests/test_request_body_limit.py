@@ -48,7 +48,7 @@ async def _chunks(data: bytes, step: int = 16 * KB):
 
 class BodyLimitTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
-        from scripts.init_db import create_schema
+        from tests.schema import create_schema
 
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

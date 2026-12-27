@@ -23,7 +23,7 @@ from olisar.db import engine
 
 class TunnelStatusTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
-        from scripts.init_db import create_schema
+        from tests.schema import create_schema
 
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)

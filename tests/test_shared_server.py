@@ -229,7 +229,7 @@ class SharedServerTests(unittest.IsolatedAsyncioTestCase):
 
     async def as_bot(self, name: str) -> None:
         """Make ``name`` the bot this process is, as a gateway worker would be."""
-        from scripts.init_db import create_schema
+        from tests.schema import create_schema
 
         path = self.dbs / f"{name}.db"
         engine.pin_database(str(path))

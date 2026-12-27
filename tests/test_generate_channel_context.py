@@ -29,7 +29,6 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from bot.cogs import sdk_events
 from olisar.context import CONTEXT_NOTE, TASK_HEADING
 from olisar.db.models import (
-    Base,
     ExtensionState,
     Guild,
     GuildChannelInfo,
@@ -42,6 +41,7 @@ from olisar.extensions import sdk_builtins
 from olisar.persona import SPLIT_MARKER
 from olisar.sandbox import engine
 from olisar.sandbox.capabilities import Invocation, PermissionError_, dispatch
+from tests.schema import create_tables
 
 GUILD, OTHER_GUILD = 1, 2
 WELCOME, THREAD, ELSEWHERE, EMPTY = 100, 101, 200, 102
@@ -78,8 +78,7 @@ class _Case(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.engine = create_async_engine(f"sqlite+aiosqlite:///{Path(self._tmp.name) / 't.db'}")
-        async with self.engine.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
+        await create_tables(self.engine)
         self.Session = async_sessionmaker(self.engine, expire_on_commit=False)
 
         @contextlib.asynccontextmanager

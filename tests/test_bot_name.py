@@ -25,10 +25,11 @@ from api.botinfo import bot_name
 from bot.cogs.slash import Slash, name_commands
 from olisar import discord_app, proactivity
 from olisar.context import build_contents, persona_name
-from olisar.db.models import Base, GuildConfig, Persona
+from olisar.db.models import GuildConfig, Persona
 from olisar.guild_setup import ensure_guild_defaults, name_trigger_for
 from olisar.messages import DEFAULT_COMMAND_MESSAGES
 from olisar.persona import DEFAULT_SYSTEM_PROMPT
+from tests.schema import create_tables
 
 GUILD = 7001
 BOT_ID = 99
@@ -38,8 +39,7 @@ class NewServerDefaultsTest(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.engine = create_async_engine(f"sqlite+aiosqlite:///{Path(self._tmp.name) / 't.db'}")
-        async with self.engine.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
+        await create_tables(self.engine)
         self.Session = async_sessionmaker(self.engine, expire_on_commit=False)
 
     async def asyncTearDown(self):

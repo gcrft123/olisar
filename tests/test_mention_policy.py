@@ -81,7 +81,7 @@ class _DB(unittest.IsolatedAsyncioTestCase):
         engine.pin_database(None)
 
     async def schema(self) -> None:
-        from scripts.init_db import create_schema
+        from tests.schema import create_schema
 
         await create_schema()
 
