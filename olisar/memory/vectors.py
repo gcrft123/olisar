@@ -9,16 +9,23 @@ Each vector is filed under its parent row's ``guild_id`` (0 for DMs, as in the p
 tables), a vec0 partition key, and KNN searches only the guilds it's given. KNN is a
 brute-force scan, so one server's reply no longer reads every server's vectors, and the
 top k are that server's own rather than whatever of it survived a global top k.
+
+Message vectors, the one table that grows with every message, also have a short code each
+(``message_code``). A big server's search scans the codes, a twelfth of the bytes, and then
+measures the exact distance to the few hundred closest: see ``_knn_by_code``.
 """
 
 from __future__ import annotations
 
 import heapq
 import logging
+import math
 import re
 import sqlite3
+import struct
 import time
 from collections.abc import Iterable, Sequence
+from weakref import WeakKeyDictionary, WeakSet
 
 import sqlite_vec
 from sqlalchemy import text
@@ -43,6 +50,33 @@ CHUNK_SIZE = 128
 # Parent rows copied per transaction when a vector table is rebuilt partitioned.
 _REBUILD_BATCH = 1000
 
+# The short code of every message vector: its first CODE_DIM numbers, one byte each, in a
+# vec0 table of its own, beside a byte-per-number copy of the whole vector (``full``, an
+# ordinary row, so reading one back doesn't walk a chunk). gemini-embedding-001 is trained
+# so that a prefix of the vector is itself a coarser embedding of the text.
+CODE_TABLE = "message_code"
+CODED_TABLE = "message_embedding"
+CODE_DIM = 256
+_CODE_CHUNK = 1024
+_CODE = f"vec_quantize_int8(vec_normalize(vec_slice({{0}}, 0, {CODE_DIM})), 'unit')"
+# Doubled first: a byte covers -1 to 1, a unit vector's 768 numbers are nearly all within
+# 0.1 of zero, and the rounding otherwise shuffles close matches. The few past 0.5 clamp.
+_FULL = "vec_quantize_int8(vec_add({0}, {0}), 'unit')"
+
+# Chunks of vectors given codes per transaction at startup.
+_CODE_BATCH = 16
+
+# Up to this many vectors in a server, an exact scan takes a few milliseconds and codes
+# would save nothing.
+EXACT_UP_TO = 8_000
+# Rows a scan of the codes has to turn up for the true nearest to be among them, how many it
+# aims for (too few costs another scan, too many only a longer sort) and the most it may
+# return (vec0 allows 4096).
+_ENOUGH = 1_000
+_AIM = 2_800
+_MAX_HITS = 4_000
+_MAX_SCANS = 8
+
 
 def _vec0_ddl(name: str, dim: int) -> str:
     return (
@@ -55,6 +89,40 @@ async def create_vector_tables(conn: AsyncConnection, dim: int) -> None:
     """Create all vec0 virtual tables (idempotent). Call inside engine.begin()."""
     for name in VECTOR_TABLES:
         await conn.exec_driver_sql(_vec0_ddl(name, dim))
+    # The width the vectors have, which for an older table needn't be ``dim``.
+    ddl = (
+        await conn.exec_driver_sql(
+            f"SELECT sql FROM sqlite_master WHERE name = '{CODED_TABLE}'"
+        )
+    ).scalar_one()
+    if _dim_of(ddl) > CODE_DIM:
+        await conn.exec_driver_sql(
+            f"CREATE VIRTUAL TABLE IF NOT EXISTS {CODE_TABLE} USING vec0("
+            f"guild_id integer partition key, code int8[{CODE_DIM}], +full blob, "
+            f"chunk_size={_CODE_CHUNK})"
+        )
+
+
+def _dim_of(ddl: str) -> int:
+    return int(re.search(r"float\[(\d+)\]", ddl).group(1))
+
+
+def _connect(path: str) -> sqlite3.Connection:
+    """A connection of our own for startup work in explicit transactions, with a larger page
+    cache: vec0 reads a vector by walking its chunk's blob, which thrashes the default 2 MB
+    cache."""
+    con = sqlite3.connect(path, isolation_level=None)
+    try:
+        con.enable_load_extension(True)
+        sqlite_vec.load(con)
+        con.enable_load_extension(False)
+        con.execute("PRAGMA busy_timeout=5000")
+        con.execute("PRAGMA journal_size_limit=67108864")
+        con.execute("PRAGMA cache_size=-65536")
+    except BaseException:
+        con.close()
+        raise
+    return con
 
 
 def partition_vector_tables(path: str, *, batch: int = _REBUILD_BATCH) -> None:
@@ -67,17 +135,9 @@ def partition_vector_tables(path: str, *, batch: int = _REBUILD_BATCH) -> None:
     untouched, so a copy cut short anywhere is picked up where it stopped on the next start,
     and the table is always one or the other. Vectors whose row is gone aren't carried over.
 
-    Runs on its own connection (in a thread, from create_schema) for the explicit
-    transactions, with a larger page cache: vec0 reads a vector by walking its chunk's blob,
-    which thrashes the default 2 MB cache."""
-    con = sqlite3.connect(path, isolation_level=None)
+    Runs on its own connection (in a thread, from create_schema)."""
+    con = _connect(path)
     try:
-        con.enable_load_extension(True)
-        sqlite_vec.load(con)
-        con.enable_load_extension(False)
-        con.execute("PRAGMA busy_timeout=5000")
-        con.execute("PRAGMA journal_size_limit=67108864")
-        con.execute("PRAGMA cache_size=-65536")
         for name, parent in VECTOR_TABLES.items():
             _partition(con, name, parent, batch)
     finally:
@@ -88,7 +148,7 @@ def _partition(con: sqlite3.Connection, name: str, parent: str, batch: int) -> N
     row = con.execute("SELECT sql FROM sqlite_master WHERE name = ?", (name,)).fetchone()
     if row is None or "partition key" in row[0]:
         return
-    dim = int(re.search(r"float\[(\d+)\]", row[0]).group(1))
+    dim = _dim_of(row[0])
     rebuild = f"{name}_rebuild"
     con.execute(_vec0_ddl(rebuild, dim))
     done = con.execute(f"SELECT max(rowid) FROM {rebuild}").fetchone()[0] or 0
@@ -139,6 +199,84 @@ def _partition(con: sqlite3.Connection, name: str, parent: str, batch: int) -> N
     )
 
 
+def sync_message_codes(path: str) -> int:
+    """Give every message vector a code and drop codes whose vector is gone, at startup.
+    Returns how many codes were added.
+
+    Codes are written and deleted together with their vectors, so this finds work only in a
+    database from before codes existed, or one an older version has run on since. It reads
+    vectors a whole chunk at a time from vec0's own storage (a lookup by rowid walks the
+    chunk again for each vector, twice as slow overall) and commits every few chunks, so a
+    start that's cut short resumes. Runs on its own connection, in a thread."""
+    con = _connect(path)
+    try:
+        row = con.execute("SELECT sql FROM sqlite_master WHERE name = ?", (CODED_TABLE,)).fetchone()
+        coded = con.execute("SELECT 1 FROM sqlite_master WHERE name = ?", (CODE_TABLE,)).fetchone()
+        if row is None or coded is None:
+            return 0
+        width = _dim_of(row[0]) * 4
+        stale = con.execute(
+            f"SELECT rowid FROM {CODE_TABLE}_rowids EXCEPT SELECT rowid FROM {CODED_TABLE}_rowids"
+        ).fetchall()
+        if stale:
+            con.execute("BEGIN IMMEDIATE")
+            con.executemany(f"DELETE FROM {CODE_TABLE} WHERE rowid = ?", stale)
+            con.execute("COMMIT")
+        missing = {
+            r[0] for r in con.execute(
+                f"SELECT rowid FROM {CODED_TABLE}_rowids "
+                f"EXCEPT SELECT rowid FROM {CODE_TABLE}_rowids"
+            )
+        }
+        if not missing:
+            return 0
+        started = time.monotonic()
+        log.info("adding search codes for %d message vectors", len(missing))
+        chunks = [r[0] for r in con.execute(f"SELECT chunk_id FROM {CODED_TABLE}_chunks")]
+        added = 0
+        for i in range(0, len(chunks), _CODE_BATCH):
+            con.execute("BEGIN IMMEDIATE")
+            try:
+                for chunk in chunks[i : i + _CODE_BATCH]:
+                    codes = _codes_of_chunk(con, chunk, width, missing)
+                    con.executemany(
+                        f"INSERT INTO {CODE_TABLE}(rowid, guild_id, code, full) "
+                        f"VALUES (?1, ?2, {_CODE.format('?3')}, {_FULL.format('?3')})",
+                        codes,
+                    )
+                    added += len(codes)
+                con.execute("COMMIT")
+            except BaseException:
+                con.execute("ROLLBACK")
+                raise
+        log.info("added %d search codes in %.1f s", added, time.monotonic() - started)
+        return added
+    finally:
+        con.close()
+
+
+def _codes_of_chunk(
+    con: sqlite3.Connection, chunk: int, width: int, wanted: set[int]
+) -> list[tuple[int, int, bytes]]:
+    """``(rowid, guild_id, vector)`` for the ``wanted`` vectors in one vec0 chunk: a bitmap
+    of the slots in use, the slots' rowids as 64-bit integers, and the vectors end to end."""
+    row = con.execute(
+        f"SELECT c.partition00, c.size, c.validity, c.rowids, v.vectors "
+        f"FROM {CODED_TABLE}_chunks c "
+        f"JOIN {CODED_TABLE}_vector_chunks00 v ON v.rowid = c.chunk_id WHERE c.chunk_id = ?",
+        (chunk,),
+    ).fetchone()
+    if row is None:
+        return []
+    guild_id, size, used, rowids, vectors = row
+    ids = struct.unpack(f"<{size}q", rowids)
+    return [
+        (ids[slot], guild_id, vectors[slot * width : (slot + 1) * width])
+        for slot in range(size)
+        if used[slot // 8] >> (slot % 8) & 1 and ids[slot] in wanted
+    ]
+
+
 # Full-text keyword index over the server-wide search corpus (search_message).
 # External-content FTS5 (stores only the inverted index, not a second copy of the
 # text) kept in lockstep with the table by triggers. The AFTER DELETE trigger uses
@@ -167,11 +305,13 @@ async def create_fts_tables(conn: AsyncConnection) -> None:
     the search_message table exists."""
     for stmt in _FTS_DDL:
         await conn.exec_driver_sql(stmt)
-    # One-time catch-up: index rows inserted before the triggers existed.
+    # One-time catch-up: index rows inserted before the triggers existed. What's indexed is
+    # read from the index's own docsize table: the FTS table keeps no content, so selecting
+    # its rowids reads search_message's and every row looks indexed already.
     await conn.exec_driver_sql(
         "INSERT INTO search_message_fts(rowid, content) "
         "SELECT id, content FROM search_message "
-        "WHERE id NOT IN (SELECT rowid FROM search_message_fts)"
+        "WHERE id NOT IN (SELECT id FROM search_message_fts_docsize)"
     )
 
 
@@ -183,22 +323,43 @@ def serialize(vector: Sequence[float]) -> bytes:
 async def upsert_embedding(
     session: AsyncSession, table: str, rowid: int, vector: Sequence[float]
 ) -> None:
-    """Insert/replace one embedding row, keyed to the parent's primary key and filed under
-    the parent row's guild, which is read from the row itself (so it must be flushed).
+    """``upsert_embeddings`` for one row."""
+    await upsert_embeddings(session, table, [(rowid, vector)])
+
+
+async def upsert_embeddings(
+    session: AsyncSession, table: str, rows: Sequence[tuple[int, Sequence[float]]]
+) -> None:
+    """Insert/replace embeddings given as ``(rowid, vector)``, each keyed to its parent's
+    primary key and filed under the parent row's guild, which is read from the row itself (so
+    it must be flushed). A rowid whose parent is gone is skipped.
 
     Delete, then insert: a vec0 table ignores ``OR REPLACE`` and answers a second vector for
     the same rowid with ``UNIQUE constraint failed``. A row whose text changed after it was
     embedded (an edited memory) could then never be embedded again, and the background pass
     paid for the same batch of embeddings every 20 seconds, failing each time."""
     assert table in VECTOR_TABLES, f"unknown vector table {table!r}"
-    await session.execute(text(f"DELETE FROM {table} WHERE rowid = :rowid"), {"rowid": rowid})
+    if not rows:
+        return
+    await delete_embedding(session, table, *(rowid for rowid, _ in rows))
+    params = [{"rowid": int(rowid), "emb": serialize(vector)} for rowid, vector in rows]
+    parent = VECTOR_TABLES[table]
     await session.execute(
         text(
             f"INSERT INTO {table}(rowid, guild_id, embedding) "
-            f"SELECT id, guild_id, :emb FROM {VECTOR_TABLES[table]} WHERE id = :rowid"
+            f"SELECT id, guild_id, :emb FROM {parent} WHERE id = :rowid"
         ),
-        {"rowid": rowid, "emb": serialize(vector)},
+        params,
     )
+    if table == CODED_TABLE and await _has_codes(session):
+        await session.execute(
+            text(
+                f"INSERT INTO {CODE_TABLE}(rowid, guild_id, code, full) "
+                f"SELECT id, guild_id, {_CODE.format(':emb')}, {_FULL.format(':emb')} "
+                f"FROM {parent} WHERE id = :rowid"
+            ),
+            params,
+        )
 
 
 async def delete_embedding(session: AsyncSession, table: str, *rowids: int) -> None:
@@ -208,10 +369,28 @@ async def delete_embedding(session: AsyncSession, table: str, *rowids: int) -> N
     assert table in VECTOR_TABLES, f"unknown vector table {table!r}"
     if not rowids:
         return
-    await session.execute(
-        text(f"DELETE FROM {table} WHERE rowid = :rowid"),
-        [{"rowid": int(r)} for r in rowids],
+    params = [{"rowid": int(r)} for r in rowids]
+    await session.execute(text(f"DELETE FROM {table} WHERE rowid = :rowid"), params)
+    if table == CODED_TABLE and await _has_codes(session):
+        await session.execute(text(f"DELETE FROM {CODE_TABLE} WHERE rowid = :rowid"), params)
+
+
+# Databases seen to have the code table, by engine. It's made at startup and never dropped.
+_coded: WeakSet = WeakSet()
+
+
+async def _has_codes(session: AsyncSession) -> bool:
+    """Whether this database keeps codes: not when its vectors are too short to need them,
+    or when no startup of this version has run on it yet."""
+    engine = session.get_bind().engine
+    if engine in _coded:
+        return True
+    found = await session.scalar(
+        text("SELECT 1 FROM sqlite_master WHERE name = :name"), {"name": CODE_TABLE}
     )
+    if found:
+        _coded.add(engine)
+    return bool(found)
 
 
 async def knn(
@@ -224,17 +403,112 @@ async def knn(
 ) -> list[tuple[int, float]]:
     """Return the ``k`` rows filed under ``guild_ids`` (0 is DMs) nearest the query, as
     ``(rowid, distance)``, closest first. Each guild is searched on its own and the results
-    merged: given several partitions at once, vec0 applies ``k`` to each of them."""
+    merged: given several partitions at once, vec0 applies ``k`` to each of them.
+
+    Exact, except in a server with more than ``EXACT_UP_TO`` message vectors, where a row
+    near the end of the list can be missed (see ``_knn_by_code``). Distances are always
+    exact."""
     assert table in VECTOR_TABLES, f"unknown vector table {table!r}"
     q = serialize(query_vector)
     hits: list[tuple[int, float]] = []
     for guild_id in dict.fromkeys(int(g) for g in guild_ids):
-        result = await session.execute(
-            text(
-                f"SELECT rowid, distance FROM {table} "
-                "WHERE embedding MATCH :q AND guild_id = :g ORDER BY distance LIMIT :k"
-            ),
-            {"q": q, "g": guild_id, "k": k},
-        )
-        hits.extend((int(row[0]), float(row[1])) for row in result.all())
+        found = None
+        if table == CODED_TABLE and k * 4 <= _ENOUGH and await _is_big(session, guild_id):
+            found = await _knn_by_code(session, q, k, guild_id)
+        if found is None:
+            result = await session.execute(
+                text(
+                    f"SELECT rowid, distance FROM {table} "
+                    "WHERE embedding MATCH :q AND guild_id = :g ORDER BY distance LIMIT :k"
+                ),
+                {"q": q, "g": guild_id, "k": k},
+            )
+            found = [(int(row[0]), float(row[1])) for row in result.all()]
+        hits.extend(found)
     return heapq.nsmallest(k, hits, key=lambda hit: hit[1])
+
+
+async def _is_big(session: AsyncSession, guild_id: int) -> bool:
+    """Whether a guild has more message vectors than an exact scan is quick for, going by
+    how many chunks of codes it fills. One that's been searched by code already is."""
+    if guild_id in _reach.get(session.get_bind().engine, {}):
+        return True
+    if not await _has_codes(session):
+        return False
+    nth = await session.scalar(
+        text(f"SELECT 1 FROM {CODE_TABLE}_chunks WHERE partition00 = :g LIMIT 1 OFFSET :full"),
+        {"g": guild_id, "full": EXACT_UP_TO // _CODE_CHUNK},
+    )
+    return nth is not None
+
+
+# How far from a query the scan of a guild's codes last had to look, by engine and guild.
+_reach: WeakKeyDictionary = WeakKeyDictionary()
+
+
+async def _knn_by_code(
+    session: AsyncSession, q: bytes, k: int, guild_id: int
+) -> list[tuple[int, float]] | None:
+    """The ``k`` nearest message vectors of a big guild: scan the codes, compare the full
+    byte copies of the few thousand closest, then measure the best of those exactly. None
+    when the scans don't settle, and the caller searches exactly.
+
+    vec0 sorts out the top k in time proportional to k for every row it scans, so asking for
+    1,000 of 350,000 takes longer than an exact search. Rows past a distance limit skip that
+    sort, which makes the scan 15 ms. The limit that lets through enough rows varies by
+    query, so each scan starts from the guild's last one and widens until it has enough."""
+    engine = session.get_bind().engine
+    reaches = _reach.setdefault(engine, {})
+    code, full = (
+        await session.execute(
+            text(f"SELECT {_CODE.format(':q')}, {_FULL.format(':q')}"), {"q": q}
+        )
+    ).one()
+    reach = reaches.get(guild_id)
+    if reach is None:
+        first = (
+            await session.execute(
+                text(
+                    f"SELECT distance FROM {CODE_TABLE} WHERE code MATCH vec_int8(:code) "
+                    "AND guild_id = :g ORDER BY distance LIMIT 64"
+                ),
+                {"code": code, "g": guild_id},
+            )
+        ).all()
+        if not first:
+            return None
+        reach = max(float(first[-1][0]), 1.0) * 1.08
+    # CROSS JOIN keeps the short list as the outer loop of both comparisons. The outer join
+    # returns the number of hits even when there were too few to compare.
+    search = text(
+        "WITH hits AS MATERIALIZED ("
+        f"SELECT rowid AS id FROM {CODE_TABLE} WHERE code MATCH vec_int8(:code) "
+        f"AND guild_id = :g AND k = {_MAX_HITS} AND distance < :reach), "
+        # In id order, so the full copies are read front to back (the LIMIT is what keeps
+        # SQLite from dropping the sort).
+        f"sorted AS MATERIALIZED (SELECT id FROM hits ORDER BY id LIMIT {_MAX_HITS}), "
+        "near AS MATERIALIZED ("
+        f"SELECT sorted.id FROM sorted CROSS JOIN {CODE_TABLE}_auxiliary f ON f.rowid = sorted.id "
+        "WHERE (SELECT count(*) FROM hits) >= :enough "
+        "ORDER BY vec_distance_l2(vec_int8(f.value00), vec_int8(:full)) LIMIT :m), "
+        "best AS MATERIALIZED ("
+        "SELECT v.rowid AS id, vec_distance_l2(v.embedding, :q) AS distance FROM near "
+        f"CROSS JOIN {CODED_TABLE} v ON v.rowid = near.id ORDER BY distance LIMIT :k) "
+        "SELECT (SELECT count(*) FROM hits), best.id, best.distance "
+        "FROM (SELECT 1) LEFT JOIN best ORDER BY best.distance"
+    )
+    params = {"code": code, "g": guild_id, "full": full, "q": q, "m": k + 25, "k": k}
+    for _ in range(_MAX_SCANS):
+        rows = (
+            await session.execute(search, {**params, "reach": reach, "enough": _ENOUGH})
+        ).all()
+        found = int(rows[0][0])
+        # Hits multiply by about 1.5 for every 1% of reach, so step by the logarithm of how
+        # far off the aim this was, and by no more than 12% at once.
+        step = 0.017 * math.log2(_AIM / max(1, found))
+        reach *= 1.0 + max(-0.04, min(0.12, step))
+        if found >= _ENOUGH:
+            reaches[guild_id] = reach
+            return [(int(r[1]), float(r[2])) for r in rows if r[1] is not None]
+    reaches.pop(guild_id, None)
+    return None

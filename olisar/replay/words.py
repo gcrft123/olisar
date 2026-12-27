@@ -4,6 +4,7 @@ a server's own word, and the rules a line Olisar says has to pass before it's sh
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 
 # Never quoted, never a pick. Kept short and blunt on purpose: the model checks after it
 # catch what a list can't, and this catches what a model might wave through.
@@ -60,18 +61,44 @@ _MARKUP = re.compile(
 
 
 def strip_markup(text: str) -> str:
-    return _MARKUP.sub(" ", text or "")
+    text = text or ""
+    # Every kind of markup has one of these in it, and most messages have none.
+    if "[" not in text and "<" not in text and "://" not in text:
+        return text
+    return _MARKUP.sub(" ", text)
 
 
 def tokens(text: str) -> list[str]:
-    return [w.lower().replace("’", "'") for w in _WORD.findall(text or "")]
+    text = text or ""
+    if text.isascii():   # lowercasing first splits the same way, and does it once
+        return _WORD.findall(text.lower())
+    return [w.lower().replace("’", "'") for w in _WORD.findall(text)]
 
 
 def says(text: str, phrase_tokens: list[str]) -> bool:
     """Whether a message's own words, markup aside, include the phrase."""
+    if not phrase_tokens:
+        return False
     words = tokens(strip_markup(text))
-    n = len(phrase_tokens)
-    return n > 0 and any(words[i:i + n] == phrase_tokens for i in range(len(words) - n + 1))
+    if len(phrase_tokens) == 1:
+        return phrase_tokens[0] in words
+    return f" {' '.join(phrase_tokens)} " in f" {' '.join(words)} "   # no word has a space in it
+
+
+def saying(phrase: str) -> Callable[[str], bool]:
+    """``says`` for one phrase over many messages. In a plain message (no markup, only ASCII)
+    the phrase standing on its own settles it, which one search finds; only a message where
+    it doesn't is split into words to be sure."""
+    wanted = tokens(phrase)
+    alone = re.compile(r"(?<![\w'])" + re.escape(" ".join(wanted)) + r"(?![\w'])")
+
+    def said(text: str) -> bool:
+        plain = text and text.isascii() and "[" not in text and "<" not in text and "://" not in text
+        if wanted and plain and alone.search(text.lower()):
+            return True
+        return says(text, wanted)
+
+    return said
 
 
 def is_filler(phrase: str) -> bool:

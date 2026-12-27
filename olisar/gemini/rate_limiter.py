@@ -326,6 +326,13 @@ class RateLimiter:
         self._cooldown_until[model] = time.monotonic() + seconds
         log.info("model %s parked for %.0fs after %s", model, seconds, reason)
 
+    def spare(self, model: str, share: float = 0.5) -> int:
+        """How many more requests background work can send ``model`` this minute while leaving
+        the rest of the minute's limit for replies. 0 when it can't take one now."""
+        if self.state(model) != "ok":
+            return 0
+        return max(0, int(rpm_for(model, self.paid) * share) - len(self._calls[model]))
+
     async def acquire(
         self, model: str, n: int = 1, *, max_wait: float | None = None, spare: int = 0
     ) -> None:

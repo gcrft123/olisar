@@ -23,6 +23,7 @@ api/routers/replay.py.
 
 from __future__ import annotations
 
+import json
 import math
 import statistics
 from datetime import datetime
@@ -41,12 +42,12 @@ from olisar.replay.llm import chain_for
 from olisar.replay.scope import aware, build_scope
 from olisar.replay.stats import MIN_DAYS, MIN_MESSAGES, iso
 
-# The search backfill's pace (bot/cogs/search_index.py): 4 channels a tick, a 100-message
-# page each, every 40 seconds.
-INDEX_PER_MINUTE = 4 * 100 * 60 / 40
-INDEX_PER_CHANNEL_MINUTE = 100 * 60 / 40
+# The search backfill's pace (bot/cogs/search_index.py): 4 channels a tick, ten 100-message
+# pages each, every 40 seconds.
+INDEX_PER_MINUTE = 4 * 10 * 100 * 60 / 40
 # A replay may take at most this share of what's left of today's allowance on a chain.
 ALLOWANCE_SHARE = 0.5
+LENGTH_LOOKUPS = 4000   # messages looked at to estimate a message's length
 
 
 def plan(messages: int) -> dict:
@@ -139,18 +140,41 @@ def indexing(rows, counts: dict[int, int], now: datetime) -> dict | None:
     }
 
 
+async def _typical_length(session, scope, count: int) -> float | None:
+    """How long a message is on average, which only the price estimate uses. The counts come
+    from an index, but a length means opening the message, so on a big index it's measured on
+    messages evenly spaced through it, and on all of them only if too few were this server's."""
+    where, values = scope.raw()
+    conn = await session.connection()
+    if count > LENGTH_LOOKUPS:
+        lo = await session.scalar(select(func.min(SearchMessage.id)))
+        hi = await session.scalar(select(func.max(SearchMessage.id)))
+        spaced = json.dumps(list(range(lo, hi + 1, max(1, (hi - lo) // LENGTH_LOOKUPS))))
+        average, n = (await conn.exec_driver_sql(
+            "SELECT avg(length(m.content)), count(*) FROM json_each(?) j "
+            f"CROSS JOIN search_message m ON m.id = j.value WHERE {where}", (spaced, *values),
+        )).one()
+        if n >= 200:
+            return average
+    return (await conn.exec_driver_sql(
+        f"SELECT avg(length(content)) FROM search_message WHERE {where}", tuple(values)
+    )).scalar_one()
+
+
 async def check(guild_id: int, *, now: datetime, bots: set[int] | None = None) -> dict:
     async with session_scope() as session:
         scope = await build_scope(session, guild_id, now=now, bots=bots)
-        count, channels, first, last, avg_chars = (
+        sizes = (
             await session.execute(
                 select(
-                    func.count(), func.count(func.distinct(SearchMessage.channel_id)),
-                    func.min(SearchMessage.created_at), func.max(SearchMessage.created_at),
-                    func.avg(func.length(SearchMessage.content)),
-                ).where(*scope.where())
+                    func.count(), func.min(SearchMessage.created_at), func.max(SearchMessage.created_at),
+                ).where(*scope.where()).group_by(SearchMessage.channel_id)
             )
-        ).one()
+        ).all()
+        count = sum(n for n, _, _ in sizes)
+        first = min((lo for _, lo, _ in sizes), default=None)
+        last = max((hi for _, _, hi in sizes), default=None)
+        avg_chars = await _typical_length(session, scope, count)
         per_channel = dict(
             (await session.execute(
                 select(SearchMessage.channel_id, func.count())
@@ -159,7 +183,6 @@ async def check(guild_id: int, *, now: datetime, bots: set[int] | None = None) -
         )
         rows = (await session.scalars(select(GuildChannelInfo).where(GuildChannelInfo.guild_id == guild_id))).all()
         guild_model = await session.scalar(select(GuildConfig.default_model).where(GuildConfig.guild_id == guild_id))
-    count = int(count or 0)
     first, last = aware(first), aware(last)
     idx = indexing(rows, {int(k): int(v) for k, v in per_channel.items()}, now)
     calls = plan(count)
@@ -200,7 +223,7 @@ async def check(guild_id: int, *, now: datetime, bots: set[int] | None = None) -
     return {
         "state": state,
         "messages": count,
-        "channels": int(channels or 0),
+        "channels": len(sizes),
         "first": iso(first),
         "indexing": idx,
         "cost": cost,

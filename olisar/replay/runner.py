@@ -18,11 +18,10 @@ How a run stops partway:
 from __future__ import annotations
 
 import asyncio
-import copy
 import logging
 import time
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 from sqlalchemy import select
 
@@ -76,17 +75,12 @@ class Context:
     async def keep(self) -> None:
         """Persist the state: everything found so far survives a stop from here on."""
         self.report["people"] = self.people.seen
-        await store.save(self.run_id, state=_copy(self.state), progress=dict(self.progress))
+        await store.save(self.run_id, state=self.state, progress=dict(self.progress))
 
     async def tallied(self) -> stats.Tally:
         if self.tally is None:
             self.tally = await stats.gather(self.scope)
         return self.tally
-
-
-def _copy(state: dict) -> dict:
-    """A fresh object for SQLAlchemy to see as changed."""
-    return copy.deepcopy(state)
 
 
 # ── The steps ──
@@ -228,7 +222,7 @@ async def _load(run_id: int, roster: Roster, client, now: datetime) -> Context |
 
     async def spent(s: Spend) -> None:
         await store.add_spend(run_id, requests=s.requests, input_tokens=s.input_tokens, output_tokens=s.output_tokens, cost_usd=s.cost_usd)
-        await store.save(run_id, state=_copy(ctx.state))
+        await store.save(run_id, state=ctx.state)
 
     ctx.asker = Asker(state, guild_model=guild_model, save=spent, client=client)
     return ctx
@@ -259,23 +253,23 @@ async def advance(run_id: int, roster: Roster, *, client=None) -> str:
             await ctx.keep()
     except BudgetSpent:
         until = first_of_next_month(utcnow())
-        await store.save(run_id, status="paused", paused_until=until, pause_reason="budget", state=_copy(ctx.state))
+        await store.save(run_id, status="paused", paused_until=until, pause_reason="budget", state=ctx.state)
         log.info("replay %s: paused on the monthly budget until %s", run_id, until)
         return "paused"
     except RateLimitExceeded:
         until = next_reset()
-        await store.save(run_id, status="paused", paused_until=until, pause_reason="quota", state=_copy(ctx.state))
+        await store.save(run_id, status="paused", paused_until=until, pause_reason="quota", state=ctx.state)
         log.info("replay %s: paused on today's allowance until %s", run_id, until)
         return "paused"
     except asyncio.CancelledError:
-        await store.save(run_id, state=_copy(ctx.state))
+        await store.save(run_id, state=ctx.state)
         raise
     except NothingToReplay as exc:
-        await store.save(run_id, status="failed", error=str(exc), state=_copy(ctx.state))
+        await store.save(run_id, status="failed", error=str(exc), state=ctx.state)
         return "failed"
     except Exception as exc:  # noqa: BLE001 — any failure leaves the run for Try again
         log.exception("replay %s failed at %s", run_id, ctx.progress.get("phase"))
-        await store.save(run_id, status="failed", error=f"{type(exc).__name__}: {exc}"[:500], state=_copy(ctx.state))
+        await store.save(run_id, status="failed", error=f"{type(exc).__name__}: {exc}"[:500], state=ctx.state)
         return "failed"
     report = ctx.report
     report["people"] = ctx.people.seen
@@ -285,7 +279,7 @@ async def advance(run_id: int, roster: Roster, *, client=None) -> str:
         hidden = await hidden_users(session, ctx.guild_id, utcnow())
     report = store.redact(report, {str(u) for u in hidden}, resolve=False)
     await ctx.tell(force=True, phase=4, chapters=chapters(report))
-    await store.save(run_id, status="done", finished_at=utcnow(), report=_copy(report), state={"calls": {}}, step="done")
+    await store.save(run_id, status="done", finished_at=utcnow(), report=report, state={"calls": {}}, step="done")
     log.info("replay %s: done", run_id)
     return "done"
 

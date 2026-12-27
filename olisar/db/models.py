@@ -296,7 +296,7 @@ class ChannelContextItem(Base):
     author_name: Mapped[str] = mapped_column(String(128), default="")
     content: Mapped[str] = mapped_column(Text, default="")
     # Discord message id + timestamp, so the worker can order + de-dupe.
-    message_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    message_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -363,13 +363,25 @@ class Message(Base):
             "ix_message_unmined", "channel_id", "fact_mined", "author_is_bot", "created_at",
             sqlite_where=text("fact_mined = 0 AND author_is_bot = 0"),
         ),
+        # One member's newest in one server (their impression), and everything of theirs
+        # (export, forgetting). On author_id alone, SQLite read and sorted all they'd said.
+        Index("ix_message_author_guild_created", "author_id", "guild_id", "created_at"),
+        # What each background pass still has to do. A full index on the flag holds an entry
+        # for every message ever stored and is rewritten twice as each one is worked through;
+        # these hold only what's left.
+        Index("ix_message_unembedded", "embedded", sqlite_where=text("embedded = 0")),
+        Index(
+            "ix_message_unsummarized", "channel_id", "summarized", "created_at",
+            sqlite_where=text("summarized = 0"),
+        ),
+        Index("ix_message_to_mine", "fact_mined", sqlite_where=text("fact_mined = 0")),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)  # local PK (= vec rowid)
     guild_id: Mapped[int] = mapped_column(BigInteger, index=True)
     channel_id: Mapped[int] = mapped_column(BigInteger)
     message_id: Mapped[int] = mapped_column(BigInteger, unique=True, index=True)  # Discord id
-    author_id: Mapped[int] = mapped_column(BigInteger, index=True)
+    author_id: Mapped[int] = mapped_column(BigInteger)
     author_is_bot: Mapped[bool] = mapped_column(Boolean, default=False)
     # Display name as it read when the message was sent. Humans are named from their
     # profile and only fall back to this; its real job is bots, which have no profile.
@@ -382,11 +394,11 @@ class Message(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, index=True
     )
-    embedded: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    embedded: Mapped[bool] = mapped_column(Boolean, default=False)
     # Set once this message has been folded into a channel_summary (prune-eligible).
-    summarized: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    summarized: Mapped[bool] = mapped_column(Boolean, default=False)
     # Set once mined for guild glossary facts (independent of summarization).
-    fact_mined: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    fact_mined: Mapped[bool] = mapped_column(Boolean, default=False)
     # Only on Olisar's own replies: how it was reached ("mention" | "name" | "reply" | "dm" |
     # "proactive"). Such a row's reply_to_message_id is the message it answered. NULL on
     # everyone else's rows, and on Olisar's from before this was recorded.
@@ -416,11 +428,16 @@ class ChannelSummary(Base):
 
 class UserProfile(Base):
     __tablename__ = "user_profile"
-    __table_args__ = (UniqueConstraint("user_id", "guild_id", name="uq_user_per_guild"),)
+    __table_args__ = (
+        UniqueConstraint("user_id", "guild_id", name="uq_user_per_guild"),
+        # Whose impression is due, checked for every server every 20 seconds. Also serves
+        # lookups on guild_id alone.
+        Index("ix_user_profile_impression_due", "guild_id", "messages_since_persona"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     user_id: Mapped[int] = mapped_column(BigInteger, index=True)
-    guild_id: Mapped[int] = mapped_column(BigInteger, index=True)
+    guild_id: Mapped[int] = mapped_column(BigInteger)
     display_name: Mapped[str] = mapped_column(String(128), default="")
     # Resolved CDN URL, not a hash — same shape and same reason as Guild.icon: the
     # dashboard renders it directly and the bot is the only thing that can see it.
@@ -574,18 +591,39 @@ class SearchMessage(Base):
     """
 
     __tablename__ = "search_message"
+    __table_args__ = (
+        # One channel over time: the messages around one, a day of it, everything in it.
+        Index("ix_search_message_channel_history", "channel_id", "created_at"),
+        # The memory replay and the member portal read a server's whole index several ways,
+        # each answered in order by one of these, without a sort: every channel's messages
+        # counted, with when and by whom (all in the index, so none are opened), the server
+        # over time, and one member over time. All three serve lookups on guild_id alone.
+        Index("ix_search_message_channel_time", "guild_id", "channel_id", "created_at", "author_id"),
+        Index("ix_search_message_time", "guild_id", "created_at"),
+        Index("ix_search_message_author_time", "guild_id", "author_id", "created_at"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)  # = fts rowid
-    guild_id: Mapped[int] = mapped_column(BigInteger, index=True)
-    channel_id: Mapped[int] = mapped_column(BigInteger, index=True)
+    guild_id: Mapped[int] = mapped_column(BigInteger)
+    channel_id: Mapped[int] = mapped_column(BigInteger)
     channel_name: Mapped[str] = mapped_column(String(128), default="")
     message_id: Mapped[int] = mapped_column(BigInteger, unique=True, index=True)  # Discord id
-    author_id: Mapped[int] = mapped_column(BigInteger, index=True)
+    author_id: Mapped[int] = mapped_column(BigInteger)
     author_name: Mapped[str] = mapped_column(String(128), default="")
     content: Mapped[str] = mapped_column(Text, default="")
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=utcnow, index=True
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ImageBacklog(Base):
+    """A post from before Olisar was watching whose images are still to be described.
+    History is read much faster than images can be described, so the backfill notes these
+    with the page they were on and the search_index cog works through them. A row whose
+    message has left ``search_message`` is dropped."""
+
+    __tablename__ = "image_backlog"
+
+    message_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)  # Discord id
+    channel_id: Mapped[int] = mapped_column(BigInteger)
 
 
 # ─── Extensions ─────────────────────────────────────────────────────────────────

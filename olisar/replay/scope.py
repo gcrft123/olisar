@@ -25,10 +25,11 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Protocol
 
-from sqlalchemy import or_, select
+from sqlalchemy import false, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from olisar.db.models import GuildChannelInfo, MemoryOptOut, SearchMessage, UserProfile
+from olisar.replay.reading import marks
 
 
 @dataclass
@@ -96,12 +97,37 @@ class Scope:
     skip: set[int] = field(default_factory=set)   # authors left out: hidden people and bots
     hidden: set[int] = field(default_factory=set)
 
-    def where(self):
-        """The filter every query over ``search_message`` starts from."""
+    def where(self, channel_id: int | None = None):
+        """The filter every query over ``search_message`` starts from: every channel in scope,
+        or just the one given (nothing, if it isn't in scope). Use the second for one channel
+        rather than adding a condition to the first. SQLite plans without statistics here, and
+        given the list as well it can choose to read the whole server. For the same reason
+        the one-channel filter compares ``guild_id + 0``, which no index on the server can
+        answer, leaving the channel's own."""
+        guild = SearchMessage.guild_id == self.guild_id
+        if channel_id is None:
+            channels = SearchMessage.channel_id.in_(list(self.channels))
+        elif int(channel_id) in self.channels:
+            channels = SearchMessage.channel_id == int(channel_id)
+            guild = SearchMessage.guild_id + 0 == self.guild_id
+        else:
+            channels = false()
         return (
-            SearchMessage.guild_id == self.guild_id,
-            SearchMessage.channel_id.in_(list(self.channels)),
+            guild,
+            channels,
             SearchMessage.author_id.not_in(list(self.skip)),
+        )
+
+    def raw(self, channel_id: int | None = None) -> tuple[str, list[int]]:
+        """``where`` as SQL text and its values, for reads off the event loop (reading.py)."""
+        if channel_id is None:
+            channels = list(self.channels)
+        else:
+            channels = [int(channel_id)] if int(channel_id) in self.channels else []
+        one = "= ?" if len(channels) == 1 else "IN " + marks(channels)
+        return (
+            f"guild_id = ? AND channel_id {one} AND author_id NOT IN {marks(self.skip)}",
+            [self.guild_id, *channels, *self.skip],
         )
 
     def name(self, channel_id: int) -> str:

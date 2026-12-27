@@ -23,6 +23,7 @@ from olisar.memory.vectors import (
     create_fts_tables,
     create_vector_tables,
     partition_vector_tables,
+    sync_message_codes,
 )
 
 
@@ -82,6 +83,15 @@ def _add_missing_columns(sync_conn) -> None:
 # removes an index from a database that already has it.
 _SUPERSEDED_INDEXES = (
     "ix_message_channel_id",  # channel_id leads ix_message_channel_created
+    "ix_message_author_id",  # ix_message_author_guild_created
+    "ix_message_embedded",  # ix_message_unembedded, and so on: only the rows still to do
+    "ix_message_summarized",
+    "ix_message_fact_mined",
+    "ix_search_message_channel_id",  # ix_search_message_channel_history
+    "ix_search_message_guild_id",  # guild_id leads the other three
+    "ix_search_message_author_id",
+    "ix_search_message_created_at",
+    "ix_user_profile_guild_id",  # ix_user_profile_impression_due
 )
 
 
@@ -142,6 +152,7 @@ async def create_schema() -> None:
     # Vector tables from before they were partitioned by guild are rebuilt in committed
     # batches, which can't happen inside the transaction above.
     await asyncio.to_thread(partition_vector_tables, current_db_path())
+    await asyncio.to_thread(sync_message_codes, current_db_path())
 
 
 async def migrate_model_default() -> int:

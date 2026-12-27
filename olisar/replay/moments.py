@@ -114,7 +114,8 @@ async def _window(ctx, cand: dict) -> list:
         lo, hi = start - timedelta(hours=12), start + timedelta(days=1)
     else:
         lo, hi = _day_bounds(day, tz)
-    base = (*ctx.scope.where(), SearchMessage.created_at >= stats._naive(lo), SearchMessage.created_at < stats._naive(hi))
+    during = (SearchMessage.created_at >= stats._naive(lo), SearchMessage.created_at < stats._naive(hi))
+    base = (*ctx.scope.where(), *during)
     async with session_scope() as session:
         if cand["kind"] != "burst":
             top = (
@@ -125,7 +126,7 @@ async def _window(ctx, cand: dict) -> list:
             ).first()
             if top is None:
                 return []
-            base = (*base, SearchMessage.channel_id == top[0])
+            base = (*ctx.scope.where(top[0]), *during)
         rows = (await session.scalars(select(SearchMessage).where(*base).order_by(SearchMessage.created_at))).all()
     if len(rows) <= WINDOW:
         return list(rows)
