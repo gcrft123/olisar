@@ -338,6 +338,23 @@ async def _self_check() -> bool:
         return False
 
 
+async def _check_transpiler(app, server) -> None:
+    """Self-check the vendored TypeScript compiler, needed to author and import extensions.
+
+    Loading its 9 MB takes seconds on a small server and nothing at startup needs it, so it
+    runs once the backend is answering. Until then ``/api/health`` says ``null`` for it."""
+    from olisar.runtime import state
+    from olisar.sandbox import transpile
+
+    while not server.started:
+        await asyncio.sleep(0.05)
+    ok = await asyncio.to_thread(transpile.self_check)
+    if not ok:
+        log.error("transpile self-check FAILED — authoring/importing extensions won't work")
+    app.state.transpile_ok = ok
+    state.write(transpile_ok=ok)
+
+
 async def run(host: str, port: int) -> None:
     """Single-bot mode: serve the install's launch-default bot until SIGINT/SIGTERM."""
     from api import trust
@@ -439,12 +456,6 @@ async def serve_instance(
     if not sandbox_ok:
         log.error("extension sandbox self-check FAILED — SDK extensions (incl. built-ins) won't run")
 
-    from olisar.sandbox import transpile
-
-    transpile_ok = transpile.self_check()  # vendored TS compiler — needed to author/import
-    if not transpile_ok:
-        log.error("transpile self-check FAILED — authoring/importing extensions won't work")
-
     from olisar.extensions import signing
 
     signing_ok = signing.self_check()  # Ed25519 — needed to sign exports / verify imports
@@ -454,7 +465,7 @@ async def serve_instance(
     app = create_app()
     app.state.vec_ok = vec_ok  # surfaced on /api/health for the tray
     app.state.sandbox_ok = sandbox_ok
-    app.state.transpile_ok = transpile_ok
+    app.state.transpile_ok = None  # not known yet; see _check_transpiler
     app.state.signing_ok = signing_ok
     app.state.profile_id = profile_id
     app.state.bot_supervisor = BotSupervisor(profile_id)
@@ -465,6 +476,7 @@ async def serve_instance(
     tunnel = FunnelManager()
     app.state.tunnel = tunnel  # /api/tunnel control + tray toggle
     stopper: asyncio.Task | None = None
+    checker: asyncio.Task | None = None
     # From here on, whatever stops us stops the Tailscale helper too: a failure on the way up
     # included, which would otherwise leave it holding this bot's node.
     try:
@@ -512,7 +524,6 @@ async def serve_instance(
             tunnel_error=tunnel_error,
             vec_ok=vec_ok,
             sandbox_ok=sandbox_ok,
-            transpile_ok=transpile_ok,
             signing_ok=signing_ok,
         )
 
@@ -551,8 +562,11 @@ async def serve_instance(
             remote.spawn_autoupdate()
 
         log.info("backend listening on %s", runtime_config.listen_url())
+        checker = asyncio.create_task(_check_transpiler(app, server), name="olisar-transpile-check")
         await server.serve(sockets=[sock] if sock is not None else None)
     finally:
+        if checker is not None:
+            checker.cancel()
         if stopper is not None:
             stopper.cancel()
         await stop_bot(app)
