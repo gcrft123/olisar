@@ -85,7 +85,9 @@ case "$1" in
       *Config.Image*)
         ref="$(cat "$STATE_DIR/container_ref" 2>/dev/null)"
         health="$(cat "$STATE_DIR/health" 2>/dev/null || echo healthy)"
-        echo "$(id_of "$ref")|$ref|$status|$health|10.9.8.7 10.9.8.8 " ;;
+        # crash_loops: it comes up, answers, dies and is restarted, over and over.
+        started=t0; [ -f "$STATE_DIR/crash_loops" ] && started="t$SECONDS$RANDOM"
+        echo "$(id_of "$ref")|$ref|$status|$health|$started|10.9.8.7 10.9.8.8 " ;;
       *State.Status*) echo "$status" ;;
     esac
     exit 0 ;;
@@ -358,6 +360,17 @@ class UpdateScriptTests(unittest.TestCase):
         r = self.run_script()
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.last_update()["status"], "updated")
+
+    def test_a_release_that_answers_and_then_dies_is_rolled_back(self) -> None:
+        self.write_compose(OLD_DIGEST)
+        self.set_running(True)
+        self.set_health("starting")
+        (self.stub_dir / "answers").touch()
+        (self.stub_dir / "crash_loops").touch()
+        r = self.run_script(OLISAR_HEALTH_TIMEOUT="8")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertTrue(self.last_update()["rolled_back"])
+        self.assertFalse((self.stub_dir / "pruned").exists())
 
     def test_a_backend_that_is_still_starting_is_not_healthy(self) -> None:
         self.write_compose(OLD_DIGEST)

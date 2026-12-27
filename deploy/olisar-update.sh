@@ -116,6 +116,10 @@ image_id() {  # image_id <image-ref> — that image's ID on this host, "" if it 
 # Whether the backend in container address <ip> answers the image's own healthcheck URL. Docker
 # runs that check only every few seconds while a container starts, so asking directly notices a
 # healthy one sooner. A container this host can't reach that way is left to Docker's verdict.
+# One answer isn't enough to pass, since a release can come up and die: it has to answer again
+# SETTLE seconds later without having restarted. Loading the TypeScript compiler, the heaviest
+# thing the backend does after it's up, falls inside that.
+SETTLE=5
 answers() {  # answers <ip>
   [ -n "$1" ] && curl -fsS --noproxy '*' --max-time 3 -o /dev/null "http://$1:8000/api/health" 2>/dev/null
 }
@@ -127,18 +131,26 @@ answers() {  # answers <ip>
 # explicit "unhealthy" verdict rather than burning the whole timeout. An image with no
 # HEALTHCHECK (anything built before we added one) can only be judged on "running".
 wait_healthy() {  # wait_healthy <image-ref>
-  local ref="$1" want deadline=$((SECONDS + HEALTH_TIMEOUT)) cid="" id created st hl ip
+  local ref="$1" want deadline=$((SECONDS + HEALTH_TIMEOUT)) cid="" id created st hl ip started
+  local up="" since=0  # the start (container and time) that first answered, and when it did
   want="$(image_id "$ref")"
   while [ $SECONDS -lt $deadline ]; do
     [ -n "$cid" ] || cid="$(container_id)"
     if [ -n "$cid" ]; then
-      IFS='|' read -r id created st hl ip <<EOF
-$($SUDO docker inspect --format '{{.Image}}|{{.Config.Image}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{end}}|{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' "$cid" 2>/dev/null)
+      IFS='|' read -r id created st hl started ip <<EOF
+$($SUDO docker inspect --format '{{.Image}}|{{.Config.Image}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{end}}|{{.State.StartedAt}}|{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' "$cid" 2>/dev/null)
 EOF
       if { [ -n "$want" ] && [ "$id" = "$want" ]; } || [ "$created" = "$ref" ]; then
         [ "$hl" = "unhealthy" ] && return 1
         if [ "$st" = "running" ]; then
-          if [ "$hl" = "healthy" ] || [ -z "$hl" ] || answers "${ip%% *}"; then return 0; fi
+          if [ "$hl" = "healthy" ] || [ -z "$hl" ]; then return 0; fi
+          if [ "$up" != "$cid $started" ]; then
+            up=""
+            if answers "${ip%% *}"; then up="$cid $started"; since=$SECONDS; fi
+          elif [ $((SECONDS - since)) -ge $SETTLE ]; then
+            if answers "${ip%% *}"; then return 0; fi
+            up=""
+          fi
         fi
         if [ "$st" = "exited" ] || [ "$st" = "dead" ]; then return 1; fi
       else

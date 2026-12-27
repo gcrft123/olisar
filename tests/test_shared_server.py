@@ -81,8 +81,8 @@ case "$1" in
     exit 0 ;;
   inspect)
     case "$3" in
+      *Config.Image*) echo "|$(pinned)|running|healthy|2026-09-26T08:15:02.123456789Z|" ;;  # the health gate
       *State.StartedAt*) echo 'running|healthy|2026-09-26T08:15:02.123456789Z|"2026-09-26T09:14:32.4Z""2026-09-26T09:15:02.5Z"' ;;
-      *Config.Image*) echo "|$(pinned)|running|healthy|" ;;
       *State.Status*) echo running ;;
       *.Image*) echo "sha256:$(pinned | sed 's/.*@sha256://')" ;;
     esac
