@@ -3,7 +3,8 @@
 The desktop app checks this repo's **GitHub Releases** on launch (and every 6 hours,
 and on demand from the tray → *Check for Updates…*). When a release with a **higher version
 number** than the running app is found, it **installs it in place**: *Install & Restart*
-downloads the release `.dmg`, swaps the app bundle, and relaunches into the new version.
+downloads what changed since the installed version (or the whole `.dmg` when it can't patch),
+swaps the app bundle, and relaunches into the new version.
 The macOS build is signed with a Developer ID certificate and notarized by Apple, so the
 swapped-in bundle carries its own valid signature and stapled ticket. (On platforms it
 can't self-install yet, it opens the installer to download instead.)
