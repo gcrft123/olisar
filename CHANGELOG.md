@@ -2,7 +2,25 @@
 
 Some replies Olisar meant as two messages went out as one, with an emoji pressed against the next word: "forgot you were the expert on yellow dustballs 💀could swear nyx had that same ugly tint lately". Nothing was dropping a break. Gemini reads the parts of a turn run together, so each reply Olisar had sent in pieces came back to it in the history as one glued line, and it wrote new replies the same way. Members' lines in the history were glued the same way, speaker into speaker.
 
+Some replies took two minutes to start. Olisar embeds each message to look up related memories before it asks the chat model anything, and when Google refuses an embedding for going over the per-minute limit, that model rests for two minutes. A reply waited the rest out. It also waited up to a minute whenever indexing had just used the minute's embedding requests. In a test against Google's API, a reply that arrived right after a refusal took 122 seconds to send its first message; it takes under 2 now, without the related memories. Replies that search the web several times or look at several images did each of those one after another, and a slow reply showed "typing…" while it was written and then again for as long as it would take to type. An ordinary reply takes as long as it did, since nearly all of that is the model writing and the typing time.
+
+### Changed
+
+[ae6caa3] — A reply waits at most 2 seconds for the embedding model to be free and 5 for it to answer, then goes ahead with the glossary, the member's impression and the resource channels but no related messages, summaries or facts.
+
+[ae6caa3] — Indexing leaves 10 of each minute's embedding requests for replies.
+
+[ae6caa3] — Asked to search the knowledge base while embeddings are rate limited, Olisar says it couldn't check.
+
+[ec863c9] — Searches and memory lookups the model asks for together run at the same time.
+
+[bc5074f] — A message's images are downloaded at the same time, alongside its embedding and the message it replies to.
+
+[9bdb71b] — Time the typing indicator was already up while a slow reply was being written counts toward the first message's typing time.
+
 ### Fixed
+
+[ec863c9] — Two web searches finishing at the same moment both count toward the server's search cap.
 
 [9e328c5] — Olisar's earlier replies reach the model with a break between their messages, and members' lines with a line break between them.
 
