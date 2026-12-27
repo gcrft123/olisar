@@ -2,6 +2,18 @@
 
 Some replies Olisar meant as two messages went out as one, with an emoji pressed against the next word: "forgot you were the expert on yellow dustballs 💀could swear nyx had that same ugly tint lately". Nothing was dropping a break. Gemini reads the parts of a turn run together, so each reply Olisar had sent in pieces came back to it in the history as one glued line, and it wrote new replies the same way. Members' lines in the history were glued the same way, speaker into speaker.
 
+Everything Olisar does unasked ran on a fixed clock: a look for a conversation to join every 25 seconds, for something to react to every 30, for a due reminder every 30. So a message waited 11 to 17 seconds on average after it was old enough to act on, and a reminder went out up to half a minute late. Every look also asked the database about each channel of each server in turn, even with nobody talking.
+
+### Changed
+
+[e6ad07a] — Olisar decides whether to join a conversation as soon as a message has gone 15 seconds unanswered, and whether to react once it's 5 seconds old, instead of at the next 25 or 30 second check.
+
+[e6ad07a] — A reminder is delivered at the time it was set for, not up to 30 seconds after.
+
+[e6ad07a] — With several servers, joining a conversation or reacting in one no longer makes the others wait for another check.
+
+[e6ad07a] — Looking for something to join or react to takes one or two database queries however many servers and channels there are, where two servers of 12 channels took 32.
+
 ### Fixed
 
 [9e328c5] — Olisar's earlier replies reach the model with a break between their messages, and members' lines with a line break between them.
