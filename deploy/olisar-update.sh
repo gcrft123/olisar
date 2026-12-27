@@ -117,7 +117,7 @@ image_id() {  # image_id <image-ref> — that image's ID on this host, "" if it 
 # runs that check only every few seconds while a container starts, so asking directly notices a
 # healthy one sooner. A container this host can't reach that way is left to Docker's verdict.
 # One answer isn't enough to pass, since a release can come up and die: it has to answer again
-# SETTLE seconds later without having restarted. Loading the TypeScript compiler, the heaviest
+# SETTLE seconds later without having restarted, whatever Docker says meanwhile. Loading the TypeScript compiler, the heaviest
 # thing the backend does after it's up, falls inside that.
 SETTLE=5
 answers() {  # answers <ip>
@@ -143,8 +143,8 @@ EOF
       if { [ -n "$want" ] && [ "$id" = "$want" ]; } || [ "$created" = "$ref" ]; then
         [ "$hl" = "unhealthy" ] && return 1
         if [ "$st" = "running" ]; then
-          if [ "$hl" = "healthy" ] || [ -z "$hl" ]; then return 0; fi
           if [ "$up" != "$cid $started" ]; then
+            if [ "$hl" = "healthy" ] || [ -z "$hl" ]; then return 0; fi
             up=""
             if answers "${ip%% *}"; then up="$cid $started"; since=$SECONDS; fi
           elif [ $((SECONDS - since)) -ge $SETTLE ]; then

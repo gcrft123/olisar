@@ -87,6 +87,13 @@ case "$1" in
         health="$(cat "$STATE_DIR/health" 2>/dev/null || echo healthy)"
         # crash_loops: it comes up, answers, dies and is restarted, over and over.
         started=t0; [ -f "$STATE_DIR/crash_loops" ] && started="t$SECONDS$RANDOM"
+        # healthy_then_dies: Docker calls it healthy a moment after it first answers, and it
+        # exits a second later.
+        if [ -f "$STATE_DIR/healthy_then_dies" ]; then
+          echo >> "$STATE_DIR/looks"; looks=$(wc -l < "$STATE_DIR/looks")
+          if [ "$looks" -ge 2 ]; then health=healthy; fi
+          if [ "$looks" -ge 4 ]; then status=exited; fi
+        fi
         echo "$(id_of "$ref")|$ref|$status|$health|$started|10.9.8.7 10.9.8.8 " ;;
       *State.Status*) echo "$status" ;;
     esac
@@ -371,6 +378,16 @@ class UpdateScriptTests(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertTrue(self.last_update()["rolled_back"])
         self.assertFalse((self.stub_dir / "pruned").exists())
+
+    def test_docker_calling_it_healthy_doesnt_cut_the_wait_short(self) -> None:
+        self.write_compose(OLD_DIGEST)
+        self.set_running(True)
+        self.set_health("starting")
+        (self.stub_dir / "answers").touch()
+        (self.stub_dir / "healthy_then_dies").touch()
+        r = self.run_script(OLISAR_HEALTH_TIMEOUT="8")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertFalse(self.last_update()["updated"])
 
     def test_a_backend_that_is_still_starting_is_not_healthy(self) -> None:
         self.write_compose(OLD_DIGEST)
