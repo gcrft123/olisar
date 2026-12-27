@@ -142,6 +142,20 @@ class Share(unittest.IsolatedAsyncioTestCase):
             await asyncio.wait_for(limiter.acquire(MODEL, 10, share=0.5), 0.05)
         await asyncio.wait_for(limiter.acquire(MODEL), 0.05)
 
+    async def test_messages_do_not_use_up_the_share(self) -> None:
+        limiter = RateLimiter()
+        await limiter.acquire(MODEL, 40)
+        for _ in range(5):
+            await asyncio.wait_for(limiter.acquire(MODEL, 10, share=0.5), 0.05)
+        with self.assertRaises(TimeoutError):
+            await asyncio.wait_for(limiter.acquire(MODEL, 10, share=0.5), 0.05)
+
+    async def test_the_share_does_not_go_past_the_whole_limit(self) -> None:
+        limiter = RateLimiter()
+        await limiter.acquire(MODEL, 95)
+        with self.assertRaises(TimeoutError):
+            await asyncio.wait_for(limiter.acquire(MODEL, 10, share=0.5), 0.05)
+
     async def test_batches_suit_the_key(self) -> None:
         limiter = RateLimiter()
         limiter.use_key("k")

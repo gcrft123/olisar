@@ -127,6 +127,8 @@ class BudgetSpent(RateLimitExceeded):
 class RateLimiter:
     def __init__(self) -> None:
         self._calls: dict[str, deque[float]] = defaultdict(deque)
+        # Those of them made for work held to a share of the limit (see acquire).
+        self._shared_calls: dict[str, deque[float]] = defaultdict(deque)
         self._cooldown_until: dict[str, float] = {}
         # Models Google has refused for the rest of its day: the quota day, when, and the
         # fingerprint of the key it refused. This used to be an ordinary two-minute
@@ -147,9 +149,9 @@ class RateLimiter:
         self._withheld: dict[str, tuple[str | None, float]] = {}
 
     def _clean(self, model: str, now: float) -> None:
-        dq = self._calls[model]
-        while dq and now - dq[0] >= 60.0:
-            dq.popleft()
+        for dq in (self._calls[model], self._shared_calls[model]):
+            while dq and now - dq[0] >= 60.0:
+                dq.popleft()
 
     def state(self, model: str) -> str:
         """'ok' | 'withheld' | 'spent' | 'cooldown' | 'rpm_full' — without reserving a slot."""
@@ -334,11 +336,14 @@ class RateLimiter:
         ``n`` is for an embedding batch: Google counts each text in it as a request against
         the per-minute and daily limits, so a batch of 50 takes 50 slots, not one.
 
-        ``share`` is for work that can wait: it only goes ahead while the last minute's
-        calls, its own included, fit in that part of the limit, which keeps the rest free
-        for a reply."""
-        limit = max(1, int(rpm_for(model, self.paid) * share))
-        n = max(1, min(n, limit))  # a batch bigger than a minute's slots waits for an empty minute
+        ``share`` is for work that can wait: calls made with one below 1 together take no more
+        than that part of the limit, which leaves the rest for a reply."""
+        limit = rpm_for(model, self.paid)
+        windows = [(self._calls[model], limit)]
+        if share < 1:
+            windows.append((self._shared_calls[model], max(1, int(limit * share))))
+        # A batch bigger than a minute's slots waits for an empty minute.
+        n = max(1, min(n, *(slots for _, slots in windows)))
         while True:
             if self.spent_at(model) is not None and not self.claim_probe(model):
                 raise RateLimitExceeded(model, "daily")
@@ -348,13 +353,15 @@ class RateLimiter:
                 await asyncio.sleep(min(cooldown - now, 5.0))
                 continue
             self._clean(model, now)
-            dq = self._calls[model]
-            if len(dq) + n > limit:
+            full = [(dq, slots) for dq, slots in windows if len(dq) + n > slots]
+            if full:
                 # Wait until enough of the oldest calls have aged out to make room.
-                await asyncio.sleep(max(60.0 - (now - dq[len(dq) + n - limit - 1]) + 0.05, 0.1))
+                frees = max(dq[len(dq) + n - slots - 1] for dq, slots in full)
+                await asyncio.sleep(max(60.0 - (now - frees) + 0.05, 0.1))
                 continue
             stamp = time.monotonic()
-            dq.extend([stamp] * n)
+            for dq, _ in windows:
+                dq.extend([stamp] * n)
             return
 
 
