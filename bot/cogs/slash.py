@@ -32,7 +32,6 @@ from olisar.db.models import (
     ChannelMode,
     GuildChannelInfo,
     GuildConfig,
-    KBChunk,
     KBSource,
     KBSourceType,
     KBStatus,
@@ -43,8 +42,8 @@ from olisar.db.models import (
 from olisar.catchup import generate_catchup
 from olisar.failures import open_report
 from olisar.knowledge.extract import SUPPORTED_SUFFIXES
+from olisar.knowledge.sources import delete_source
 from olisar.memory.purge import active_memory_guild_ids, forget_user
-from olisar.memory.vectors import delete_embedding
 from olisar.memory.writer import clear_search_index
 from olisar.messages import get_command_messages, render_message
 from olisar.persona import DEFAULT_PERSONA_NAME, split_messages
@@ -463,15 +462,10 @@ class Slash(commands.Cog):
             if src is None or src.guild_id != interaction.guild_id:
                 await interaction.followup.send("no source with that id.", ephemeral=True)
                 return
-            chunk_ids = (
-                await session.scalars(select(KBChunk.id).where(KBChunk.source_id == source_id))
-            ).all()
-            for cid in chunk_ids:
-                await delete_embedding(session, "kb_chunk_embedding", cid)
             title = src.title or src.uri
-            await session.delete(src)  # cascades to kb_chunk rows
+            removed = await delete_source(session, src)
         await interaction.followup.send(
-            f"🗑️ removed **{title}** and its {len(chunk_ids)} chunks.", ephemeral=True
+            f"🗑️ removed **{title}** and its {removed} chunks.", ephemeral=True
         )
 
     # ── Proactivity ─────────────────────────────────────────────────────

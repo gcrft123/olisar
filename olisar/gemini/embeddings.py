@@ -23,6 +23,7 @@ from google.genai import types
 
 from olisar.config import settings
 from olisar.gemini.client import get_gemini, _retry_after_seconds
+from olisar.gemini.models import rpm_for
 from olisar.gemini.quota import read_refusal
 from olisar.gemini import spend
 from olisar.gemini.rate_limiter import (
@@ -47,6 +48,11 @@ BATCH_SIZE = 45
 QUERY_MAX_WAIT = 2.0
 QUERY_TIMEOUT = 5.0
 _QUERY_REST = 15.0  # how long the model is skipped after it failed or took too long
+# The part of the per-minute limit indexing the knowledge base may fill. Recall embeds every
+# message Olisar answers, and waits its turn behind whatever filled the minute. Half also keeps
+# knowledge-base passages, the longest texts embedded (about 450 tokens each), inside the
+# tokens a minute Google allows an embedding key: 30,000 free, 1,000,000 with billing on.
+BACKGROUND_SHARE = 0.5
 
 
 def _normalize(values: list[float]) -> list[float]:
@@ -54,11 +60,20 @@ def _normalize(values: list[float]) -> list[float]:
     return [v / norm for v in values]
 
 
+def background_batch_size() -> int:
+    """Texts to put in one background request: a fifth of what a minute allows it, so a free
+    key's small allowance is used as it frees up rather than waited for whole."""
+    limiter = get_rate_limiter()
+    minute = rpm_for(settings.gemini_embed_model, limiter.paid) * BACKGROUND_SHARE
+    return max(1, min(BATCH_SIZE, int(minute / 5)))
+
+
 async def _embed(
     texts: list[str], task_type: str, *,
     max_wait: float | None = None, timeout: float | None = None, spare: int = 0,
+    share: float = 1.0,
 ) -> list[list[float]]:
-    """``max_wait`` and ``spare`` are RateLimiter.acquire's; ``timeout`` is how long Google
+    """``max_wait``, ``spare`` and ``share`` are RateLimiter.acquire's; ``timeout`` is how long Google
     gets to answer each request."""
     if not texts:
         return []
@@ -72,7 +87,9 @@ async def _embed(
     out: list[list[float]] = []
     for start in range(0, len(texts), BATCH_SIZE):
         batch = texts[start : start + BATCH_SIZE]
-        await get_rate_limiter().acquire(model, n=len(batch), max_wait=max_wait, spare=spare)
+        await get_rate_limiter().acquire(
+            model, n=len(batch), max_wait=max_wait, spare=spare, share=share
+        )
         try:
             async with asyncio.timeout(timeout):
                 resp = await client.aio.models.embed_content(
@@ -118,9 +135,10 @@ async def _embed(
     return out
 
 
-async def embed_documents(texts: list[str]) -> list[list[float]]:
-    """Embed stored content (messages, summaries, chunks) for retrieval."""
-    return await _embed(texts, "RETRIEVAL_DOCUMENT", spare=QUERY_SLOTS)
+async def embed_documents(texts: list[str], *, share: float = 1.0) -> list[list[float]]:
+    """Embed stored content (messages, summaries, chunks) for retrieval. ``share`` as for
+    ``RateLimiter.acquire``."""
+    return await _embed(texts, "RETRIEVAL_DOCUMENT", spare=QUERY_SLOTS, share=share)
 
 
 # The last few query vectors, by model and text. Recall embeds every incoming message, and
@@ -138,8 +156,8 @@ async def embed_query(text: str, *, max_wait: float | None = QUERY_MAX_WAIT) -> 
 
     Raises RateLimitExceeded rather than keeping the caller waiting, when the embedding model
     can't take a request within ``max_wait`` seconds or Google doesn't answer within
-    QUERY_TIMEOUT; TimeoutError when the two together ran out. A ``max_wait`` of None waits as long as both take, for a script with
-    nobody waiting on it."""
+    QUERY_TIMEOUT; TimeoutError when the two together ran out. A ``max_wait`` of None waits
+    as long as both take, for a script with nobody waiting on it."""
     key = (settings.gemini_embed_model, text)
     cached = _QUERY_CACHE.get(key)
     if cached is not None:

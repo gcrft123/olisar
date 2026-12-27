@@ -1768,7 +1768,7 @@ The **Message search index** card at the top of the same tab is covered in [Memo
 5. Pick how often to **Re-read** it, or leave it at **Never**.
 6. Press **Add & ingest**.
 
-The source appears under **Sources** with a **Queued** badge, then **Reading**. When the badge goes away the source has been read, and its passages become searchable over the next few minutes. Sources are read one at a time, oldest first, so a new source waits behind any crawl already in progress.
+The source appears under **Sources** with a **Queued** badge, then **Reading**. When the badge goes away the source has been read, and its passages become searchable over the next few minutes, sooner on a key with billing on. On a free key a big site takes longer, because Google limits how much a free key can index in a minute. Sources are read one at a time, oldest first, so a new source waits behind any crawl already in progress. The passages of one source are indexed while the next is read.
 
 Admins can also ask Olisar in Discord to add, re-read or remove a source. Changes made that way can require the tool PIN; see [Access control](#access-control).
 
@@ -1791,7 +1791,7 @@ Every web source follows the same rules:
 
 - Olisar only reads public addresses. A page on your own network, such as a router or a local server, is refused, because Olisar runs inside the operator's network.
 - It fetches pages signed out, so it sees what a visitor without an account sees.
-- It honors `robots.txt`, so a site that turns crawlers away gives nothing.
+- It honors `robots.txt`, so a site that turns crawlers away gives nothing. It also keeps to a `Crawl-delay` of up to 10 seconds, reading one page at a time, and otherwise reads up to four pages at once.
 - It only reads HTML pages, so a PDF isn't read, whether a crawl reaches it or you add it as a single page. Upload it with `/olisar learn-doc` instead.
 - A crawl stays on the start address's host, so a crawl of `docs.example.com` doesn't follow links to `example.com`.
 - It doesn't run a page's scripts, so a page that builds its text with JavaScript can come back empty.
@@ -1800,7 +1800,7 @@ Every web source follows the same rules:
 
 Every web source has a **Re-read** schedule, from **Never** (the default) through **Every hour**, **Daily** and **Weekly** to **Monthly**. Change it on the source's row at any time. It applies at once; there's no Save.
 
-On a re-read, Olisar compares what it finds with the passages it already holds and indexes only the ones that changed. A page nobody edited costs nothing against your quota, and a page that gained a paragraph costs about that paragraph.
+On a re-read, Olisar compares what it finds with the passages it already holds and indexes only the ones that changed. If the site reports a page as unchanged, Olisar doesn't download it again. A page nobody edited costs nothing against your quota, and a page that gained a paragraph costs about that paragraph.
 
 The line under each source gives its type, its passage count (shown as chunks), when it was last checked and when the next read is due. **Refresh** reads it again now and restarts the schedule; after an error the button reads **Retry**. **Remove** deletes the source and every passage read from it, and adding it back means reading the whole thing again.
 

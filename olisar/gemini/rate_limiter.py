@@ -127,6 +127,8 @@ class BudgetSpent(RateLimitExceeded):
 class RateLimiter:
     def __init__(self) -> None:
         self._calls: dict[str, deque[float]] = defaultdict(deque)
+        # Those of them made for work held to a share of the limit (see acquire).
+        self._shared_calls: dict[str, deque[float]] = defaultdict(deque)
         self._cooldown_until: dict[str, float] = {}
         # Models Google has refused for the rest of its day: the quota day, when, and the
         # fingerprint of the key it refused. This used to be an ordinary two-minute
@@ -147,9 +149,9 @@ class RateLimiter:
         self._withheld: dict[str, tuple[str | None, float]] = {}
 
     def _clean(self, model: str, now: float) -> None:
-        dq = self._calls[model]
-        while dq and now - dq[0] >= 60.0:
-            dq.popleft()
+        for dq in (self._calls[model], self._shared_calls[model]):
+            while dq and now - dq[0] >= 60.0:
+                dq.popleft()
 
     def state(self, model: str) -> str:
         """'ok' | 'withheld' | 'spent' | 'cooldown' | 'rpm_full' — without reserving a slot."""
@@ -334,7 +336,8 @@ class RateLimiter:
         return max(0, int(rpm_for(model, self.paid) * share) - len(self._calls[model]))
 
     async def acquire(
-        self, model: str, n: int = 1, *, max_wait: float | None = None, spare: int = 0
+        self, model: str, n: int = 1, *, max_wait: float | None = None, spare: int = 0,
+        share: float = 1.0,
     ) -> None:
         """Block until `model` has ``n`` free slots, and take them. For single-model callers
         that can't fall back (embeddings, grounded search). Raises RateLimitExceeded rather
@@ -346,9 +349,14 @@ class RateLimiter:
         ``max_wait`` is for a caller with someone waiting on it: when the slots are further
         off than that many seconds, it raises RateLimitExceeded at once instead of sleeping
         first. ``spare`` is for a caller nobody is waiting on: it leaves that many of the
-        minute's slots for those who have someone."""
-        limit = max(1, rpm_for(model, self.paid) - spare)
-        n = max(1, min(n, limit))  # a batch bigger than a minute's slots waits for an empty minute
+        minute's slots for those who have someone. ``share`` is for work that can wait longer
+        still: calls made with one below 1 together take no more than that part of the limit."""
+        limit = rpm_for(model, self.paid)
+        windows = [(self._calls[model], max(1, limit - spare))]
+        if share < 1:
+            windows.append((self._shared_calls[model], max(1, int(limit * share))))
+        # A batch bigger than a minute's slots waits for an empty minute.
+        n = max(1, min(n, *(slots for _, slots in windows)))
         give_up = None if max_wait is None else time.monotonic() + max_wait
 
         async def wait(seconds: float, scope: str, nap: float) -> None:
@@ -365,14 +373,16 @@ class RateLimiter:
                 await wait(cooldown - now, "cooldown", min(cooldown - now, 5.0))
                 continue
             self._clean(model, now)
-            dq = self._calls[model]
-            if len(dq) + n > limit:
+            full = [(dq, slots) for dq, slots in windows if len(dq) + n > slots]
+            if full:
                 # Wait until enough of the oldest calls have aged out to make room.
-                room_in = max(60.0 - (now - dq[len(dq) + n - limit - 1]) + 0.05, 0.1)
+                frees = max(dq[len(dq) + n - slots - 1] for dq, slots in full)
+                room_in = max(60.0 - (now - frees) + 0.05, 0.1)
                 await wait(room_in, "rpm", room_in)
                 continue
             stamp = time.monotonic()
-            dq.extend([stamp] * n)
+            for dq, _ in windows:
+                dq.extend([stamp] * n)
             return
 
 

@@ -229,6 +229,9 @@ class EditsAndDeletes(_Db):
                 self.assertEqual(await s.scalar(text(f"SELECT count(*) FROM {table}")), 1, table)
 
 
+BATCH = maintenance.EMBED_BATCH
+
+
 class Embedding(_Db):
     async def add(self, n: int, body: str = "hello") -> None:
         async with session_scope() as s:
@@ -263,29 +266,29 @@ class Embedding(_Db):
 
     async def test_a_billed_key_works_through_the_backlog(self) -> None:
         await self.add(230)
-        self.assertEqual(await self.run_pass(paid=True), [50, 50, 50, 50, 30])
+        self.assertEqual(await self.run_pass(paid=True), [BATCH] * 5 + [5])
         self.assertEqual(await self.waiting(), 0)
         self.assertEqual(await self.scalar(text("SELECT count(*) FROM message_embedding")), 230)
         self.assertEqual(await self.scalar(text("SELECT count(*) FROM message_code")), 230)
 
     async def test_a_billed_key_stops_at_the_ticks_share(self) -> None:
-        await self.add(50 * maintenance.EMBED_BATCHES_PER_TICK + 1)
-        self.assertEqual(await self.run_pass(paid=True), [50] * maintenance.EMBED_BATCHES_PER_TICK)
+        await self.add(BATCH * maintenance.EMBED_BATCHES_PER_TICK + 1)
+        self.assertEqual(await self.run_pass(paid=True), [BATCH] * maintenance.EMBED_BATCHES_PER_TICK)
 
     async def test_a_free_key_gets_one_batch_and_never_waits(self) -> None:
         await self.add(230)
         batches = await asyncio.wait_for(self.run_pass(paid=False), 10)
-        self.assertEqual(batches, [50])
+        self.assertEqual(batches, [BATCH])
 
     async def test_a_refusal_keeps_the_batches_already_stored(self) -> None:
         await self.add(230)
-        self.assertEqual(await self.run_pass(paid=True, fail_on=3), [50, 50, 50])
-        self.assertEqual(await self.waiting(), 130)
+        self.assertEqual(await self.run_pass(paid=True, fail_on=3), [BATCH] * 3)
+        self.assertEqual(await self.waiting(), 230 - 2 * BATCH)
 
     async def test_messages_without_text_dont_end_the_pass(self) -> None:
-        await self.add(50, " ")
+        await self.add(BATCH, " ")
         await self.add(60)
-        self.assertEqual(await self.run_pass(paid=True), [50, 10])
+        self.assertEqual(await self.run_pass(paid=True), [BATCH, 60 - BATCH])
         self.assertEqual(await self.waiting(), 0)
 
     async def test_a_message_deleted_meanwhile_doesnt_lose_the_batch(self) -> None:

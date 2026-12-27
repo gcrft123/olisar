@@ -26,7 +26,6 @@ from olisar.db.models import (
     ChannelMode,
     ChannelSummary,
     GuildConfig,
-    KBChunk,
     Message,
     SearchMessage,
     UserMemory,
@@ -121,13 +120,13 @@ async def _embed_backlog(model_cls, table: str) -> int:
 
 
 async def embed_pending() -> int:
-    """Embed any unembedded messages, summaries, and user-memory rows."""
+    """Embed any unembedded messages, summaries, and user-memory rows. Knowledge-base
+    passages have a pass of their own (olisar.knowledge.index)."""
     total = 0
     targets = [
         (Message, "message_embedding"),
         (ChannelSummary, "channel_summary_embedding"),
         (UserMemory, "user_memory_embedding"),
-        (KBChunk, "kb_chunk_embedding"),
     ]
     for model_cls, table in targets:
         try:
