@@ -1569,7 +1569,7 @@ The portal is off by default and configured per server. Before you can turn it o
 2. In the **Member portal** card, turn on **Open the portal**. It saves as soon as you flip it.
 3. To let members read the profile Olisar wrote about them, also turn on **Show each member their impression** and confirm.
 
-Once the portal is open, \`/privacy\` adds a link to it at the end of its message, which is how most members find it. You can reword that line under \`privacy_portal\` on [Command replies](#replies).
+Once the portal is open, \`/privacy\` adds a link to it at the end of its message, which is how most members find it. You can reword that line under **/privacy (member portal line)** on [Command replies](#replies).
 
 Members sign in at the same web address as the console. Anyone with **Manage Server** on any server Olisar is in gets the console instead of the portal. A member in more than one server with the portal open can switch between servers at the top of the page.
 
@@ -1639,7 +1639,7 @@ Most slash-command confirmations are self-explanatory. The table below covers au
 | **When it draws a blank** | A reply failed or came back empty, including with no Gemini key. Adds a **Report this** button when remote access is on ([Console settings](#settings)). | None |
 | **When access is denied** | Someone blocked by [Access control](#access) runs \`/ask\` or \`/catchup\`. Shown privately; regular chat gets no reply. | None |
 | **When a tool needs the PIN** | Olisar asks for the tool PIN before changing its settings. Never pings anyone, and can't be rewritten from Discord chat. | \`{tool}\`, \`{details}\`, \`{seconds}\` |
-| **privacy_portal** | Added to the end of \`/privacy\` when the [member portal](#member-portal) is open. | \`{url}\` |
+| **/privacy (member portal line)** | Added to the end of \`/privacy\` when the [member portal](#member-portal) is open. | \`{url}\` |
 
 In **When a tool needs the PIN**, \`{tool}\` is the tool name (such as \`change_setting\`), \`{details}\` describes what the edit will do, and \`{seconds}\` is how long the prompt waits. If your custom text leaves out \`{details}\`, Olisar adds it on a new line so whoever types the PIN can see what they're approving.
 
