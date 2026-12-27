@@ -360,9 +360,10 @@ PREV_VERSIONS="$(cat "$DIR/versions.json" 2>/dev/null)"
 if [ -n "$PREV_DIGEST" ] && [ "$WAS_RUNNING" -eq 1 ]; then
   # What's pinned may never have been started: an earlier run was cut off in between, or took
   # a server that kept crashing for a stopped one. The release to move on from, and to go back
-  # to, is the one the container runs.
+  # to, is the one the container runs. Unless that's already the one wanted: then a rollback
+  # was cut off, and this one still has to be pinned again.
   UP_DIGEST="$(up_digest "$NOW_ID")"
-  if [ "$UP_DIGEST" != "$PREV_DIGEST" ]; then PREV_DIGEST="$UP_DIGEST"; PREV_VERSIONS=""; fi
+  if [ "$UP_DIGEST" != "$PREV_DIGEST" ] && [ "$UP_DIGEST" != "$DIGEST" ]; then PREV_DIGEST="$UP_DIGEST"; PREV_VERSIONS=""; fi
 fi
 
 if [ "$DIGEST" = "$PREV_DIGEST" ] && [ "$FORCE" -eq 0 ]; then

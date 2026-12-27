@@ -324,6 +324,17 @@ class UpdateScriptTests(unittest.TestCase):
         self.assertEqual(self.deployed_ref(), f"{IMAGE}@{OLD_DIGEST}")
         self.assertFalse((self.app / "versions.json").exists())
 
+    def test_the_pin_is_written_again_when_a_rollback_was_cut_off(self) -> None:
+        """The rollback pinned the old release but never got to start it. Going by the
+        container alone, that's up to date, and the next Start would go back to the old one."""
+        self.write_compose(NEW_DIGEST)
+        self.set_running(True)
+        self.write_compose(OLD_DIGEST)
+        self.set_health("healthy")
+        self.run_script()
+        self.assertTrue(self.last_update()["ok"])
+        self.assertEqual(self.deployed_ref(), f"{IMAGE}@{NEW_DIGEST}")
+
     def test_a_pinned_release_replaces_a_container_made_from_a_tag(self) -> None:
         for digest in (OLD_DIGEST, ""):
             with self.subTest(digest=digest):
