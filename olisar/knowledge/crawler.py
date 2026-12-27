@@ -1,8 +1,9 @@
 """Polite website crawler for the knowledge base.
 
-Same-domain breadth-first crawl with a depth and page cap, honoring robots.txt,
-sending a clear User-Agent, and pausing between requests. Main content is
-extracted with trafilatura (strips nav/boilerplate); links come from BeautifulSoup.
+Same-domain breadth-first crawl with a depth and page cap, honoring robots.txt (its
+Crawl-delay too) and sending a clear User-Agent. A few pages are fetched at once, and a site
+that answers 429 or 503 is read one page at a time from then on. Main content is extracted
+with trafilatura (strips nav/boilerplate); links and the title come from the same parse.
 
 Ingestion crawls every source ``public_only``: every request, redirects included, has to
 go to a host that resolves only to public addresses, and connects to the address that was
@@ -14,14 +15,19 @@ metadata endpoint into the knowledge base and then ask about it.
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import hashlib
 import logging
-from dataclasses import dataclass
+from collections import deque
+from collections.abc import Mapping
+from dataclasses import dataclass, replace
 from urllib.parse import urldefrag, urljoin, urlparse
 from urllib.robotparser import RobotFileParser
 
 import httpx
 import trafilatura
-from bs4 import BeautifulSoup
+from lxml import html as lxml_html
+from lxml.etree import LxmlError
 
 from olisar import netguard
 from olisar.netguard import NonPublicHost
@@ -30,7 +36,17 @@ log = logging.getLogger("olisar.knowledge.crawler")
 
 USER_AGENT = "OlisarBot/1.0 (Discord community knowledge crawler)"
 TIMEOUT = 15.0
+# Pages fetched at once, and the least time between the starts of two requests.
+CONCURRENCY = 4
+SPACING_SECONDS = 0.1
+# The spacing once a site has said it's busy, when requests also go one at a time.
 DELAY_SECONDS = 0.5
+# The longest Crawl-delay and Retry-After waited out, and how many times a crawl waits for a
+# busy site before it takes the refusals as they come. These bound how long a crawl can run
+# (see STALE_CLAIM_HOURS in olisar.knowledge.refresh).
+MAX_CRAWL_DELAY = 10.0
+MAX_RETRY_AFTER = 30.0
+MAX_BUSY_WAITS = 3
 MAX_REDIRECTS = 10
 # TIMEOUT bounds each wait on the server, not a whole response, so a server sending a byte
 # every few seconds could hold a crawl forever. A request, redirects included, gets this long.
@@ -60,6 +76,17 @@ async def non_public_reason(url: str) -> str:
     except NonPublicHost as exc:
         return str(exc)
     return ""
+
+
+@dataclass
+class _Response:
+    status: int
+    text: str | None = None  # None unless it's a 200 (and HTML, when that was asked for)
+    retry_after: float = 0.0
+    # What to send back to ask whether it changed. None after a redirect: they'd describe
+    # wherever it led this time, and the address may lead somewhere else next time.
+    etag: str | None = None
+    last_modified: str | None = None
 
 
 class _Fetcher:
@@ -97,25 +124,43 @@ class _Fetcher:
             self._clients[host] = client
         return client
 
-    async def get_text(self, url: str, *, limit: int, html_only: bool = False) -> str | None:
-        """``url``'s body as text, or None unless the answer is a 200 (and, with
-        ``html_only``, HTML). Only the first ``limit`` bytes are read, and the request has
-        REQUEST_DEADLINE to finish, redirects included (TimeoutError past it)."""
+    async def get(
+        self, url: str, *, limit: int, html_only: bool = False, headers: dict | None = None
+    ) -> _Response:
+        """The answer to a GET of ``url``. A body is only read from a 200 (and, with
+        ``html_only``, only from HTML), and only its first ``limit`` bytes. The request has
+        REQUEST_DEADLINE to finish, redirects included (TimeoutError past it). ``headers``
+        go to ``url`` itself and not to where it redirects."""
         target = httpx.URL(url)
         async with asyncio.timeout(REQUEST_DEADLINE):
-            for _ in range(MAX_REDIRECTS + 1):
+            for hop in range(MAX_REDIRECTS + 1):
                 client = await self._client(target)
-                async with client.stream("GET", target) as resp:
+                sent = headers if hop == 0 else None
+                async with client.stream("GET", target, headers=sent) as resp:
                     if resp.next_request is not None:
                         target = resp.next_request.url
                         continue
                     if resp.status_code != 200:
-                        return None
+                        return _Response(resp.status_code, retry_after=_retry_after(resp))
                     if html_only and "text/html" not in resp.headers.get("content-type", ""):
-                        return None
+                        return _Response(resp.status_code)
                     body = await _read(resp, limit)
-                    return body.decode(resp.encoding or "utf-8", errors="replace")
+                    text = body.decode(resp.encoding or "utf-8", errors="replace")
+                    if hop:
+                        return _Response(resp.status_code, text)
+                    return _Response(
+                        resp.status_code, text, etag=resp.headers.get("etag"),
+                        last_modified=resp.headers.get("last-modified"),
+                    )
         raise httpx.TooManyRedirects(f"more than {MAX_REDIRECTS} redirects", request=resp.request)
+
+
+def _retry_after(resp: httpx.Response) -> float:
+    """Retry-After in seconds. 0 when it's absent or a date, which few servers send."""
+    try:
+        return min(max(float(resp.headers.get("retry-after", 0)), 0.0), MAX_RETRY_AFTER)
+    except ValueError:
+        return 0.0
 
 
 async def _read(resp: httpx.Response, limit: int) -> bytearray:
@@ -132,54 +177,111 @@ async def _read(resp: httpx.Response, limit: int) -> bytearray:
 class Page:
     url: str
     title: str | None
-    text: str
+    text: str | None  # None when the page hasn't changed since the read it was ``known`` from
+    links: list[str] | None = None  # None when the crawl went no deeper than this page
+    etag: str | None = None
+    last_modified: str | None = None
+    digest: str = ""
+
+    def validators(self) -> dict[str, str]:
+        """The headers that ask a site to send the page only if it has changed."""
+        asked = {"If-None-Match": self.etag, "If-Modified-Since": self.last_modified}
+        return {name: value for name, value in asked.items() if value}
+
+
+class _Pace:
+    """How fast one crawl may send requests: ``width`` at once, ``spacing`` seconds apart."""
+
+    def __init__(self, crawl_delay: float | None) -> None:
+        self.width = 1 if crawl_delay else CONCURRENCY
+        self._spacing = min(float(crawl_delay), MAX_CRAWL_DELAY) if crawl_delay else SPACING_SECONDS
+        self._next = 0.0
+        self._busy_waits = 0
+
+    async def turn(self) -> None:
+        """Wait until the next request may go out."""
+        clock = asyncio.get_running_loop().time
+        while (wait := self._next - clock()) > 0:
+            await asyncio.sleep(wait)
+        self._next = clock() + self._spacing
+
+    def back_off(self, seconds: float) -> bool:
+        """The site said it's busy: hold every request for ``seconds``, and send them one at a
+        time from here on. False once it has said so too often to be worth asking again."""
+        self.width = 1
+        self._spacing = max(self._spacing, DELAY_SECONDS)
+        self._busy_waits += 1
+        if self._busy_waits > MAX_BUSY_WAITS:
+            return False
+        hold = asyncio.get_running_loop().time() + max(seconds, self._spacing)
+        self._next = max(self._next, hold)
+        return True
 
 
 async def _load_robots(fetcher: _Fetcher, start_url: str) -> RobotFileParser:
     rp = RobotFileParser()
     try:
-        text = await fetcher.get_text(urljoin(start_url, "/robots.txt"), limit=MAX_ROBOTS_BYTES)
-        rp.parse(text.splitlines() if text is not None else [])
+        resp = await fetcher.get(urljoin(start_url, "/robots.txt"), limit=MAX_ROBOTS_BYTES)
+        rp.parse((resp.text or "").splitlines())
     except Exception:
         rp.parse([])  # no robots reachable -> allow
     return rp
 
 
-def _extract_links(html: str, base_url: str, root_netloc: str) -> set[str]:
-    out: set[str] = set()
-    soup = BeautifulSoup(html, "html.parser")
-    for anchor in soup.find_all("a", href=True):
-        href = anchor["href"].strip()
-        if href.startswith(("mailto:", "javascript:", "tel:", "#")):
+def _links(tree: lxml_html.HtmlElement, base_url: str, root_netloc: str) -> list[str]:
+    """The same-site links on a page, each once, in the order the page has them. The order
+    decides which pages a crawl reaches before its page cap, so it has to be the same on
+    every read: a set's isn't from one process to the next, and a re-read after a restart
+    used to swap most of a big site's passages for those of other pages."""
+    out: dict[str, None] = {}
+    for anchor in tree.iter("a"):
+        href = (anchor.get("href") or "").strip()
+        if not href or href.startswith(("mailto:", "javascript:", "tel:", "#")):
             continue
-        full = urldefrag(urljoin(base_url, href))[0]
-        parsed = urlparse(full)
+        try:
+            full = urldefrag(urljoin(base_url, href))[0]
+            parsed = urlparse(full)
+        except ValueError:  # e.g. "http://[bad"
+            continue
         if parsed.scheme in ("http", "https") and parsed.netloc == root_netloc:
-            out.add(full)
-    return out
+            out[full] = None
+    return list(out)
 
 
-def _title_of(html: str) -> str | None:
-    soup = BeautifulSoup(html, "html.parser")
-    if soup.title and soup.title.string:
-        return soup.title.string.strip()
-    return None
+def _title(tree: lxml_html.HtmlElement) -> str | None:
+    title = tree.find(".//title")
+    return ((title.text or "").strip() or None) if title is not None else None
 
 
 def _parse(
     html: str, url: str, root_netloc: str, *, links: bool
-) -> tuple[Page | None, set[str]]:
+) -> tuple[Page | None, list[str]]:
     """The page's main text and title (None when there's no text), and the same-site links
     on it when ``links``. A big page takes a while to parse, so the crawl runs this in a
     worker thread rather than on the event loop the bot and the API share."""
-    text = trafilatura.extract(html, include_comments=False, include_tables=True) or ""
-    page = Page(url=url, title=_title_of(html), text=text) if text.strip() else None
-    return page, _extract_links(html, url, root_netloc) if links else set()
+    tree = trafilatura.load_html(html)
+    if tree is None:  # not enough of a page to have a text, but it may still link to some
+        with contextlib.suppress(LxmlError, ValueError):
+            tree = lxml_html.document_fromstring(html)
+        return None, _links(tree, url, root_netloc) if links and tree is not None else []
+    # Before extract(), which is free to change the tree it's given.
+    found = _links(tree, url, root_netloc) if links else []
+    title = _title(tree)
+    text = trafilatura.extract(tree, include_comments=False, include_tables=True) or ""
+    return (Page(url=url, title=title, text=text) if text.strip() else None), found
 
 
 async def crawl(
-    start_url: str, *, max_depth: int = 1, max_pages: int = 25, public_only: bool = False
+    start_url: str,
+    *,
+    max_depth: int = 1,
+    max_pages: int = 25,
+    public_only: bool = False,
+    known: Mapping[str, Page] | None = None,
 ) -> list[Page]:
+    """The pages of a site, breadth first from ``start_url``. ``known`` is what an earlier
+    read found, by address: a page that's still the same comes back with no ``text``."""
+    known = known or {}
     root_netloc = urlparse(start_url).netloc
     if not root_netloc:
         raise ValueError(f"invalid URL: {start_url}")
@@ -192,40 +294,80 @@ async def crawl(
 
     pages: list[Page] = []
     seen: set[str] = set()
+    queue: deque[tuple[str, int]] = deque([(start_url, 0)])
+    parsing = asyncio.Lock()  # parsing holds the GIL, so two at once would only starve the bot
 
     async with _Fetcher(public_only=public_only) as fetcher:
         robots = await _load_robots(fetcher, start_url)
-        queue: list[tuple[str, int]] = [(start_url, 0)]
+        pace = _Pace(robots.crawl_delay(USER_AGENT))
 
-        while queue and len(pages) < max_pages:
-            url, depth = queue.pop(0)
-            if url in seen:
-                continue
-            seen.add(url)
-            if not robots.can_fetch(USER_AGENT, url):
-                log.info("robots.txt disallows %s", url)
-                continue
-            try:
-                html = await fetcher.get_text(url, limit=MAX_PAGE_BYTES, html_only=True)
-            except Exception:
-                continue
-            if html is None:
-                continue
-
-            page, links = await asyncio.to_thread(
-                _parse, html, url, root_netloc, links=depth < max_depth
+        async def fetch(url: str, prior: Page | None) -> _Response:
+            await pace.turn()
+            return await fetcher.get(
+                url, limit=MAX_PAGE_BYTES, html_only=True,
+                headers=prior.validators() if prior else None,
             )
+
+        async def read(url: str, depth: int) -> tuple[Page | None, list[str], int]:
+            deeper = depth < max_depth
+            prior = known.get(url)
+            if prior is not None and deeper and prior.links is None:
+                prior = None  # its links are wanted now, and weren't then
+            try:
+                resp = await fetch(url, prior)
+                if resp.status in (429, 503) and pace.back_off(resp.retry_after):
+                    resp = await fetch(url, prior)
+            except Exception:
+                return None, [], depth
+            if resp.status == 304 and prior is not None:
+                return replace(prior, text=None), prior.links or [], depth
+            if resp.text is None:
+                return None, [], depth
+            digest = hashlib.sha256(resp.text.encode("utf-8", "replace")).hexdigest()
+            if prior is not None and prior.digest == digest:
+                page, links = replace(prior, text=None), prior.links or []
+            else:
+                async with parsing:
+                    page, links = await asyncio.to_thread(
+                        _parse, resp.text, url, root_netloc, links=deeper
+                    )
             if page is not None:
-                pages.append(page)
-            for link in links:
-                if link not in seen:
-                    queue.append((link, depth + 1))
-            await asyncio.sleep(DELAY_SECONDS)
+                page.links = links if deeper else None
+                page.etag, page.last_modified = resp.etag, resp.last_modified
+                page.digest = digest
+            return page, links, depth
+
+        # Reads run side by side but are taken in queue order, and no more are started than
+        # pages are still wanted, so the crawl reads what a one-at-a-time crawl would.
+        reads: deque[asyncio.Task] = deque()
+        try:
+            while len(pages) < max_pages:
+                while queue and len(reads) < min(pace.width, max_pages - len(pages)):
+                    url, depth = queue.popleft()
+                    if url in seen:
+                        continue
+                    seen.add(url)
+                    if not robots.can_fetch(USER_AGENT, url):
+                        log.info("robots.txt disallows %s", url)
+                        continue
+                    reads.append(asyncio.create_task(read(url, depth)))
+                if not reads:
+                    break
+                page, links, depth = await reads.popleft()
+                if page is not None:
+                    pages.append(page)
+                queue.extend((link, depth + 1) for link in links if link not in seen)
+        finally:
+            for task in reads:
+                task.cancel()
+            await asyncio.gather(*reads, return_exceptions=True)
 
     return pages
 
 
-async def fetch_page(url: str, *, public_only: bool = False) -> Page | None:
-    """Fetch and extract a single page (KB source type 'url')."""
-    pages = await crawl(url, max_depth=0, max_pages=1, public_only=public_only)
+async def fetch_page(
+    url: str, *, public_only: bool = False, known: Mapping[str, Page] | None = None
+) -> Page | None:
+    """Fetch and extract a single page (KB source type 'url'). ``known`` as for ``crawl``."""
+    pages = await crawl(url, max_depth=0, max_pages=1, public_only=public_only, known=known)
     return pages[0] if pages else None

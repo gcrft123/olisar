@@ -3,8 +3,8 @@
 Owned by the bot process (single embed-quota owner). One pending source is
 processed per call: claim it, gather chunks via network/extraction *outside* any
 DB transaction (so crawls don't hold a write lock), then write chunks in a short
-transaction. The chunks land with embedded=False; the memory worker's embed pass
-vectorizes them. Re-ingest is idempotent (old chunks + vectors are replaced).
+transaction. The chunks land with embedded=False; olisar.knowledge.index vectorizes
+them. Re-ingest is idempotent (old chunks + vectors are replaced).
 
 Re-reading is content-keyed rather than destructive: a passage whose text is unchanged keeps
 its row, and therefore its embedding, so a scheduled re-read of a page that hasn't changed
@@ -19,10 +19,11 @@ from collections import deque
 from pathlib import Path
 from typing import NamedTuple
 
-from sqlalchemy import select
+import trafilatura
+from sqlalchemy import bindparam, delete, insert, or_, select, update
 
 from olisar.db.engine import session_scope
-from olisar.db.models import KBChunk, KBSource, KBSourceType, KBStatus, utcnow
+from olisar.db.models import KBChunk, KBPage, KBSource, KBSourceType, KBStatus, utcnow
 from olisar.knowledge.chunker import chunk_document
 from olisar.knowledge.crawler import Page, crawl, fetch_page
 from olisar.knowledge.extract import extract_document
@@ -32,27 +33,75 @@ from olisar.memory.writer import estimate_tokens
 log = logging.getLogger("olisar.knowledge.ingest")
 
 
-async def _gather(stype: KBSourceType, uri: str, depth: int, max_pages: int) -> list[dict]:
-    """Network/extraction only — no DB. Returns chunk records. Web sources are read from
-    public addresses only, every one of them (see ``KBSource.public_only``)."""
+# What turned a page's HTML into passages: the extraction library, and a number to raise when
+# a change here, in the crawler or in the chunker alters the passages an unchanged page gives.
+# Until its pages change, a source keeps the passages the last reader made of them.
+READER = f"trafilatura {trafilatura.__version__}, 1"
+
+
+async def _gather(
+    stype: KBSourceType, uri: str, depth: int, max_pages: int, known: dict[str, Page] | None = None
+) -> list[Page]:
+    """Network/extraction only — no DB. Web sources are read from public addresses only,
+    every one of them (see ``KBSource.public_only``). A page in ``known`` that hasn't changed
+    comes back without its text."""
     if stype == KBSourceType.doc:
         # pypdf and python-docx can take seconds over a big file, and this runs on the
         # event loop the bot and the API share, so they get a worker thread.
         text = await asyncio.to_thread(extract_document, uri)
-        pages = [Page(url=None, title=Path(uri).name, text=text)]
-    elif stype == KBSourceType.url:
-        page = await fetch_page(uri, public_only=True)
-        pages = [page] if page else []
-    elif stype == KBSourceType.website:
-        pages = await crawl(uri, max_depth=depth, max_pages=max_pages, public_only=True)
-    else:
-        pages = []
+        return [Page(url=None, title=Path(uri).name, text=text)]
+    if stype == KBSourceType.url:
+        page = await fetch_page(uri, public_only=True, known=known)
+        return [page] if page else []
+    if stype == KBSourceType.website:
+        return await crawl(
+            uri, max_depth=depth, max_pages=max_pages, public_only=True, known=known
+        )
+    return []
 
+
+def _records(pages: list[Page], stored: dict[str | None, list[str]]) -> list[dict]:
+    """The passages of ``pages`` in order. ``stored`` is the ones already held, by page, which
+    is what an unchanged page still says."""
     records: list[dict] = []
     for page in pages:
-        for chunk in chunk_document(page.text):
-            records.append({"text": chunk, "url": page.url, "title": page.title})
+        chunks = stored.get(page.url, []) if page.text is None else chunk_document(page.text)
+        records.extend({"text": c, "url": page.url, "title": page.title} for c in chunks)
     return records
+
+
+async def _known_pages(session, source_id: int) -> dict[str, Page]:
+    """The pages of a source that don't have to be parsed again if they haven't changed:
+    read by this READER, with their passages still here."""
+    rows = await session.scalars(
+        select(KBPage).where(
+            KBPage.source_id == source_id,
+            KBPage.reader == READER,
+            KBPage.url.in_(select(KBChunk.page_url).where(KBChunk.source_id == source_id)),
+        )
+    )
+    return {
+        r.url: Page(
+            url=r.url, title=r.title, text=None, links=r.links,
+            etag=r.etag, last_modified=r.last_modified, digest=r.digest,
+        )
+        for r in rows
+    }
+
+
+async def _store_pages(session, source_id: int, pages: list[Page]) -> None:
+    await session.execute(delete(KBPage).where(KBPage.source_id == source_id))
+    rows = [
+        {
+            "source_id": source_id, "url": p.url, "title": p.title, "links": p.links,
+            "etag": p.etag, "last_modified": p.last_modified, "digest": p.digest,
+            "reader": READER,
+        }
+        for p in pages
+        if p.digest
+    ]
+    if rows:
+        await session.execute(insert(KBPage), rows)
 
 
 class ChunkPlan(NamedTuple):
@@ -96,42 +145,58 @@ def plan_chunk_sync(existing: list[tuple[int, str]], records: list[dict]) -> Chu
 
 async def _apply_chunk_plan(session, source_id: int, guild_id: int, plan: ChunkPlan) -> None:
     """Write a :func:`plan_chunk_sync` result. Reused rows keep their id, and with it their
-    embedding and ``embedded`` flag; only their position and page metadata move."""
+    embedding and ``embedded`` flag; only their position and page metadata move.
+
+    One batch per kind of change rather than a statement per passage. This transaction holds
+    SQLite's only write lock, and a big source that had changed throughout kept it past the
+    5 seconds other writers wait for it."""
     if plan.reuse:
-        rows = {
-            row.id: row
-            for row in (
-                await session.scalars(
-                    select(KBChunk).where(KBChunk.id.in_([r[0] for r in plan.reuse]))
-                )
-            ).all()
-        }
-        for chunk_id, ordinal, url, title in plan.reuse:
-            row = rows.get(chunk_id)
-            if row is None:  # deleted underneath us — the insert path covers the text
-                continue
-            row.ordinal = ordinal
-            row.page_url = url
-            row.heading_path = title
-
-    for chunk_id in plan.delete:
-        await delete_embedding(session, "kb_chunk_embedding", chunk_id)
-        row = await session.get(KBChunk, chunk_id)
-        if row is not None:
-            await session.delete(row)
-
-    for ordinal, rec in plan.insert:
-        session.add(
-            KBChunk(
-                source_id=source_id,
-                guild_id=guild_id,
-                ordinal=ordinal,
-                content=rec["text"],
-                token_count=estimate_tokens(rec["text"]),
-                page_url=rec.get("url"),
-                heading_path=rec.get("title"),
-                embedded=False,
+        moved = KBChunk.__table__
+        await session.execute(
+            update(moved)
+            .where(
+                moved.c.id == bindparam("chunk_id"),
+                # Most of a re-read finds each passage where it was: leave those unwritten.
+                or_(
+                    moved.c.ordinal != bindparam("new_ordinal"),
+                    moved.c.page_url.is_distinct_from(bindparam("new_url")),
+                    moved.c.heading_path.is_distinct_from(bindparam("new_title")),
+                ),
             )
+            .values(
+                ordinal=bindparam("new_ordinal"),
+                page_url=bindparam("new_url"),
+                heading_path=bindparam("new_title"),
+            ),
+            [
+                {"chunk_id": cid, "new_ordinal": ordinal, "new_url": url, "new_title": title}
+                for cid, ordinal, url, title in plan.reuse
+            ],
+        )
+
+    if plan.delete:
+        await delete_embedding(session, "kb_chunk_embedding", *plan.delete)
+        await session.execute(
+            delete(KBChunk.__table__).where(KBChunk.__table__.c.id == bindparam("chunk_id")),
+            [{"chunk_id": cid} for cid in plan.delete],
+        )
+
+    if plan.insert:
+        await session.execute(
+            insert(KBChunk),
+            [
+                {
+                    "source_id": source_id,
+                    "guild_id": guild_id,
+                    "ordinal": ordinal,
+                    "content": rec["text"],
+                    "token_count": estimate_tokens(rec["text"]),
+                    "page_url": rec.get("url"),
+                    "heading_path": rec.get("title"),
+                    "embedded": False,
+                }
+                for ordinal, rec in plan.insert
+            ],
         )
 
 
@@ -156,10 +221,11 @@ async def process_pending_sources() -> bool:
         src.last_checked_at = utcnow()
         sid, stype, uri = src.id, src.type, src.uri
         depth, max_pages, gid = src.crawl_depth, src.max_pages, src.guild_id
+        known = await _known_pages(session, sid)
 
     # Gather outside any transaction (network-bound).
     try:
-        records = await _gather(stype, uri, depth, max_pages)
+        pages = await _gather(stype, uri, depth, max_pages, known)
     except Exception as exc:
         log.exception("ingest failed for source %s", sid)
         async with session_scope() as session:
@@ -174,12 +240,16 @@ async def process_pending_sources() -> bool:
         src = await session.get(KBSource, sid)
         if src is None:
             return True
-        existing = [
-            (row.id, row.content)
-            for row in (
-                await session.scalars(select(KBChunk).where(KBChunk.source_id == sid))
-            ).all()
-        ]
+        existing: list[tuple[int, str]] = []
+        stored: dict[str | None, list[str]] = {}
+        for chunk_id, content, page_url in await session.execute(
+            select(KBChunk.id, KBChunk.content, KBChunk.page_url)
+            .where(KBChunk.source_id == sid)
+            .order_by(KBChunk.ordinal)
+        ):
+            existing.append((chunk_id, content))
+            stored.setdefault(page_url, []).append(content)
+        records = _records(pages, stored)
 
         if not records:
             # A read that came back empty is a failed read, not an emptied source. This used
@@ -199,12 +269,15 @@ async def process_pending_sources() -> bool:
 
         plan = plan_chunk_sync(existing, records)
         await _apply_chunk_plan(session, sid, gid, plan)
+        await _store_pages(session, sid, pages)
         src.status = KBStatus.ready
         src.last_ingested_at = utcnow()
         src.error = None
 
     log.info(
-        "ingested source %s: %d passages (%d new, %d unchanged, %d dropped)",
+        "ingested source %s: %d passages (%d new, %d unchanged, %d dropped); "
+        "%d of %d pages hadn't changed",
         sid, len(records), len(plan.insert), len(plan.reuse), len(plan.delete),
+        sum(p.text is None for p in pages), len(pages),
     )
     return True

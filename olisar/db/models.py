@@ -937,6 +937,29 @@ class KBChunk(Base):
     source: Mapped[KBSource] = relationship(back_populates="chunks")
 
 
+class KBPage(Base):
+    """What the last read of a web source learned about one page besides its passages, so the
+    next read can ask the site whether the page changed and skip parsing it when it hasn't."""
+
+    __tablename__ = "kb_page"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    source_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("kb_source.id", ondelete="CASCADE"), index=True
+    )
+    url: Mapped[str] = mapped_column(Text)
+    title: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # The same-site links on it, in page order. NULL when the crawl went no deeper than this
+    # page and never looked.
+    links: Mapped[list | None] = mapped_column(JSON(none_as_null=True), nullable=True)
+    etag: Mapped[str | None] = mapped_column(Text, nullable=True)
+    last_modified: Mapped[str | None] = mapped_column(Text, nullable=True)
+    digest: Mapped[str] = mapped_column(String(64))  # SHA-256 of the HTML
+    # The code that turned the page into passages (olisar.knowledge.ingest.READER). A page
+    # read by another version is read again in full.
+    reader: Mapped[str] = mapped_column(String(64))
+
+
 # ─── Proactivity ───────────────────────────────────────────────────────────────
 
 
