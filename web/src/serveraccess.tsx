@@ -224,7 +224,7 @@ export function ServerAccess({ s, kind = 'own', verb, busy, report, folded, user
       onChange={(host) => s.set({ host })}
       onBlur={() => { s.split() }}
       onPaste={(e) => {
-        // Pasted over nothing, or over everything: `gyp@host:2222` fills all three fields.
+        // Pasted over nothing, or over everything: `sam@host:2222` fills all three fields.
         const el = e.currentTarget, text = e.clipboardData.getData('text')
         if (el.selectionStart !== 0 || el.selectionEnd !== el.value.length) return
         const got = splitAddress(text)

@@ -114,7 +114,7 @@ class HostKeyPinningTests(unittest.IsolatedAsyncioTestCase):
     async def test_a_key_pinned_before_ports_still_counts_on_port_22(self) -> None:
         """Port 22 keeps the bare host as its name, the only one there was. Another port on the
         same address can be another machine, so it's pinned on its own."""
-        self.assertEqual(remote.Target("Server.example.com", "gyp").key, "server.example.com")
+        self.assertEqual(remote.Target("Server.example.com", "sam").key, "server.example.com")
         old = asyncssh.generate_private_key("ssh-ed25519").export_public_key().decode().split()
         await runtime_config.save(server_known_hosts=f"127.0.0.1 {old[0]} {old[1]}\n")
         await self.serve(asyncssh.generate_private_key("ssh-ed25519"))

@@ -633,7 +633,7 @@ const SETUP_STATE = {
 }
 const MOCK_AT = {
   cloud: { host: '203.0.113.9', user: 'ubuntu', port: 22 },
-  home: { host: '192.168.1.20', user: 'gyp', port: 2222 },
+  home: { host: '192.168.1.20', user: 'sam', port: 2222 },
 }
 const isPrivate = (host: string) => /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|f[cd]|fe80:)/i.test(host) || host.endsWith('.local') || !/[.:]/.test(host)
 

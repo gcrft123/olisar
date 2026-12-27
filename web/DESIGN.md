@@ -564,14 +564,14 @@ Address
 [ 192.168.1.20                      ]
 > On a Mac or Windows PC, turn on SSH first
 User                        Port
-[ gyp                     ] [ 22    ]
+[ sam                     ] [ 22    ]
 How Olisar signs in
 [ Password | SSH key ]
-[ Password for gyp                  ]
+[ Password for sam                  ]
 Used once to add Olisar’s SSH key ...
 [ Check connection ]  (v) Connected
 Debian GNU/Linux 13 · x86-64 · 303 GB free
-Deploying installs Docker and lets gyp use it, which gives gyp root-level control of the server.
+Deploying installs Docker and lets sam use it, which gives sam root-level control of the server.
 ```
 
 | State | Shows |
@@ -583,7 +583,7 @@ Deploying installs Docker and lets gyp use it, which gives gyp root-level contro
 | Edited | the result goes the moment a field changes, and a check still running is ignored |
 
 - **A refused deploy, connect or move shows the same way,** through `fail()`. Report a problem joins it only when there's no command or password that would fix it.
-- **Pasting `gyp@host:2222` or `ssh://gyp@host:2222` into Address fills all three fields.** Typing it does the same on blur.
+- **Pasting `sam@host:2222` or `ssh://sam@host:2222` into Address fills all three fields.** Typing it does the same on blur.
 - **The result is a `role="status"` region, and nothing above it moves.** What's below it closes or opens the gap on a transform (`<Glide>` in onboarding.tsx).
 - **The password stays in React state.** It never goes in a toast, a report's prefill, a log box, storage or a URL. `done()` clears it once the thing it was typed for has worked.
 - **`kind="cloud"` is the short form:** the key to paste when creating the VM, its IP address, and "User and port" in a disclosure. It opens the password field only when the server asks for one.
