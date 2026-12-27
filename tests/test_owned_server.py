@@ -366,12 +366,14 @@ class OwnedServerTests(unittest.IsolatedAsyncioTestCase):
 
         with (
             mock.patch.object(remote, "import_data", mock.AsyncMock(side_effect=RuntimeError("Lost the connection."))),
-            mock.patch.object(remote, "stop_install", mock.AsyncMock(side_effect=OSError("unreachable"))),
+            mock.patch.object(remote, "stop_install", mock.AsyncMock(side_effect=OSError("unreachable"))) as stop,
+            mock.patch.object(migrate, "_STOP_TRIES", (0, 0)),
             mock.patch("olisar.runtime.server.stop_bot", mock.AsyncMock()),
             mock.patch("olisar.runtime.server.start_bot", started),
         ):
             got = await migrate.move(None, "server", "127.0.0.1", "sam", port=self.port)
         self.assertEqual(got["error"], "Lost the connection. The bot may also be running on 127.0.0.1, in ~/olisar. Stop it there.")
+        self.assertEqual((stop.await_count, started.await_count), (2, 2), "the bot has to come back with its data")
         self.assertEqual((await remote._load()).hosting_mode, "local")
 
     async def test_a_failed_move_between_servers_starts_the_old_one_again(self) -> None:

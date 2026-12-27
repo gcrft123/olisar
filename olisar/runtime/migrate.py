@@ -338,6 +338,11 @@ _WHERE = (
 )
 
 
+# Seconds before each try at stopping what a failed move started. Losing the connection is a
+# likely reason for the move to have failed, and it's often back a moment later.
+_STOP_TRIES = (0, 10, 20)
+
+
 async def _undo(snap: dict, dest: Target, app_dir: str) -> str:
     """Point this bot back at where it ran before a move that failed, and stop what the move
     started. A deploy that got as far as ``app_dir`` can have left the bot running there, on the
@@ -347,9 +352,12 @@ async def _undo(snap: dict, dest: Target, app_dir: str) -> str:
     from olisar.runtime import remote
 
     left = ""
-    if app_dir:
+    for wait in _STOP_TRIES if app_dir else ():
+        await asyncio.sleep(wait)
         try:
             await remote.stop_install(dest, app_dir)
+            left = ""
+            break
         except Exception as exc:  # noqa: BLE001 — the bot still has to come back where it was
             log.warning("couldn't stop ~/%s on %s after a failed move: %s", app_dir, dest.host, exc)
             left = f" The bot may also be running on {dest.host}, in ~/{app_dir}. Stop it there."
