@@ -9,7 +9,8 @@ from __future__ import annotations
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from sqlalchemy import select
+from sqlalchemy import func, select
+from sqlalchemy.orm import defer
 
 from api.auth.deps import GuildContext, require_admin, require_guild_admin, require_operator
 from api.botinfo import bot_name
@@ -662,7 +663,7 @@ async def put_proactivity(body: ProactivityIn, gctx: GuildContext = Depends(requ
 
 
 @router.get("/channels")
-async def get_channels(gctx: GuildContext = Depends(require_guild_admin)):
+async def get_channels(gctx: GuildContext = Depends(require_guild_admin)) -> list[dict]:
     """Full channel roster (synced by the bot) with each channel's current mode."""
     guild = gctx.guild_id
     async with session_scope() as session:
@@ -779,7 +780,7 @@ async def put_channel(body: ChannelModeIn, gctx: GuildContext = Depends(require_
 
 
 @router.get("/roles")
-async def get_roles(gctx: GuildContext = Depends(require_guild_admin)):
+async def get_roles(gctx: GuildContext = Depends(require_guild_admin)) -> list[dict]:
     """The guild's roles (synced by the bot), highest first — for the access picker."""
     async with session_scope() as session:
         rows = (
@@ -796,22 +797,33 @@ async def get_roles(gctx: GuildContext = Depends(require_guild_admin)):
 
 
 @router.get("/profiles")
-async def get_profiles(gctx: GuildContext = Depends(require_guild_admin)):
+async def get_profiles(gctx: GuildContext = Depends(require_guild_admin)) -> list[dict]:
     """The private profiles Olisar has built of members in this server — roles, the
     impression synthesized from their messages, and remembered facts. Opted-out
     members are excluded. Sorted so members it's actually learned about come first."""
     async with session_scope() as session:
+        # Columns, not mapped objects: a big server has thousands of both, and building the
+        # objects took longer than reading the rows.
         profs = (
-            await session.scalars(
-                select(UserProfile).where(
+            await session.execute(
+                select(
+                    UserProfile.user_id, UserProfile.display_name, UserProfile.avatar,
+                    UserProfile.roles, UserProfile.persona_summary,
+                    UserProfile.messages_since_persona, UserProfile.first_seen,
+                    UserProfile.last_seen,
+                ).where(
                     UserProfile.guild_id == gctx.guild_id,
                     UserProfile.memory_opt_out.is_(False),
                 )
             )
         ).all()
         mems = (
-            await session.scalars(
-                select(UserMemory).where(UserMemory.guild_id == gctx.guild_id)
+            await session.execute(
+                select(
+                    UserMemory.user_id, UserMemory.kind, UserMemory.content, UserMemory.created_at
+                )
+                .where(UserMemory.guild_id == gctx.guild_id)
+                .order_by(UserMemory.salience.desc(), UserMemory.id)
             )
         ).all()
 
@@ -821,7 +833,6 @@ async def get_profiles(gctx: GuildContext = Depends(require_guild_admin)):
 
     out = []
     for p in profs:
-        ms = sorted(by_user.get(p.user_id, []), key=lambda x: x.salience, reverse=True)
         out.append({
             "user_id": str(p.user_id),
             "display_name": p.display_name or str(p.user_id),
@@ -843,7 +854,7 @@ async def get_profiles(gctx: GuildContext = Depends(require_guild_admin)):
                     "content": x.content,
                     "created_at": x.created_at.isoformat() if x.created_at else None,
                 }
-                for x in ms
+                for x in by_user.get(p.user_id, ())
             ],
         })
     # Impressions first, then members it only remembers facts about, then the rest —
@@ -887,7 +898,11 @@ async def get_extensions(gctx: GuildContext = Depends(require_guild_admin)):
                 )
             ).all()
         }
-        pkgs = {p.key: p for p in (await session.scalars(select(ExtensionPackage))).all()}
+        # Without its source and compiled code: most of the row, and none of it is listed.
+        listed = select(ExtensionPackage).options(
+            defer(ExtensionPackage.source_ts), defer(ExtensionPackage.compiled_js)
+        )
+        pkgs = {p.key: p for p in (await session.scalars(listed)).all()}
 
     def _signed_by(pkg):
         if pkg is None or not pkg.publisher_key:
@@ -1002,7 +1017,7 @@ async def put_extension_settings(
 
 
 @router.get("/facts")
-async def get_facts(gctx: GuildContext = Depends(require_guild_admin)):
+async def get_facts(gctx: GuildContext = Depends(require_guild_admin)) -> list[dict]:
     """The guild glossary — durable server lore Olisar carries into every reply."""
     async with session_scope() as session:
         rows = (
@@ -1096,18 +1111,25 @@ async def get_stats(admin: AdminUser = Depends(require_admin)):
     """Gemini usage is bot-wide (one quota), so this stays account-scoped."""
     today = quota_day()
     async with session_scope() as session:
-        rows = (await session.scalars(select(GeminiUsage))).all()
-    by_model: dict[str, dict] = {}
-    today_requests = today_grounding = 0
-    for r in rows:
-        agg = by_model.setdefault(r.model, {"requests": 0, "tokens": 0, "grounding": 0})
-        agg["requests"] += r.request_count
-        agg["tokens"] += r.token_count
-        agg["grounding"] += r.grounding_count
-        if r.day == today:
-            today_requests += r.request_count
-            today_grounding += r.grounding_count
+        sums = (
+            func.coalesce(func.sum(GeminiUsage.request_count), 0),
+            func.coalesce(func.sum(GeminiUsage.token_count), 0),
+            func.coalesce(func.sum(GeminiUsage.grounding_count), 0),
+        )
+        rows = (
+            await session.execute(
+                select(GeminiUsage.model, *sums)
+                .group_by(GeminiUsage.model)
+                .order_by(func.min(GeminiUsage.id))
+            )
+        ).all()
+        today_requests, _, today_grounding = (
+            await session.execute(select(*sums).where(GeminiUsage.day == today))
+        ).one()
     return {
         "today": {"requests": today_requests, "grounding": today_grounding},
-        "by_model": by_model,
+        "by_model": {
+            model: {"requests": requests, "tokens": tokens, "grounding": grounding}
+            for model, requests, tokens, grounding in rows
+        },
     }

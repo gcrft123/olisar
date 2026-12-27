@@ -140,17 +140,30 @@ def indexing(rows, counts: dict[int, int], now: datetime) -> dict | None:
 
 
 async def check(guild_id: int, *, now: datetime, bots: set[int] | None = None) -> dict:
+    try:
+        tier = await gemini_tier.current()
+    except Exception:  # noqa: BLE001 — unknown reads as the free tier
+        tier = None
+    paid = tier == gemini_tier.PAID
     async with session_scope() as session:
         scope = await build_scope(session, guild_id, now=now, bots=bots)
-        count, channels, first, last, avg_chars = (
+        count, channels, first, last = (
             await session.execute(
                 select(
                     func.count(), func.count(func.distinct(SearchMessage.channel_id)),
                     func.min(SearchMessage.created_at), func.max(SearchMessage.created_at),
-                    func.avg(func.length(SearchMessage.content)),
                 ).where(*scope.where())
             )
         ).one()
+        # Only a dollar estimate needs it, and it's the one figure that has to read every
+        # message rather than the index over them.
+        avg_chars = (
+            await session.scalar(
+                select(func.avg(func.length(SearchMessage.content))).where(*scope.where())
+            )
+            if paid
+            else None
+        )
         per_channel = dict(
             (await session.execute(
                 select(SearchMessage.channel_id, func.count())
@@ -165,11 +178,6 @@ async def check(guild_id: int, *, now: datetime, bots: set[int] | None = None) -
     calls = plan(count)
     avg_chars = float(avg_chars or 60)
 
-    try:
-        tier = await gemini_tier.current()
-    except Exception:  # noqa: BLE001 — unknown reads as the free tier
-        tier = None
-    paid = tier == gemini_tier.PAID
     requests = calls["lite"] + calls["strong"] + calls["chat"]
     seconds = 8 + count / 25000 + calls["lite"] * (4.5 if paid else 8.5) + calls["strong"] * 20 + calls["chat"] * 7
     cost: dict = {"tier": "paid" if paid else "free", "minutes": max(1, math.ceil(seconds / 60)), "requests": requests}
