@@ -14,9 +14,10 @@ from __future__ import annotations
 
 import os
 import secrets
-from datetime import timedelta, timezone
+from datetime import datetime, timedelta, timezone
 
 from itsdangerous import BadSignature, URLSafeSerializer
+from sqlalchemy import select
 
 from olisar import runtime_config
 from olisar.db.engine import session_scope
@@ -68,6 +69,12 @@ async def _unsign_sid(token: str, salt: str = _ADMIN_SALT) -> str | None:
         return None
 
 
+def _expired(expires: datetime) -> bool:
+    if expires.tzinfo is None:  # SQLite returns naive datetimes
+        expires = expires.replace(tzinfo=timezone.utc)
+    return expires < utcnow()
+
+
 async def create_session(admin_user_id: int) -> str:
     sid = secrets.token_urlsafe(32)
     async with session_scope() as session:
@@ -86,17 +93,22 @@ async def get_admin_for_token(token: str) -> AdminUser | None:
     sid = await _unsign_sid(token)
     if not sid:
         return None
+    # Every signed-in request starts here, so the session and its admin come in one query.
     async with session_scope() as session:
-        sess = await session.get(Session, sid)
-        if sess is None:
+        found = (
+            await session.execute(
+                select(Session, AdminUser)
+                .outerjoin(AdminUser, AdminUser.discord_user_id == Session.admin_user_id)
+                .where(Session.sid == sid)
+            )
+        ).one_or_none()
+        if found is None:
             return None
-        expires = sess.expires_at
-        if expires.tzinfo is None:  # SQLite returns naive datetimes
-            expires = expires.replace(tzinfo=timezone.utc)
-        if expires < utcnow():
+        sess, admin = found
+        if _expired(sess.expires_at):
             await session.delete(sess)
             return None
-        return await session.get(AdminUser, sess.admin_user_id)
+        return admin
 
 
 async def delete_session(token: str) -> None:
@@ -142,16 +154,19 @@ async def get_member_for_token(token: str) -> tuple[MemberUser, str] | None:
     if not sid:
         return None
     async with session_scope() as session:
-        sess = await session.get(MemberSession, sid)
-        if sess is None:
+        found = (
+            await session.execute(
+                select(MemberSession, MemberUser)
+                .outerjoin(MemberUser, MemberUser.discord_user_id == MemberSession.member_user_id)
+                .where(MemberSession.sid == sid)
+            )
+        ).one_or_none()
+        if found is None:
             return None
-        expires = sess.expires_at
-        if expires.tzinfo is None:  # SQLite returns naive datetimes
-            expires = expires.replace(tzinfo=timezone.utc)
-        if expires < utcnow():
+        sess, member = found
+        if _expired(sess.expires_at):
             await session.delete(sess)
             return None
-        member = await session.get(MemberUser, sess.member_user_id)
         if member is None:
             return None
         return member, sess.csrf_secret

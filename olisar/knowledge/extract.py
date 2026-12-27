@@ -39,4 +39,5 @@ def _extract_docx(path: str) -> str:
     import docx
 
     document = docx.Document(path)
-    return "\n\n".join(p.text for p in document.paragraphs if p.text.strip())
+    # Once per paragraph: python-docx builds .text from the XML each time it's read.
+    return "\n\n".join(text for p in document.paragraphs if (text := p.text).strip())

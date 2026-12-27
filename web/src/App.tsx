@@ -1,25 +1,30 @@
-import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import React, { Suspense, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { api, setGuild as apiSetGuild, setOnUnauthorized, Unauthorized } from './api'
 import { botName, setBotName } from './botname'
 import { Modal, confirmDialog, fromToasts, restoreFocus, toast } from './overlays'
 import { Icon, CheckMark, CloseX, CopyGlyph, DiscordLogo, type IconName } from './icons'
 import {
-  Persona, Behavior, Messages, Channels, Access, Knowledge, Members, Extensions, ApiKeys, Docs,
+  Persona, Behavior, Messages, Channels, Access, Knowledge, Members, Extensions, ApiKeys,
 } from './pages'
-import { AI_STUDIO_KEYS, Usage, usd, type Billing } from './usage'
-import { Developer } from './developer'
-import { MemberPortal } from './member'
-import { SetupWizard, type SetupStatus } from './setup'
-import { ServerControlPanel } from './server'
+import { AI_STUDIO_KEYS, usd, type Billing } from './billing'
+import type { SetupStatus } from './setup'
+import { lazyPage, preloadPages } from './lazypage'
 import { Onboarding, Pane, useArrived, useForm, useInert, useShell } from './onboarding'
 import { SHAPE } from './form'
 import { BotFailed, BotMenu, BotProblem, intentList, useBots, type BotError } from './bots'
 import { SECTIONS as SETTINGS_SECTIONS, FeedbackButton, FeedbackHost, ScreenCorners, SettingsModal, clearPendingReport, pendingReport, type SectionId } from './settings'
 import type { FeedbackPrefill } from './feedback'
-import { Badge, PageBoundary, copyText, currentPageActions, hasDraft, hasUnsavedChanges, usePoll, type BadgeGlyph, type BadgeTone } from './ui'
-import { DOCS } from './docs'
+import { Badge, PageBoundary, Spinner, copyText, currentPageActions, hasDraft, hasUnsavedChanges, usePoll, type BadgeGlyph, type BadgeTone } from './ui'
 import { CommandPalette, usePaletteHotkey, type Command } from './palette'
 import { uiScale } from './theme'
+
+const Usage = lazyPage(() => import('./usage').then((m) => ({ default: m.Usage })))
+const Docs = lazyPage(() => import('./docspage'))
+const Developer = lazyPage(() => import('./developer').then((m) => ({ default: m.Developer })))
+const loadMember = () => import('./member')
+const MemberPortal = lazyPage(() => loadMember().then((m) => ({ default: m.MemberPortal })))
+const SetupWizard = lazyPage(() => import('./setup').then((m) => ({ default: m.SetupWizard })))
+const ServerControlPanel = lazyPage(() => import('./server').then((m) => ({ default: m.ServerControlPanel })))
 
 // Settings as the first-run frame offers it: setup and sign-in, then the server panel, which
 // also reads the VM's logs.
@@ -67,6 +72,8 @@ type Guild = { id: string; name: string; icon: string }
 type Invite = { url: string; available: boolean }
 type TunnelInfo = { available: boolean; running: boolean; helper: boolean; hostname: string; public_url: string }
 const GUILD_KEY = 'olisar_guild'
+// The server on screen last, whichever bot's it was: early.ts reads it before the script loads.
+const LAST_GUILD_KEY = 'olisar.guild.last'
 // Every bot's console is the same origin, so each remembers its server under its own key
 // (the original bot keeps the old one, and with it the selection it already had).
 const guildKey = (botId: string) => (botId && botId !== 'default' ? `${GUILD_KEY}:${botId}` : GUILD_KEY)
@@ -121,6 +128,10 @@ function useTabRouting(
   }, [tab, setTab, guard])
 }
 
+function Waiting({ children = 'Loading…' }: { children?: React.ReactNode }) {
+  return <div className="loading" role="status"><span className="spinner" /> {children}</div>
+}
+
 export default function App() {
   // The desktop app runs several bots behind one console; this is which one it's showing
   // (unavailable — and so ignored — on a console a bot serves directly).
@@ -152,6 +163,11 @@ export default function App() {
   // Below 860px the rail is a drawer rather than a column (see index.css).
   const [navOpen, setNavOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
+  // The documentation's text, for the palette to search. Read the first time it opens.
+  const [docs, setDocs] = useState<{ id: string; title: string; body: string }[]>([])
+  useEffect(() => {
+    if (paletteOpen && !docs.length) import('./docs').then((m) => setDocs(m.DOCS)).catch(() => {})
+  }, [paletteOpen, docs.length])
 
   // Any 401 (e.g. the session was revoked because the account lost Manage Server)
   // drops straight back to the login screen, so a now-powerless page can't linger.
@@ -250,13 +266,24 @@ export default function App() {
     setSettingsOpen(true)
   }, [auth])
 
+  useEffect(() => { preloadPages() }, [])
+
   // First-run gate: if the backend reports no config yet, show the setup wizard
-  // before the normal Discord login. If the status call fails (e.g. an older
-  // backend), assume configured and proceed.
+  // before the normal Discord login. The desktop window opens while its bot is still starting:
+  // the gateway holds this call until it's up, and answers 502 or 503 for one that's taking
+  // very long, so ask again. If the call fails otherwise (e.g. an older backend), assume
+  // configured and proceed.
   useEffect(() => {
-    api.setupStatus()
+    let again: ReturnType<typeof setTimeout> | undefined
+    let gone = false
+    const read = () => api.setupStatus()
       .then((s: SetupStatus) => { setSetupInfo(s); setSetup(s.configured ? 'done' : 'needed') })
-      .catch(() => setSetup('done'))
+      .catch((e: { status?: number }) => {
+        if (e.status !== 502 && e.status !== 503) setSetup('done')
+        else if (!gone) again = setTimeout(read, 1000)
+      })
+    void read()
+    return () => { gone = true; clearTimeout(again) }
   }, [])
 
   // Routing is by SESSION, not by URL: the app is served by StaticFiles, so a hard refresh
@@ -267,9 +294,13 @@ export default function App() {
     if (setup !== 'done') return
     api.me()
       .then((m) => { setBotName(m.bot_name); setMe(m); setAuth('in') })
-      .catch(() => api.memberSession()
-        .then((s) => { setBotName(s.bot_name); setMemberSession(s); setAuth('member') })
-        .catch(() => setAuth('out')))
+      .catch(() => {
+        // Most people who aren't signed in here are members, so their portal loads meanwhile.
+        loadMember().catch(() => {})
+        return api.memberSession()
+          .then((s) => { setBotName(s.bot_name); setMemberSession(s); setAuth('member') })
+          .catch(() => setAuth('out'))
+      })
   }, [setup])
 
   // Remote-access (Tailscale Funnel) status, so the sidebar can surface the public
@@ -362,6 +393,7 @@ export default function App() {
       const sel = gs.find((g) => g.id === saved)?.id ?? gs[0].id
       apiSetGuild(sel)
       setGuildState(sel)
+      localStorage.setItem(LAST_GUILD_KEY, sel)
     }
   }
   useEffect(() => {
@@ -381,11 +413,11 @@ export default function App() {
   if (new URLSearchParams(window.location.search).has('denied')) return <AccessDenied />
   // The bot on screen couldn't start. Everything below would just fail to reach it.
   if (bots.current?.state === 'failed') return <BotFailed bot={bots.current} />
-  if (setup === 'checking' || bots.loading) return <div className="loading" role="status"><span className="spinner" /> Loading…</div>
+  if (setup === 'checking' || bots.loading) return <Waiting />
   // Setup, the server panel and sign-in share the first-run frame (onboarding.tsx). Each is
   // returned as the same element at the same place, so the frame and its form stay mounted
   // from one to the next.
-  if (setup === 'needed' && setupInfo) return <Onboarding sections={FIRST_RUN_SECTIONS}><SetupWizard status={setupInfo} onDone={async () => {
+  if (setup === 'needed' && setupInfo) return <Onboarding sections={FIRST_RUN_SECTIONS}><PageBoundary page="Setup" frame={(error) => <Pane>{error}</Pane>}><Suspense fallback={<Pane>{null}</Pane>}><SetupWizard status={setupInfo} onDone={async () => {
     fromSetup.current = true
     // Re-read status so routing sees the just-saved config. A server-hosting setup (deploy /
     // reconnect) changes hosting_mode to 'server'; without this refresh, the stale mount-time
@@ -393,28 +425,32 @@ export default function App() {
     // client id in server mode and dead-ends at Discord's "Invalid form body".
     try { setSetupInfo(await api.setupStatus()) } catch { /* keep prior status */ }
     setSetup('done')
-  }} /></Onboarding>
+  }} /></Suspense></PageBoundary></Onboarding>
   // Server hosting: the bot lives on the operator's VM. This local install is the loopback
   // control panel (start/stop over SSH) — no Discord login, no local console.
-  if (setup === 'done' && setupInfo?.hosting_mode === 'server') return <Onboarding sections={SERVER_SECTIONS}><ServerControlPanel /></Onboarding>
+  if (setup === 'done' && setupInfo?.hosting_mode === 'server') return <Onboarding sections={SERVER_SECTIONS}><PageBoundary page="Server" frame={(error) => <Pane>{error}</Pane>}><Suspense fallback={<Pane>{null}</Pane>}><ServerControlPanel /></Suspense></PageBoundary></Onboarding>
   // Straight after a local setup, the frame waits for sign-in with it rather than blanking.
   if (auth === 'loading') {
     return fromSetup.current
       ? <Onboarding sections={FIRST_RUN_SECTIONS}><Pane>{null}</Pane></Onboarding>
-      : <div className="loading" role="status"><span className="spinner" /> Loading…</div>
+      : <Waiting />
   }
   // Ahead of Login and of the guild loading below: a member has no `api.guilds()` and would
   // otherwise sit on "Loading your servers…" forever.
   if (auth === 'member' && memberSession) {
     return (
-      <MemberPortal
-        session={memberSession}
-        onSignOut={async () => { await api.logout(); setMemberSession(null); setAuth('out') }}
-      />
+      <PageBoundary page="Member portal" frame={(error) => <div className="login"><div className="box wide">{error}</div></div>}>
+        <Suspense fallback={<Waiting />}>
+          <MemberPortal
+            session={memberSession}
+            onSignOut={async () => { await api.logout(); setMemberSession(null); setAuth('out') }}
+          />
+        </Suspense>
+      </PageBoundary>
     )
   }
   if (auth === 'out') return <Onboarding sections={FIRST_RUN_SECTIONS}><Login /></Onboarding>
-  if (guilds === null) return <div className="loading" role="status"><span className="spinner" /> Loading your servers…</div>
+  if (guilds === null) return <Waiting>Loading your servers…</Waiting>
   if (guilds.length === 0) return <NoServers username={me?.username} invite={invite} onFound={adoptGuilds} onLogout={async () => { await api.logout(); setAuth('out') }} />
 
   // Both `tab` and `guild` key a remount below, which throws away whatever the page was
@@ -427,6 +463,7 @@ export default function App() {
     if (id === guild || !(await leaveGuard('this server'))) return
     apiSetGuild(id)
     localStorage.setItem(guildKey(bots.activeId), id)
+    localStorage.setItem(LAST_GUILD_KEY, id)
     setGuildState(id)
   }
   const current = guilds.find((g) => g.id === guild) ?? guilds[0]
@@ -491,7 +528,7 @@ export default function App() {
         : ''),
       run: () => { setSettingsPane(sec.id); setSettingsOpen(true) },
     })),
-    ...DOCS.map((d) => ({
+    ...docs.map((d) => ({
       id: 'doc:' + d.id, label: d.title, group: 'Docs', ic: 'docs' as IconName,
       // The body is searchable but never displayed, so typing a phrase from a page finds it.
       keywords: d.id,
@@ -635,7 +672,7 @@ export default function App() {
       <main key={guild ?? ''} id="console-main" tabIndex={-1} className={'main' + (tab === 'docs' ? ' docs-mode' : '')}>
         {isOperator && <PendingServers onApproved={() => { api.guilds().then(adoptGuilds).catch(() => {}) }} />}
         {/* Keyed by tab too, so moving to another page clears a failed one. */}
-        <PageBoundary key={tab} page={nav.find((n) => n.id === tab)?.label ?? tab}>{pages[tab]}</PageBoundary>
+        <PageBoundary key={tab} page={nav.find((n) => n.id === tab)?.label ?? tab}><Suspense fallback={<Spinner />}>{pages[tab]}</Suspense></PageBoundary>
       </main>
     </div>
   )

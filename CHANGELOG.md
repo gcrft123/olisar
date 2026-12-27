@@ -2,13 +2,217 @@
 
 Some replies Olisar meant as two messages went out as one, with an emoji pressed against the next word: "forgot you were the expert on yellow dustballs 💀could swear nyx had that same ugly tint lately". Nothing was dropping a break. Gemini reads the parts of a turn run together, so each reply Olisar had sent in pieces came back to it in the history as one glued line, and it wrote new replies the same way. Members' lines in the history were glued the same way, speaker into speaker.
 
+Starting and reconnecting did far more than they had to. Each start put every server's slash commands up twice, and Discord takes two such changes a minute, so startup then sat out the rest of that minute half finished, and a reconnect or an extension change in that time waited too. Every member was downloaded again just after the connection had delivered them, and saved one at a time: with ten servers of 1,000 members, catching up after a reconnect took 85 seconds. The bot also waited a fixed 2 seconds after its last server arrived and 5 seconds before every new session. On a small test server a start now finishes in 3 seconds instead of 65, and a reconnect in 2 instead of 9.
+
+Everything Olisar does unasked ran on a fixed clock: a look for a conversation to join every 25 seconds, for something to react to every 30, for a due reminder every 30. So a message waited 11 to 17 seconds on average after it was old enough to act on, and a reminder went out up to half a minute late.
+
+Some replies took two minutes to start. Olisar embeds each message to look up related memories before it asks the chat model anything, and that request waited in the same queue as background indexing, and for two minutes after Google had refused one. A Gemini model that never answered held a reply for a minute, large photos went to Gemini as posted, and searches the model asked for together ran one after another. An ordinary reply takes about as long as it did, because nearly all of that is the model writing and the typing time.
+
+Looking things up in memory took longer with every message stored, because finding old messages by meaning compared the question with every one of them, before each reply. Knowledge-base crawls fetched one page at a time and shared a worker with indexing, so each blocked the other, and saving a source that had changed throughout held the database for 10 seconds, longer than the 5 that other writers wait. Because crawls now follow links in page order, the first re-read after updating can change which pages a site over its page limit covers, once.
+
+Extensions stalled whenever a few members left a modal or a button prompt open: a slash command waiting for an answer holds a sandbox worker for up to 15 minutes, and every extension shared the same four.
+
+Opening the console over remote access was slow. Each connection through Tailscale's relay takes about half a second to open, a browser opened several of them, and the console downloaded code for screens nobody had opened before it asked for the first page's data. Over the public address, median load time dropped from 3.2 to 1.6 seconds on a first open, and from 1.2 to 0.5 on a reopen. The console and the bot also share one process and one SQLite file, so a page that read every message to count them held up the bot, and clearing a search index kept it from saving messages until it finished. On a test server with 400,000 indexed messages, 34 of the console's requests took 2.5 seconds one after another and now take 0.8.
+
+Launching waited too. The desktop app showed nothing for about four seconds while the backend loaded every library a bot might need, and the bot and console both waited for Tailscale, up to 97 seconds when it was unreachable. Updating downloaded the whole app or server image each time. Because the installed version runs the update, the first update onto this one still downloads everything.
+
+### Changed
+
+[99d7283] — A server's slash commands are sent to Discord only when they've changed, once, after checking what Discord already has.
+
+[24c98a4] — The member list is saved in batches from what the connection already delivered, and downloaded only when that came up short.
+
+[07606a3] — Channels and roles are saved only when something about them changed, instead of every 90 seconds, and every server's are saved before any channel's messages are read.
+
+[23caaaf] — Olisar is ready as soon as its last server arrives, and waits before a new session only when the last one began under 5 seconds ago.
+
+[23caaaf] — Olisar connects showing its last status until it has thought of a new one.
+
+[e6ad07a] — Olisar decides whether to join a conversation as soon as a message has gone 15 seconds unanswered, and whether to react once it's 5 seconds old, instead of at the next 25 or 30 second check.
+
+[e6ad07a] — A reminder is delivered at the time it was set for, not up to 30 seconds after.
+
+[e6ad07a] — Looking for something to join or react to takes one or two database queries however many servers and channels there are, where two servers of 12 channels took 32.
+
+[ae6caa3] — A reply waits at most 2 seconds for the embedding model to be free and 5 for it to answer, then goes ahead with the glossary, the member's impression and the resource channels but no related messages, summaries or facts.
+
+[ae6caa3] — Indexing leaves 10 of each minute's embedding requests for replies.
+
+[ec863c9] — Searches and memory lookups the model asks for together run at the same time.
+
+[bc5074f] — A message's images are downloaded at the same time, alongside its embedding and the message it replies to.
+
+[9bdb71b] — Time the typing indicator was already up while a slow reply was being written counts toward the first message's typing time.
+
+[d68e4b5] — After Google turns the embedding model away, Olisar skips it for as long as Google asks, between 5 seconds and 2 minutes, instead of always 2 minutes.
+
+[d68e4b5] — A memory search for text Olisar embedded recently works even while the embedding model is out.
+
+[f6a9774] — If a model hasn't responded to a reply in 15 seconds (30 for Gemini Pro), Olisar asks the next model too and uses the first answer.
+
+[f6a9774] — A model that loses that way, or hasn't answered after a minute, is skipped for 2 minutes instead of 15 seconds.
+
+[f6a9774] — The check on whether a message is addressed to Olisar gives each model at most 5 seconds.
+
+[8af4b81] — The connection to Google stays open for 3 minutes while idle between requests instead of closing after 15 seconds.
+
+[1dc1c6b] — Images over 1 MB are shrunk before they're sent to Gemini, to 2,048 pixels on the longest side for most photos.
+
+[6d13ea5] — On servers with more than about 8,000 remembered messages, finding old messages by meaning narrows them down with a short code per message first, cutting a search of 350,000 messages from 228 ms to 38 ms and what Olisar looks up before each reply from 270 ms to 46 ms.
+
+[2325de3] — On a server with 400,000 messages, Olisar's part of making a memory replay, leaving out the wait for Gemini, takes 4 seconds instead of 18 and no longer pauses the rest of the bot for up to a second and a half at a time.
+
+[40cdf94] — Summaries and member impressions find their messages without reading a channel's or member's whole history, which takes an impression's lookup from 70 ms to 2 ms.
+
+[77e906d] — Indexing a server's history reads up to 6,000 messages a minute instead of 600.
+
+[77e906d] — Images in old posts are described after the posts are indexed, at the same rate as before.
+
+[fbec6d4] — A bulk delete removes all its messages' vectors together, and an edit event that doesn't change the message isn't written.
+
+[ef37123] — With billing on, a backlog of messages waiting to be indexed by meaning is worked through up to ten times faster, keeping half of each minute's limit for replies.
+
+[6d13ea5] — The first start after updating builds those codes and the new indexes once, which takes about 13 seconds for 400,000 messages.
+
+[781c9f0] — Knowledge-base indexing runs beside source reading, starts within a couple of seconds, and uses up to half of the Gemini key's per-minute embedding limit.
+
+[781c9f0] — Asking the same thing again shortly after reuses the earlier embedding instead of requesting it again.
+
+[d6a3859] — Crawls fetch up to four pages at once, a tenth of a second apart, and parse each page once.
+
+[d6a3859] — Crawls honor a site's `Crawl-delay` up to 10 seconds and fetch one page at a time when one is set.
+
+[d6a3859] — Re-reads send back a page's `ETag` so unchanged pages aren't downloaded again, and skip parsing unchanged HTML when there's no `ETag`.
+
+[4e33a1a] — Crawls stop starting new pages after an hour.
+
+[1193107] — Word documents are extracted faster by reading each paragraph once instead of twice (338 ms of CPU instead of 609 ms for 3,000 paragraphs).
+
+[dd07a65] — Listing sources on the Knowledge page and deleting a source take one query per kind instead of one per source or per passage.
+
+[d6a3859] — Saving a re-read source writes passage changes in batches instead of one passage at a time.
+
+[6f576c3] — Installing or saving an extension no longer compiles the same source twice.
+
+[5dd0936] — A small extension tool runs in 0.25 ms instead of 1 ms, because its sandbox is prepared ahead of time.
+
+[5dd0936] — A sandbox process starts in half the time, 60 ms instead of 120 ms.
+
+[ce2b7f1] — `host.fetch` no longer repeats 13 ms of TLS setup for every request, and a run that fetches from the same host several times reuses its connection.
+
+[04cfcbc] — Refreshing the list of extensions rebuilds only the ones that changed, which takes about half as long with 24 extensions.
+
+[04cfcbc] — Olisar finds the extensions that handle an event without reading the code of the others.
+
+[6f576c3] — The TypeScript compiler that builds extensions loads in about half the time (508 ms to 260 ms), because Olisar loads only the part that converts code.
+
+[0d57084] — Olisar fetches the HTTPS certificate as soon as a remote access address is up, cutting the first visit to a new one from 37.6 seconds to 0.7.
+
+[0d57084] — The remote access address offers HTTP/2, so a browser loads the console over one connection instead of five or six.
+
+[4b83bec] — The first visit after remote access restarts, as it does for an update or a rename, usually takes a second or two instead of 16 or more.
+
+[2d8bfc1] — The bot and the desktop console no longer wait for Tailscale at launch, coming up in about 7 seconds instead of 97 when Tailscale is unreachable (on a server VM, the bot starts right away while the console still waits, since the address is the only way to reach it).
+
+[79c5e05] — The console requests its first page's data while its script is still downloading, instead of waiting until after.
+
+[130fb62] — The script the console loads first is 158 KB compressed instead of 313 KB. Docs, setup, Usage, Developer, the member portal, the server panel and the memory replay are files of their own, most of them fetched once the console is on screen.
+
+[0c5a1f7] — A database query takes one trip to SQLite's thread instead of four, and one that only reads no longer ends with a commit and a rollback. This applies to the bot as well as the console.
+
+[7988561] — Message counts come from new indexes. The Knowledge page's channel list takes 52 ms instead of 227 ms, a member's own overview in the member portal 28 ms instead of 101 ms, and opening the memory replay 165 ms instead of 524 ms.
+
+[fdecb2b] — The sign-in check on every console request is one query.
+
+[6693e5f] — The Members page's data takes 165 ms instead of 546 ms, and usage totals 6 ms instead of 42 ms.
+
+[402293c] — The console asks the marketplace about six installed extensions at a time. With ten installed, the check takes 147 ms instead of 754 ms.
+
+[f03a43e] — Clearing a search index or re-indexing deletes in batches, and the bot saves messages in between. Clearing 340,000 messages takes 10 s instead of 4 s, and the longest a save waited in testing was 0.6 s instead of 3.8 s.
+
+[1326080] — The desktop app opens its window as soon as it launches, and shows the console in it once the backend is ready.
+
+[1326080] — If the backend can't start, the app says so in one dialog and closes.
+
+[07909fa] — Bots start and stop at the same time instead of one after another.
+
+[07909fa] — A bot that crashes after running for at least five minutes restarts right away. One that crashes sooner still waits, a little longer each time.
+
+[07909fa] — Quitting no longer waits for a request that's held for a bot that hasn't finished starting.
+
+[9d9bc1b] — Discord, Gemini and SSH libraries load when something first needs them, so the console answers before they do.
+
+[2693e08] — Starting a bot whose database and built-in extensions are already up to date skips the work of checking them in full.
+
+[19d8147] — A Mac update downloads only the parts that changed (about 11 MB between v2.1 and v2.2.beta-1), builds the new version from the installed one, checks every file and the signature, and uses the whole `.dmg` if that fails.
+
+[19d8147] — Whole downloads on Mac and Windows use eight connections and resume any interrupted part.
+
+[19d8147] — The Mac app reopens once the new version is in place, before the old one is deleted.
+
+[465a2b4] — The Python packages, Tailscale helper, and code editor stay in unchanged layers of the server image, so a server pulls about 5 MB when they haven't changed.
+
+[465a2b4] — The server image includes compiled Python, shortening startup on a small server.
+
+[c5e1999] — A server update ends as soon as the new version responds, instead of waiting for Docker's next health check.
+
+[d3c4cfd] — Checking and updating a server takes fewer SSH commands.
+
+[d524a92] — On a Mac, the backup taken before a new version changes the database is an instant clone instead of a full copy.
+
+[bee0998] — The ban list syncs over a single connection that stays open.
+
+[8874d7d] — The backend fetches the release list from GitHub only when it has changed.
+
+[a6c7d4a] — The backend checks its TypeScript compiler after it's running, so it starts sooner.
+
 ### Fixed
+
+[90497c1] — A model that never answers can't hold up the bot's startup status; after 30 seconds the next model is asked.
+
+[23caaaf] — Olisar's status no longer disappears when Discord makes it start a new session.
+
+[99d7283] — Uninstalling an extension takes its slash commands down right away, not at the next restart.
+
+[99d7283] — A server Olisar was added to while it was reconnecting is recorded, and waits for approval, without a restart, and one still waiting no longer gets slash commands when Olisar starts.
+
+[07606a3] — A Discord outage in a server no longer erases its channel list, along with which channels were left out of search.
 
 [9e328c5] — Olisar's earlier replies reach the model with a break between their messages, and members' lines with a line break between them.
 
 [5bab206] — A reply with an emoji run straight into a word is sent as two messages, split at the emoji.
 
 [7aa31c8] — A welcome message no longer prints a new member's username inside mention brackets, as in "welcome to rni <@xachilles1x>". Text an extension gets from the model shows a mention the model made up from a name as the plain name.
+
+[9a3e5ed] — A reply held up by a slow model no longer stops Olisar joining conversations or reacting in its other servers until it's done.
+
+[5eb62f6] — Asked to search the knowledge base or its memory while embeddings are rate limited, Olisar says it couldn't check.
+
+[8db7260] — Many replies searching at once no longer wait up to 30 seconds for a database connection, or fail for want of one.
+
+[ec863c9] — Two web searches finishing at the same moment both count toward the server's search cap.
+
+[a122129] — Olisar no longer waits 5 seconds and then forgets that a model is used up for the day when Google says so while a reply is saving its data.
+
+[77e906d] — Clearing the index, re-indexing, or turning a channel's indexing off while its history is being read is no longer undone by the page in progress.
+
+[ef37123] — Deleting a message while its batch of 50 is being indexed by meaning no longer makes the whole batch fail and get paid for again.
+
+[f3e3071] — A message posted just as another is deleted no longer ends up filed under the deleted one's meaning.
+
+[6f89c85] — Messages stored before keyword search existed are added to it at startup.
+
+[d6a3859] — Crawls follow links in the order the page has them instead of an order that changed on each restart.
+
+[d6a3859] — When a site returns 429 or 503, a crawl waits, retries the page, and fetches one page at a time from then on instead of dropping it.
+
+[18fa074] — A tool call no longer waits for members to close their modals, since slash commands run on eight workers separate from tools, buttons and events.
+
+[2d8bfc1] — Turning remote access off while it's still connecting now works.
+
+[75acfb9] — Settings → Remote access says "Starting…" instead of "Off" while it's connecting at launch.
+
+[7eecbd1] — A message posted during a clear is kept.
 
 ## [2.1] — 2026-11-11
 

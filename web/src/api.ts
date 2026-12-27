@@ -46,6 +46,20 @@ function botHeaders(): Record<string, string> {
   return shownBot ? { [BOT_HEADER]: shownBot } : {}
 }
 
+// The answer to a read early.ts started before this script loaded, once each. They're for the
+// first paint only: a write, or the page having been open a while, makes the rest stale.
+const EARLY_MS = 15_000
+
+function takeEarly(path: string, method: string): Promise<Response> | null {
+  const early = window.__olisarEarly
+  if (!early?.size) return null
+  if (method !== 'GET' || performance.now() > EARLY_MS) { early.clear(); return null }
+  const hit = early.get(path)
+  if (!hit || (hit.guild && hit.guild !== currentGuild)) return null
+  early.delete(path)
+  return hit.res
+}
+
 // `timeoutMs` is opt-in — most calls have none (deploy/reindex legitimately run for minutes),
 // but SSH-backed reads (server status/pubkey/logs) pass a short timeout so a wedged/unreachable
 // backend surfaces as an error instead of hanging the UI forever.
@@ -70,12 +84,15 @@ async function req(path: string, opts: RequestInit & { timeoutMs?: number } = {}
   }
   let res: Response
   try {
-    res = await fetch(BASE + path, {
+    const send = () => fetch(BASE + path, {
       credentials: 'include',
       ...init,
       ...(ctrl ? { signal: ctrl.signal } : {}),
       headers,
     })
+    const early = takeEarly(path, init.method ?? 'GET')
+    // An early failure other than "not signed in" may only mean the bot was still starting.
+    res = await (early && !ctrl ? early.then((r) => (r.ok || r.status === 401 ? r : send()), send) : send())
   } catch (e: any) {
     if (ctrl?.signal.aborted) {
       if (ctrl.signal.reason === 'timeout') throw new Error('timed out — the backend didn’t respond')

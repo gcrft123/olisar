@@ -10,6 +10,7 @@ import logging
 
 from bot.client import OlisarBot
 from olisar.config import settings
+from olisar.gemini.client import get_gemini
 
 
 def _setup_logging() -> None:
@@ -23,8 +24,11 @@ def _setup_logging() -> None:
 
 async def _run() -> None:
     bot = OlisarBot()
-    async with bot:
-        await bot.start(settings.discord_token)
+    try:
+        async with bot:
+            await bot.start(settings.discord_token)
+    finally:
+        await get_gemini().aclose()
 
 
 def main() -> None:

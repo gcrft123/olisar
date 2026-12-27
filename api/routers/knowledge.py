@@ -44,18 +44,23 @@ def _iso(value: datetime | None) -> str | None:
 
 
 @router.get("")
-async def list_sources(gctx: GuildContext = Depends(require_guild_admin)):
+async def list_sources(gctx: GuildContext = Depends(require_guild_admin)) -> list[dict]:
+    chunks = (
+        select(func.count())
+        .select_from(KBChunk)
+        .where(KBChunk.source_id == KBSource.id)
+        .scalar_subquery()
+    )
     async with session_scope() as session:
         rows = (
-            await session.scalars(
-                select(KBSource).where(KBSource.guild_id == gctx.guild_id).order_by(KBSource.id)
+            await session.execute(
+                select(KBSource, chunks)
+                .where(KBSource.guild_id == gctx.guild_id)
+                .order_by(KBSource.id)
             )
         ).all()
         out = []
-        for r in rows:
-            chunk_count = len(
-                (await session.scalars(select(KBChunk.id).where(KBChunk.source_id == r.id))).all()
-            )
+        for r, chunk_count in rows:
             out.append(
                 {
                     "id": r.id,

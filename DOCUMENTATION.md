@@ -590,7 +590,7 @@ This page is for developers working on Olisar itself. It covers running the back
 | [uv](https://docs.astral.sh/uv/) | Recent | The Python environment and dependencies |
 | Python | 3.13 on macOS, 3.12 on Windows | The backend. Let uv install it (see below). |
 | Node.js | 22.12 or newer | The console, and Electron for the desktop app |
-| Go | The version in `desktop/funnel-sidecar/go.mod` | Only for the remote access helper in a desktop build |
+| Go | The version in `desktop/funnel-sidecar/go.mod` | Only for the remote access helper in a desktop build. Built with Go 1.27, the helper can't join a tailnet; set `GOTOOLCHAIN=go1.26.4` if that's what you have installed |
 
 `quickjs`, which runs extensions, has no prebuilt package for Python 3.13. On macOS, uv compiles it from source, which needs the Xcode Command Line Tools (`xcode-select --install`). On Windows it doesn't compile, so use Python 3.12 there. Run the commands on this page in a bash shell; on Windows, Git Bash works.
 
@@ -793,7 +793,7 @@ The switcher and **Settings > Bots** show where each bot stands. A healthy bot s
 
 #### A bot couldn't start
 
-Olisar restarts a bot whose process exits, waiting a little longer after each failure. After three failed starts in a row, the bot shows **Couldn't start**, and opening it shows the last lines it printed with a **Try again** button. Your other bots keep running. If it keeps failing, send those lines with a bug report from **Settings > Feedback**.
+Olisar restarts a bot whose process exits: right away if it had been running for five minutes, otherwise after a wait that grows with each failure. After three failed starts in a row, the bot shows **Couldn't start**, and opening it shows the last lines it printed with a **Try again** button. Your other bots keep running. If it keeps failing, send those lines with a bug report from **Settings > Feedback**.
 
 ### Hosting & your data
 
@@ -1382,7 +1382,7 @@ The chain, best model first:
 | `gemini-3.1-flash-lite` | Gemini 3.1 Flash-Lite | 15 | 4,000 | 500 |
 | `gemini-2.5-flash-lite` | Gemini 2.5 Flash-Lite | 15 | 4,000 | 1,000 |
 
-The per-minute cap is Olisar's own, set to stay near Google's limits for the key: the free tier's, or Google's Tier 1 limits once billing is on. When a model reaches it, Olisar moves to the next model instead of waiting. Memory search's model has a cap of its own, 100 a minute and 1,000 a day on a free key, and 3,000 a minute with billing on. Google counts every message or passage Olisar indexes as one request, so indexing 50 messages at once uses 50 of them.
+The per-minute cap is Olisar's own, set to stay near Google's limits for the key: the free tier's, or Google's Tier 1 limits once billing is on. When a model reaches it, Olisar moves to the next model instead of waiting. Memory search's model has a cap of its own, 100 a minute and 1,000 a day on a free key, and 3,000 a minute with billing on. Google counts every message or passage Olisar indexes as one request, so indexing 45 messages at once uses 45 of them. On a free key, indexing leaves 10 of the 100 requests a minute for replies. When memory search's model is busy or slow, a reply waits about a second for a slot and up to 5 seconds for Google's answer, then goes ahead without searching memory by meaning, so it can miss an older message or a knowledge base passage that time.
 
 Google doesn't publish free-tier daily limits, so these are the ones it named when it turned a free key away in October 2026: 20 requests a day on each Flash model and 500 on each Flash-Lite model, and 15 a minute on Flash-Lite. The two Gemini 2.5 models couldn't be checked, because Google only serves them to projects that used them before; 2.5 Flash is listed at the current Flash models' 20, and 2.5 Flash-Lite at its last published figure. Google sets the real limits for each project, and once it turns a model away for the day, [Usage](#usage--rate-limits) shows Google's figure instead. With billing on, Google's daily limits are far higher than these.
 
@@ -1437,8 +1437,9 @@ The [test chat](#persona) shows the tier and model under each reply.
 | What happened | What Olisar does |
 | --- | --- |
 | Olisar has sent the model its per-minute cap | Uses the next model until a slot frees up |
-| Google turned a request away for the minute | Skips the model for 2 minutes |
+| Google turned a request away for the minute | Skips the model for 2 minutes. Memory search's model is skipped for as long as Google asks, between 5 seconds and 2 minutes |
 | Google returned a server error or was overloaded | Skips the model for 15 seconds |
+| A model hasn't answered a reply in 15 seconds, or 30 for Gemini Pro | Asks the next model too and uses the first answer. If the slow model loses, or hasn't answered after a minute, it's skipped for 2 minutes. Both requests count toward their models' limits |
 | Google said the model's daily limit is used up | Skips the model until the limits reset at midnight Pacific time, asking again once an hour in case billing was turned on |
 | Google said the model has been retired | Skips the model for an hour |
 
@@ -1775,7 +1776,7 @@ The **Message search index** card at the top of the same tab is covered in [Memo
 5. Pick how often to **Re-read** it, or leave it at **Never**.
 6. Press **Add & ingest**.
 
-The source appears under **Sources** with a **Queued** badge, then **Reading**. When the badge goes away the source has been read, and its passages become searchable over the next few minutes. Sources are read one at a time, oldest first, so a new source waits behind any crawl already in progress.
+The source appears under **Sources** with a **Queued** badge, then **Reading**. When the badge goes away the source has been read, and its passages become searchable over the next few minutes, sooner on a key with billing on. On a free key a big site takes longer, because Google limits how much a free key can index in a minute. Sources are read one at a time, oldest first, so a new source waits behind any crawl already in progress. The passages of one source are indexed while the next is read.
 
 Admins can also ask Olisar in Discord to add, re-read or remove a source. Changes made that way can require the tool PIN; see [Access control](#access-control).
 
@@ -1798,7 +1799,7 @@ Every web source follows the same rules:
 
 - Olisar only reads public addresses. A page on your own network, such as a router or a local server, is refused, because Olisar runs inside the operator's network.
 - It fetches pages signed out, so it sees what a visitor without an account sees.
-- It honors `robots.txt`, so a site that turns crawlers away gives nothing.
+- It honors `robots.txt`, so a site that turns crawlers away gives nothing. It also keeps to a `Crawl-delay` of up to 10 seconds, reading one page at a time, and otherwise reads up to four pages at once.
 - It only reads HTML pages, so a PDF isn't read, whether a crawl reaches it or you add it as a single page. Upload it with `/olisar learn-doc` instead.
 - A crawl stays on the start address's host, so a crawl of `docs.example.com` doesn't follow links to `example.com`.
 - It doesn't run a page's scripts, so a page that builds its text with JavaScript can come back empty.
@@ -1807,7 +1808,7 @@ Every web source follows the same rules:
 
 Every web source has a **Re-read** schedule, from **Never** (the default) through **Every hour**, **Daily** and **Weekly** to **Monthly**. Change it on the source's row at any time. It applies at once; there's no Save.
 
-On a re-read, Olisar compares what it finds with the passages it already holds and indexes only the ones that changed. A page nobody edited costs nothing against your quota, and a page that gained a paragraph costs about that paragraph.
+On a re-read, Olisar compares what it finds with the passages it already holds and indexes only the ones that changed. If the site reports a page as unchanged, Olisar doesn't download it again. A page nobody edited costs nothing against your quota, and a page that gained a paragraph costs about that paragraph.
 
 The line under each source gives its type, its passage count (shown as chunks), when it was last checked and when the next read is due. **Refresh** reads it again now and restarts the schedule; after an error the button reads **Retry**. **Remove** deletes the source and every passage read from it, and adding it back means reading the whole thing again.
 
@@ -1960,7 +1961,7 @@ The **Message search index** card at the top of the Knowledge tab shows how many
 | **Clear index**, or `/olisar clear-index` | Erases this server's index and stops reading history. New messages are still indexed. To confirm in the console, type `clear index` |
 | **not indexed** on a channel's row on the Channels tab | Erases that channel and its threads from the index when you save, and stops indexing it. Setting it back to **indexed** reads its history again |
 
-Olisar reads history at about 600 messages a minute, shared by every server on the install, so a large server's history can take hours. Messages posted while Olisar was offline aren't indexed until you press **Re-index all**.
+Olisar reads history at up to 6,000 messages a minute, and up to 1,500 from any one channel. Every server on the install shares that, and a million messages take about three hours. Messages posted while Olisar was offline aren't indexed until you press **Re-index all**.
 
 #### Edits and deletes
 
@@ -2025,7 +2026,7 @@ Olisar looks at images people post to it, describes the images members upload so
 
 When a message that addresses Olisar has images in it, Olisar sees them along with the text and can talk about what's in them: read a screenshot's error, identify a ship, rate a build.
 
-- It looks at up to 3 images per message, each up to 5 MB.
+- It looks at up to 3 images per message, each up to 5 MB. Images over 1 MB are shrunk to 2,048 pixels on the longest side before they're sent to Gemini, and long screenshots less than that so their text stays readable. Smaller and animated images are sent as posted.
 - It sees a GIF as a still of its first frame and knows it's only one frame. GIFs from Discord's GIF picker and Tenor or Giphy links work too.
 - It only sees images in the message that addresses it. If a member replies to someone else's picture with "olisar, what's this?", Olisar gets the file name and at most a short description, not the picture. For a proper look, the image has to be in the same message.
 - `/ask` takes text only, so it can't show Olisar an image.
@@ -2034,7 +2035,7 @@ When a message that addresses Olisar has images in it, Olisar sees them along wi
 
 Every image a member uploads to an indexed channel gets a one- or two-sentence description, including any text, usernames, links or logos visible in it. The description is added to the stored message, so a later search for "the screenshot with the 30k error" finds it. Channels set to `off` count too, since indexing doesn't depend on a channel's mode, and each image is described once.
 
-Older images are described while Olisar reads back through history, at about three a minute. When the Gemini models that write descriptions are busy, Olisar skips the image, and only its file name is searchable.
+Older images are described after the posts they're in are searchable, at about three a minute, and not every image in a long history gets one. When the Gemini models that write descriptions are busy, Olisar skips the image, and only its file name is searchable.
 
 Descriptions use your Gemini quota and show as **Image** in the by-feature breakdown on the Usage tab. To stop them in a channel, set it to **not indexed** on the Channels tab, which also takes the channel out of search. See [Memory & search](#memory--search) for the index.
 
@@ -3404,7 +3405,7 @@ One row per model, in the order Olisar tries them, with what's left of each mode
 | --- | --- |
 | **Replying** | The first model that can take a request |
 | **Standby** | Further down the chain, waiting its turn |
-| **Back in** 0:48 | Resting after a per-minute limit or a brief error from Google. It comes back on its own |
+| **Back in** 0:48 | Resting after a per-minute limit, a slow answer, or a brief error from Google. It comes back on its own |
 | **Used up** | Out for the day, with the time it ran out. Olisar skips it until the reset |
 | **Not on this key** | Google doesn't serve the model to the key's project, as with the Gemini 2.5 models on a newer project. Olisar skips it and asks again the next day |
 

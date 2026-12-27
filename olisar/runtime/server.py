@@ -18,18 +18,21 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import gc
 import logging
 import signal
 import socket
 
 import uvicorn
 
+from olisar.runtime.bot_process import WORKER_PORT_MARKER
+
 log = logging.getLogger("olisar.runtime")
 
-# The first line a worker prints: the gateway reads its private port from it.
-WORKER_PORT_MARKER = "OLISAR_WORKER_PORT="
 # How long a worker whose gateway has gone gets to shut down before it just exits.
 SHUTDOWN_DEADLINE = 20.0
+# How long after it starts serving a bot runs the self-checks that nothing waits on.
+SELF_CHECKS_AFTER = 5.0
 
 
 def _exit_now() -> None:
@@ -114,6 +117,7 @@ class BotSupervisor:
         await publish_bot_running(True)
 
     async def _run(self, token: str) -> None:
+        await asyncio.to_thread(_load_bot_libraries)
         from bot.client import OlisarBot
 
         bot = self._bot = OlisarBot()
@@ -179,12 +183,24 @@ class BotSupervisor:
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await task
-        log.info("bot task stopped")
+            log.info("bot task stopped")
 
     async def restart(self) -> None:
         """Stop and re-start the bot — used when the token/target guild changes."""
         await self.stop()
         await self.start()
+
+
+def _load_bot_libraries() -> None:
+    """Import what a bot needs and the console doesn't (see ``olisar.lazy``), so the first
+    reply doesn't wait on it. On a thread, because it's most of a second's work and the console
+    is already being served by then. Only other people's packages: they never import ours, so
+    this can't meet the event loop halfway through one of our own import cycles."""
+    import discord.ext.commands  # noqa: F401
+    import google.genai  # noqa: F401
+    import google.genai.errors  # noqa: F401
+    import google.genai.types  # noqa: F401
+    import PIL.Image  # noqa: F401
 
 
 async def _resolve_token() -> str:
@@ -338,6 +354,41 @@ async def _self_check() -> bool:
         return False
 
 
+async def _check_extension_tools(app, server) -> None:
+    """The self-checks nothing waits on: the extension sandbox (the #2 packaging risk), the
+    vendored TypeScript compiler extensions are authored with, and bundle signing. Loading the
+    9 MB compiler alone takes about as much work as the rest of a start, so they wait until this
+    bot, and the others starting beside it, are up. A server has no others, and runs them as soon
+    as it answers: ``olisar-update.sh`` only trusts a release that's still up after loading the
+    compiler. ``/api/health`` reports each as null until it has run."""
+    from olisar.config import settings
+
+    while not server.started:
+        await asyncio.sleep(0.05)
+    if not settings.headless:
+        await asyncio.sleep(SELF_CHECKS_AFTER)
+    from olisar import sandbox
+    from olisar.extensions import signing
+    from olisar.runtime import state
+    from olisar.sandbox import transpile
+
+    checks = (
+        ("transpile_ok", transpile.self_check,
+         "transpile self-check FAILED — authoring/importing extensions won't work"),
+        ("sandbox_ok", sandbox.self_check,
+         "extension sandbox self-check FAILED — SDK extensions (incl. built-ins) won't run"),
+        ("signing_ok", signing.self_check,
+         "signing self-check FAILED — .olx bundles won't be signed/verified"),
+    )
+    results = {}
+    for name, check, failed in checks:
+        results[name] = await asyncio.to_thread(check)
+        setattr(app.state, name, results[name])
+        if not results[name]:
+            log.error(failed)
+    state.write(**results)
+
+
 async def run(host: str, port: int) -> None:
     """Single-bot mode: serve the install's launch-default bot until SIGINT/SIGTERM."""
     from api import trust
@@ -373,6 +424,9 @@ async def run_worker(profile_id: str) -> None:
 
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     sock.bind(("127.0.0.1", 0))
+    # Listening before there's anything to answer: the gateway's health check then waits in the
+    # queue and is answered the moment we can, where a refused one would have to be retried.
+    sock.listen(128)
     print(f"{WORKER_PORT_MARKER}{sock.getsockname()[1]}", flush=True)
 
     stop = asyncio.Event()
@@ -400,6 +454,53 @@ async def run_worker(profile_id: str) -> None:
     )
 
 
+async def _auto_start_tunnel(tunnel) -> None:
+    """Bring the Funnel up when the operator enabled it, or in a headless server deployment
+    given a Tailscale auth key, so a cloud VM publishes its …ts.net URL without the
+    loopback-only /api/tunnel/enable call. Then publish how that went.
+
+    Runs beside the bot and the console rather than ahead of them: with Tailscale unreachable
+    it takes up to 100 seconds to give up, and neither of them needs it."""
+    from olisar import runtime_config
+    from olisar.config import settings
+    from olisar.runtime import state
+    from olisar.runtime.paths import tailscale_state_dir
+    from olisar.runtime.tunnel import STOPPED
+
+    try:
+        # On a server the key and the device name live in the VM's .env, which is where the
+        # control panel replaces a dead key or renames the device. A copy in the database (a
+        # local→server move carries the local one over) would otherwise shadow them, and the
+        # new value would never be tried.
+        token = (settings.tunnel_token if settings.headless else "") or await runtime_config.tunnel_token()
+        node = (settings.tunnel_node if settings.headless else "") or await runtime_config.tunnel_node()
+        if not (await runtime_config.tunnel_enabled() or (settings.headless and token)):
+            return
+        ok, result = await tunnel.start(
+            token, node or "olisar", runtime_config.listen_url(), str(tailscale_state_dir())
+        )
+        if result == STOPPED:
+            return  # the console turned it off meanwhile, and recorded that itself
+        if not ok:
+            # The URL already published is then the loopback one, or a stale …ts.net host from
+            # a boot where the Funnel did come up, and neither reaches the console.
+            log.warning("Funnel auto-start skipped: %s", result)
+            state.write(tunnel_error=result)
+            return
+        # Persist so public_base_url() / the OAuth redirect resolve to the public …ts.net host.
+        # Headless, nothing else ever records that it's on. Elsewhere it already says so, unless
+        # it was turned off a moment ago, which this mustn't undo.
+        host = result.replace("https://", "").replace("http://", "").rstrip("/")
+        await runtime_config.save(
+            tunnel_hostname=host, **({"tunnel_enabled": True} if settings.headless else {})
+        )
+        if tunnel.running:
+            state.write(public_url=await runtime_config.public_base_url(), tunnel_error="")
+    except Exception as exc:  # the bot and the console carry on without it
+        log.exception("couldn't bring up the Funnel")
+        state.write(tunnel_error=str(exc) or type(exc).__name__)
+
+
 async def serve_instance(
     *,
     profile_id: str,
@@ -419,6 +520,8 @@ async def serve_instance(
     from olisar import runtime_config
     from olisar.config import settings
     from olisar.db import engine
+    from olisar.gemini.client import get_gemini
+    from olisar.runtime.http_server import Server
 
     listen_port = sock.getsockname()[1] if sock is not None else port
     # The browser/Discord reach us over loopback regardless of the bind host, so the
@@ -433,110 +536,62 @@ async def serve_instance(
     await _apply_runtime_config()
     vec_ok = await _self_check()
 
-    from olisar import sandbox
-
-    sandbox_ok = sandbox.self_check()  # the #2 packaging risk: the QuickJS extension VM
-    if not sandbox_ok:
-        log.error("extension sandbox self-check FAILED — SDK extensions (incl. built-ins) won't run")
-
-    from olisar.sandbox import transpile
-
-    transpile_ok = transpile.self_check()  # vendored TS compiler — needed to author/import
-    if not transpile_ok:
-        log.error("transpile self-check FAILED — authoring/importing extensions won't work")
-
-    from olisar.extensions import signing
-
-    signing_ok = signing.self_check()  # Ed25519 — needed to sign exports / verify imports
-    if not signing_ok:
-        log.error("signing self-check FAILED — .olx bundles won't be signed/verified")
-
     app = create_app()
     app.state.vec_ok = vec_ok  # surfaced on /api/health for the tray
-    app.state.sandbox_ok = sandbox_ok
-    app.state.transpile_ok = transpile_ok
-    app.state.signing_ok = signing_ok
     app.state.profile_id = profile_id
     app.state.bot_supervisor = BotSupervisor(profile_id)
+
+    # Trust X-Forwarded-* from the Tailscale Funnel sidecar (a local-only reverse proxy
+    # in front of this server) so the OAuth flow sees the real public host/scheme.
+    server = Server(uvicorn.Config(
+        app, host=host, port=listen_port, loop="asyncio", log_config=None,
+        proxy_headers=True, forwarded_allow_ips="127.0.0.1",
+    ))
+
+    async def _sign_out() -> None:
+        """Close the Discord session while the server winds down, not after it."""
+        await server.stopping.wait()
+        await stop_bot(app)
+
+    gc.freeze()  # everything loaded so far is here to stay (barring about 1,000 small objects)
+    gc.enable()
+    signing_out = asyncio.create_task(_sign_out(), name="olisar-sign-out")
 
     from olisar.runtime.paths import tailscale_state_dir
     from olisar.runtime.tunnel import FunnelManager, reap_stale_helper
 
     tunnel = FunnelManager()
     app.state.tunnel = tunnel  # /api/tunnel control + tray toggle
-    stopper: asyncio.Task | None = None
+    background: list[asyncio.Task] = []
     # From here on, whatever stops us stops the Tailscale helper too: a failure on the way up
     # included, which would otherwise leave it holding this bot's node.
     try:
         # A helper an earlier run of this bot left behind keeps its node even with remote
         # access now off, and nothing else would ever stop it.
         await asyncio.to_thread(reap_stale_helper, str(tailscale_state_dir()))
-        # Auto-start the Funnel when the operator enabled it, or in a headless server
-        # deployment given a Tailscale auth key — so a cloud VM publishes its …ts.net URL
-        # without the loopback-only /api/tunnel/enable call.
-        # On a server the key and the device name live in the VM's .env, which is where the
-        # control panel replaces a dead key or renames the device. A copy in the database (a
-        # local→server move carries the local one over) would otherwise shadow them, and the
-        # new value would never be tried.
-        token = (settings.tunnel_token if settings.headless else "") or await runtime_config.tunnel_token()
-        node = (settings.tunnel_node if settings.headless else "") or await runtime_config.tunnel_node()
-        tunnel_error = ""
-        if await runtime_config.tunnel_enabled() or (settings.headless and token):
-            ok, msg = await tunnel.start(
-                token,
-                node or "olisar",
-                runtime_config.listen_url(),
-                str(tailscale_state_dir()),
-            )
-            if ok and msg.startswith("http"):
-                # Persist so public_base_url() / the OAuth redirect resolve to the public
-                # …ts.net host. The headless auto-start never goes through /api/tunnel/enable
-                # (which is what normally records this), so the console would otherwise keep
-                # seeing the loopback URL — Remote access stuck on "Starting…", sidebar "off".
-                # NB: a distinct name — must NOT shadow the `host` bind address passed to uvicorn.
-                funnel_host = msg.replace("https://", "").replace("http://", "").rstrip("/")
-                await runtime_config.save(tunnel_enabled=True, tunnel_hostname=funnel_host)
-            elif not ok:
-                log.warning("Funnel auto-start skipped: %s", msg)
-                tunnel_error = msg
-
-        # Publish what only this process knows (public URL + self-check results) so an
+        # Publish what only this process knows (public URL + self-check result) so an
         # out-of-band reader doesn't have to grep our logs for it. In a server deployment
-        # that reader is the desktop control panel, over `docker exec … cat`. A failed funnel
-        # publishes its reason: the URL beside it is then the loopback one, or a stale …ts.net
-        # host from a boot where the funnel did come up, and neither reaches the console.
+        # that reader is the desktop control panel, over `docker exec … cat`.
         from olisar.runtime import state
 
         state.write(
             public_url=await runtime_config.public_base_url(),
-            tunnel_error=tunnel_error,
             vec_ok=vec_ok,
-            sandbox_ok=sandbox_ok,
-            transpile_ok=transpile_ok,
-            signing_ok=signing_ok,
         )
-
-        # Trust X-Forwarded-* from the Tailscale Funnel sidecar (a local-only reverse proxy
-        # in front of this server) so the OAuth flow sees the real public host/scheme.
-        config = uvicorn.Config(
-            app, host=host, port=listen_port, loop="asyncio", log_config=None,
-            proxy_headers=True, forwarded_allow_ips="127.0.0.1",
-        )
-        server = uvicorn.Server(config)
-        # Electron/the parent process owns lifecycle — don't let uvicorn grab the signals.
-        server.install_signal_handlers = lambda: None
+        tunnel_up = asyncio.create_task(_auto_start_tunnel(tunnel), name="olisar-tunnel-start")
+        background.append(tunnel_up)
 
         loop = asyncio.get_running_loop()
         for sig in (signal.SIGINT, signal.SIGTERM):
             with contextlib.suppress(NotImplementedError):  # SIGTERM is absent on Windows
-                loop.add_signal_handler(sig, lambda: setattr(server, "should_exit", True))
+                loop.add_signal_handler(sig, server.stop)
 
         if stop is not None:
             async def _stop_when_told() -> None:
                 await stop.wait()
-                server.should_exit = True
+                server.stop()
 
-            stopper = asyncio.create_task(_stop_when_told(), name="olisar-stop-watch")
+            background.append(asyncio.create_task(_stop_when_told(), name="olisar-stop-watch"))
 
         await start_bot(app)
 
@@ -550,12 +605,31 @@ async def serve_instance(
 
             remote.spawn_autoupdate()
 
+        # A server's first healthy check tells the control panel that state.json holds this
+        # boot's Funnel outcome (see remote._settled_probe), so it isn't answered before then.
+        # Nobody can reach that console any other way, and the bot is already running.
+        if settings.headless:
+            stopping = asyncio.create_task(server.stopping.wait(), name="olisar-stop-wait")
+            background.append(stopping)
+            await asyncio.wait({tunnel_up, stopping}, return_when=asyncio.FIRST_COMPLETED)
+        if server.should_exit:
+            return
+
+        background.append(
+            asyncio.create_task(_check_extension_tools(app, server), name="olisar-self-checks")
+        )
         log.info("backend listening on %s", runtime_config.listen_url())
         await server.serve(sockets=[sock] if sock is not None else None)
     finally:
-        if stopper is not None:
-            stopper.cancel()
+        for task in background:
+            task.cancel()
+        await asyncio.gather(*background, return_exceptions=True)
+        server.stop()
+        await signing_out
+        # Told to stop while the bot was still being started, that had nothing to sign out yet.
         await stop_bot(app)
         await tunnel.stop()
+        with contextlib.suppress(Exception):
+            await get_gemini().aclose()
         with contextlib.suppress(Exception):
             await engine.get_engine().dispose()

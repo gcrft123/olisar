@@ -2,6 +2,7 @@ import React, { useState } from 'react'
 import { Icon, CopyGlyph, BadgeIcon, SEAL_TINT, SpinnerRing, type BadgeIconName } from './icons'
 import { hasFeedbackHost, openFeedback, reportBody } from './feedback'
 import { toast } from './overlays'
+import { PageFileError } from './lazypage'
 
 // A titled group with no box. It replaced Card: a page of cards whose fields were themselves
 // bordered boxes read as boxes inside boxes; here the hairline between groups and the rows
@@ -1064,7 +1065,7 @@ export function Markdown(props: { md: string; onDocLink?: (id: string) => void }
 // frontend update independently, so a payload that drifted shape is a real case, not a
 // hypothetical. Keep the shell up and let the operator retry or move to another tab.
 export class PageBoundary extends React.Component<
-  { children: React.ReactNode; onReset?: () => void; /** The page's name, for the report. */ page?: string },
+  { children: React.ReactNode; onReset?: () => void; /** The page's name, for the report. */ page?: string; /** For a page that fills the window: what to show the error in. */ frame?: (error: React.ReactNode) => React.ReactNode },
   { error: Error | null }
 > {
   state: { error: Error | null } = { error: null }
@@ -1072,14 +1073,15 @@ export class PageBoundary extends React.Component<
   componentDidCatch(error: Error) { console.error('[olisar] page render failed', error) }
   render() {
     if (!this.state.error) return this.props.children
-    return (
+    const { frame } = this.props
+    const shown = (
       <>
         <div className="page-head">
           <div className="title-row">
             <div className="title-ic"><Icon.warn size={19} weight="Linear" /></div>
             <h1>This page didn't load</h1>
           </div>
-          <p>The rest of the console still works — pick another tab, or try this one again.</p>
+          {!frame && <p>The rest of the console still works — pick another tab, or try this one again.</p>}
         </div>
         <div className="boundary-body">
           <div className="callout danger">
@@ -1090,7 +1092,11 @@ export class PageBoundary extends React.Component<
             </div>
           </div>
           <div className="savebar">
-            <button className="primary" onClick={() => { this.setState({ error: null }); this.props.onReset?.() }}>
+            <button className="primary" onClick={() => {
+              if (this.state.error instanceof PageFileError) { window.location.reload(); return }
+              this.setState({ error: null })
+              this.props.onReset?.()
+            }}>
               <Icon.refresh size={14} /> Try again
             </button>
             {/* A crash is a bug by definition, and the error is already on screen: this is
@@ -1112,6 +1118,7 @@ export class PageBoundary extends React.Component<
         </div>
       </>
     )
+    return frame ? frame(shown) : shown
   }
 }
 

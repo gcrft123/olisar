@@ -445,22 +445,22 @@ class TailscaleHandOverTests(unittest.TestCase):
         return tuple(ids)
 
     def test_goes_to_the_one_other_bot_that_used_it(self) -> None:
-        from olisar.runtime import gateway, profiles
+        from olisar.runtime import profiles, shared_node
 
         other = profiles.create("Other")["id"]
         self.db(self.home / "olisar.db", False)
         self.db(profiles.db_path_for(other), True)
-        self.assertEqual(gateway.adopt_shared_tailscale(), other)
+        self.assertEqual(shared_node.adopt_shared_tailscale(), other)
         self.assertTrue((profiles.data_dir_for(other) / "tailscale" / "tailscaled.state").exists())
         self.assertFalse((self.home / "tailscale").exists())
 
     def test_stays_with_the_original_bot_when_it_uses_it(self) -> None:
-        from olisar.runtime import gateway, profiles
+        from olisar.runtime import profiles, shared_node
 
         other = profiles.create("Other")["id"]
         self.db(self.home / "olisar.db", True)
         self.db(profiles.db_path_for(other), True)
-        self.assertIsNone(gateway.adopt_shared_tailscale())
+        self.assertIsNone(shared_node.adopt_shared_tailscale())
         self.assertTrue((self.home / "tailscale").exists())
 
     def test_a_path_with_a_hash_or_question_mark_is_read_where_it_is(self) -> None:
@@ -468,50 +468,50 @@ class TailscaleHandOverTests(unittest.TestCase):
         database at "Olisar " instead, and the bot's remote access looked off."""
         from pathlib import PureWindowsPath
 
-        from olisar.runtime import gateway
+        from olisar.runtime import shared_node
 
         folder = self.home / "Olisar #2?"
         self.db(folder / "olisar.db", True, "olisar.tail1234.ts.net")
-        self.assertEqual(gateway._remote_access(folder / "olisar.db"), (True, "olisar.tail1234.ts.net"))
+        self.assertEqual(shared_node._remote_access(folder / "olisar.db"), (True, "olisar.tail1234.ts.net"))
         self.assertEqual(sorted(p.name for p in self.home.iterdir()), ["Olisar #2?", "tailscale"])
-        with sqlite3.connect(gateway._read_only_uri(folder / "olisar.db"), uri=True) as con:
+        with sqlite3.connect(shared_node._read_only_uri(folder / "olisar.db"), uri=True) as con:
             with self.assertRaises(sqlite3.OperationalError):
                 con.execute("UPDATE app_config SET tunnel_enabled = 0")
         self.assertEqual(
-            gateway._read_only_uri(PureWindowsPath(r"C:\Users\Ann\AppData\Roaming\Olisar #2\olisar.db")),
+            shared_node._read_only_uri(PureWindowsPath(r"C:\Users\Ann\AppData\Roaming\Olisar #2\olisar.db")),
             "file:///C:/Users/Ann/AppData/Roaming/Olisar%20%232/olisar.db?mode=ro",
         )
 
     def test_of_several_it_goes_to_the_bot_last_on_screen(self) -> None:
         """That bot ran last, so the node carries its name. The others get devices of their
         own; nobody keeping it would give every one of them a new address."""
-        from olisar.runtime import gateway, profiles
+        from olisar.runtime import profiles, shared_node
 
         a, b, c = self.three_bots()
         self.node_named("cbot")
-        self.assertEqual(gateway.adopt_shared_tailscale(last_active=b), b)
+        self.assertEqual(shared_node.adopt_shared_tailscale(last_active=b), b)
         self.assertTrue((profiles.data_dir_for(b) / "tailscale" / "tailscaled.state").exists())
-        self.assertIsNone(gateway.adopt_shared_tailscale(last_active=b))  # it's moved once
+        self.assertIsNone(shared_node.adopt_shared_tailscale(last_active=b))  # it's moved once
 
     def test_else_to_the_bot_whose_address_is_the_nodes_name(self) -> None:
-        from olisar.runtime import gateway
+        from olisar.runtime import shared_node
 
         a, b, c = self.three_bots()
         self.node_named("cbot")  # Tailscale called it cbot-1: another device had the name
-        self.assertEqual(gateway.adopt_shared_tailscale(last_active="default"), c)
+        self.assertEqual(shared_node.adopt_shared_tailscale(last_active="default"), c)
 
     def test_else_to_the_oldest(self) -> None:
-        from olisar.runtime import gateway
+        from olisar.runtime import shared_node
 
         a, b, c = self.three_bots()  # the node's state is unreadable ("node")
-        self.assertEqual(gateway.adopt_shared_tailscale(), a)
+        self.assertEqual(shared_node.adopt_shared_tailscale(), a)
 
     def test_a_node_named_for_none_of_them_goes_to_the_oldest(self) -> None:
-        from olisar.runtime import gateway
+        from olisar.runtime import shared_node
 
         a, b, c = self.three_bots()
         self.node_named("somebody-else")
-        self.assertEqual(gateway.adopt_shared_tailscale(last_active="gone"), a)
+        self.assertEqual(shared_node.adopt_shared_tailscale(last_active="gone"), a)
 
 
 class SupervisionTests(unittest.IsolatedAsyncioTestCase):
@@ -691,11 +691,11 @@ def _isolated_env(data_dir: str, **extra: str) -> dict[str, str]:
     return env
 
 
-def _workers(gateway: int | None = None) -> set[int]:
-    """The bot processes ``gateway`` started, or every one on this machine. Another test run or
-    a bot in use can start its own at any moment, so count only a gateway's."""
-    of = [] if gateway is None else ["-P", str(gateway)]
-    out = subprocess.run(["pgrep", *of, "-f", "olisar.runtime --worker"], capture_output=True, text=True).stdout
+def _workers(gateway: subprocess.Popen) -> set[int]:
+    """The bots ``gateway`` started. Its own only: another checkout's may be running too."""
+    out = subprocess.run(
+        ["pgrep", "-P", str(gateway.pid), "-f", "olisar.runtime --worker"], capture_output=True, text=True,
+    ).stdout
     return {int(p) for p in out.split()}
 
 
@@ -730,7 +730,7 @@ class RealProcessesTest(unittest.TestCase):
         self.assertTrue(wait_for(lambda: all(
             p["state"] == "ready" for p in _get(base + "/api/bots")[1]["profiles"]
         )), "the second bot never came up")
-        mine = _workers(gw.pid)
+        mine = _workers(gw)
         self.assertEqual(len(mine), 2)
 
         # Without the shell's token, loopback alone reaches neither the gateway's routes nor a
@@ -756,7 +756,7 @@ class RealProcessesTest(unittest.TestCase):
         # Killed outright — no chance to clean up — its bots notice and leave.
         os.kill(gw.pid, signal.SIGKILL)
         gw.wait(10)
-        self.assertTrue(wait_for(lambda: not (_workers() & mine), timeout=30), "bots outlived the gateway")
+        self.assertTrue(wait_for(lambda: not any(map(_alive, mine)), timeout=30), "bots outlived the gateway")
 
     def test_a_gateway_no_shell_started_signs_a_browser_in_with_its_own_token(self) -> None:
         """Run from source with no desktop shell, the gateway mints its own token, keeps it in a
@@ -823,11 +823,11 @@ class RealProcessesTest(unittest.TestCase):
                     break
             except Exception:  # noqa: BLE001 — not up yet
                 time.sleep(0.5)
-        mine = _workers(gw.pid)
+        mine = _workers(gw)
         self.assertEqual(len(mine), 1)
         gw.stdin.close()
         self.assertEqual(gw.wait(40), 0)  # it waited for its bot, then left on its own
-        self.assertFalse(_workers() & mine)
+        self.assertFalse(any(map(_alive, mine)))
 
 
 if __name__ == "__main__":

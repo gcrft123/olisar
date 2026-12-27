@@ -105,17 +105,19 @@ async def upsert_facts(
     the count of genuinely new subjects added."""
     if not items:
         return 0
-    existing = (
-        await session.scalars(
-            select(GuildFact)
+    subjects = (
+        await session.execute(
+            select(GuildFact.id, GuildFact.subject)
             .where(GuildFact.guild_id == guild_id)
             .order_by(GuildFact.mentions.desc(), GuildFact.updated_at.desc())
         )
     ).all()
-    # Canonical row per subject = the most-reinforced one (first, given the ordering).
+    # Canonical row per subject = the most-reinforced one (first, given the ordering). Only
+    # the few a mined fact names are loaded.
+    canonical: dict[str, int] = {}
+    for fact_id, subject in subjects:
+        canonical.setdefault(subject.strip().lower(), fact_id)
     by_subject: dict[str, GuildFact] = {}
-    for f in existing:
-        by_subject.setdefault(f.subject.strip().lower(), f)
     added = 0
     for item in items[:MAX_FACTS_PER_PASS]:
         fact = (item.get("fact") or "").strip()
@@ -124,7 +126,10 @@ async def upsert_facts(
             continue
         if not subject:
             subject = fact.split(" ", 1)[0][:128]
-        hit = by_subject.get(subject.strip().lower())
+        key = subject.strip().lower()
+        hit = by_subject.get(key)
+        if hit is None and key in canonical:
+            hit = by_subject[key] = await session.get(GuildFact, canonical[key])
         if hit is not None:
             n_new, n_old = _norm(fact), _norm(hit.fact)
             # Only overwrite when the new fact genuinely differs AND isn't just a subset
@@ -142,7 +147,7 @@ async def upsert_facts(
             mentions=1,  # set now so same-batch duplicates can reinforce pre-flush
         )
         session.add(row)
-        by_subject[subject.strip().lower()] = row
+        by_subject[key] = row
         added += 1
     if added:
         log.info("learned %d new guild fact(s) in channel %s", added, channel_id)

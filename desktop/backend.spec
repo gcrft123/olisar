@@ -137,7 +137,8 @@ a = Analysis(
     hiddenimports=hiddenimports,
     hookspath=[],
     runtime_hooks=[],
-    excludes=[],
+    # uvicorn loads it on import for --reload, which a bundle never uses.
+    excludes=["watchfiles"],
     noarchive=False,
 )
 pyz = PYZ(a.pure)

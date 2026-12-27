@@ -22,10 +22,15 @@ import tomllib
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-import aiohttp
-
+from olisar.lazy import lazy
 from olisar.versioning import display, is_beta, is_newer, parse, same_version
+
+if TYPE_CHECKING:
+    import aiohttp
+else:
+    aiohttp = lazy("aiohttp")
 
 log = logging.getLogger("olisar.updates")
 
@@ -160,6 +165,11 @@ def pick_release(releases: list[dict], chan: str) -> dict | None:
     return best
 
 
+# The last answer from each URL, with its ETag. GitHub answers an unchanged one with an empty
+# 304, which doesn't count against the hourly limit for callers without a token.
+_answers: dict[str, tuple[str, object]] = {}
+
+
 async def newest_release(chan: str | None = None) -> dict | None:
     """The newest release on ``chan`` (default: this install's channel) as
     ``{tag, url, published_at}``, or ``None`` when there isn't one yet.
@@ -169,13 +179,21 @@ async def newest_release(chan: str | None = None) -> dict | None:
     chan = chan or channel()
     url = _RELEASES_API if chan == "beta" else _LATEST_API
     headers = {"Accept": "application/vnd.github+json", "User-Agent": "olisar"}
+    known = _answers.get(url)
+    if known:
+        headers["If-None-Match"] = known[0]
     async with aiohttp.ClientSession() as session:
         async with session.get(url, headers=headers, timeout=aiohttp.ClientTimeout(total=12)) as resp:
             if resp.status == 404:
                 return None  # no releases published yet
             if resp.status >= 400:
                 raise RuntimeError(f"GitHub returned HTTP {resp.status}")
-            data = await resp.json()
+            if resp.status == 304 and known:
+                data = known[1]
+            else:
+                data = await resp.json()
+                if etag := resp.headers.get("ETag"):
+                    _answers[url] = (etag, data)
     rel = pick_release(data if isinstance(data, list) else [data], chan)
     if rel is None:
         return None

@@ -18,8 +18,8 @@ from __future__ import annotations
 import asyncio
 import time
 from datetime import datetime
+from typing import TYPE_CHECKING
 
-import discord
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Request
 from fastapi.responses import RedirectResponse
 
@@ -29,8 +29,14 @@ from api.schemas import ReplayAnswerIn, ReplayStartIn
 from olisar.audit import record_audit
 from olisar.db.engine import session_scope
 from olisar.db.models import Guild, ReplayRun, utcnow
+from olisar.lazy import lazy
 from olisar.replay import preflight, runner, store
 from olisar.replay.scope import aware, hidden_users
+
+if TYPE_CHECKING:
+    import discord
+else:
+    discord = lazy("discord")
 
 router = APIRouter(prefix="/api/replay", tags=["replay"])
 

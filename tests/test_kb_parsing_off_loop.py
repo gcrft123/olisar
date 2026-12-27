@@ -3,7 +3,7 @@
 Run:  uv run python -m unittest tests.test_kb_parsing_off_loop -v
 
 The ingest worker shares the event loop that serves Discord and the API. pypdf and
-python-docx (uploaded documents) and trafilatura and BeautifulSoup (crawled pages) ran right
+python-docx (uploaded documents) and trafilatura and lxml (crawled pages) ran right
 on it, so parsing a big PDF froze the bot and the console for the whole parse, most of a
 second for a 1.3 MB manual. They run in a worker thread now. The documents here are built in
 a temp directory, which also checks that the installed pypdf and python-docx still read
@@ -72,18 +72,18 @@ class Documents(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(tmp.cleanup)
         self.dir = Path(tmp.name)
 
-    async def gather(self, path: Path) -> tuple[list[dict], list[int]]:
+    async def gather(self, path: Path) -> tuple[list[crawler.Page], list[int]]:
         spy = _Threads(extract.extract_document)
         with patch.object(ingest, "extract_document", spy):
-            records = await ingest._gather(KBSourceType.doc, str(path), 0, 1)
-        return records, spy.threads
+            pages = await ingest._gather(KBSourceType.doc, str(path), 0, 1)
+        return pages, spy.threads
 
     async def test_a_pdf_is_read_off_the_event_loop(self):
         path = self.dir / "handbook.pdf"
         path.write_bytes(_pdf(FACT))
-        records, threads = await self.gather(path)
-        self.assertIn("blue locker", records[0]["text"])
-        self.assertEqual(records[0]["title"], "handbook.pdf")
+        pages, threads = await self.gather(path)
+        self.assertIn("blue locker", pages[0].text)
+        self.assertEqual(pages[0].title, "handbook.pdf")
         self.assertNotIn(threading.get_ident(), threads)
         self.assertEqual(len(threads), 1)
 
@@ -92,8 +92,8 @@ class Documents(unittest.IsolatedAsyncioTestCase):
         document = docx.Document()
         document.add_paragraph(FACT)
         document.save(path)
-        records, threads = await self.gather(path)
-        self.assertIn("blue locker", records[0]["text"])
+        pages, threads = await self.gather(path)
+        self.assertIn("blue locker", pages[0].text)
         self.assertNotIn(threading.get_ident(), threads)
         self.assertEqual(len(threads), 1)
 
@@ -110,14 +110,14 @@ class Pages(unittest.IsolatedAsyncioTestCase):
 
         transport = httpx.MockTransport(handle)
         self.extract = _Threads(crawler.trafilatura.extract)
-        self.soup = _Threads(crawler.BeautifulSoup)
+        self.load = _Threads(crawler.trafilatura.load_html)
         for p in (
             patch.object(crawler, "_resolve", new=AsyncMock(return_value=["93.184.216.34"])),
             patch.object(netguard, "resolve_public", new=AsyncMock(return_value="93.184.216.34")),
             patch.object(netguard, "PinnedTransport", lambda host, address: transport),
             patch.object(crawler, "DELAY_SECONDS", 0),
             patch.object(crawler.trafilatura, "extract", self.extract),
-            patch.object(crawler, "BeautifulSoup", self.soup),
+            patch.object(crawler.trafilatura, "load_html", self.load),
         ):
             p.start()
             self.addCleanup(p.stop)
@@ -127,8 +127,8 @@ class Pages(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([p.title for p in pages], ["/", "/two"])  # the link was followed
         self.assertIn("blue locker", pages[0].text)
         self.assertEqual(len(self.extract.threads), 2)
-        self.assertTrue(self.soup.threads)
-        self.assertNotIn(threading.get_ident(), self.extract.threads + self.soup.threads)
+        self.assertTrue(self.load.threads)
+        self.assertNotIn(threading.get_ident(), self.extract.threads + self.load.threads)
 
 
 if __name__ == "__main__":

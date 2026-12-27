@@ -128,6 +128,17 @@ class TheServerTools(_Db):
         search.assert_not_awaited()
         self.assertNotIn("INTERNAL RUNBOOK", out)
 
+    async def test_a_busy_embedding_model_doesnt_read_as_an_empty_knowledge_base(self):
+        from olisar.gemini.rate_limiter import RateLimitExceeded
+
+        busy = AsyncMock(side_effect=RateLimitExceeded("gemini-embedding-001", "per-minute"))
+        async with self.Session() as session:
+            with patch("olisar.knowledge.retrieval.embed_query", busy):
+                out = await execute_tool(
+                    "query_knowledge", {"query": "hours"}, self.ctx(session, member_of_home=True)
+                )
+        self.assertIn("can't be searched right now", out)
+
     async def test_nor_see_who_is_around(self):
         async with self.Session() as session:
             ctx = self.ctx(session, member_of_home=False)

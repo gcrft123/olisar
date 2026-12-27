@@ -44,6 +44,7 @@ from olisar.addressing import AMBIGUOUS, PASSING, confirm_addressed, name_mentio
 from olisar.failures import open_report
 from olisar.db.engine import session_scope
 from olisar.db.models import ChannelMode, GuildConfig
+from olisar.gemini.embeddings import prefetch_query
 from olisar.gemini.vision import describe_images
 from olisar.memory.media import store_image_description
 from olisar.peers import is_member_author
@@ -221,18 +222,20 @@ class Conversation(commands.Cog):
 
         log.info("trigger=%s from %s in #%s", trigger, message.author, message.channel)
 
-        # Let Olisar actually see images in the message it's replying to.
-        images = await download_images(message)
-        # Surface which message this one replies to (used only when it's relevant).
-        reply_to = await resolve_reply(message)
-
         room_name, room_topic = channel_identity(message.channel)
 
         # Compose in silence (see `composing`), then hand the finished text to `send_paced`,
         # which does the typing — the indicator should track what got written, not how long
         # the model took to write it.
-        async with composing(message.channel):
+        async with composing(message.channel) as draft:
             async with session_scope() as session:
+                # Recall needs the message embedded, so that starts while Discord is asked
+                # for the images Olisar will look at and the message this one replies to
+                # (used only when it's relevant).
+                prefetch_query(text_body)
+                images, reply_to = await asyncio.gather(
+                    download_images(message), resolve_reply(message)
+                )
                 reply = await generate_reply(
                     session,
                     guild_id=guild_id,
@@ -289,6 +292,7 @@ class Conversation(commands.Cog):
             reply_to=anchor_for(self.bot, message),
             view=report_view(report_url),
             split=not reply.canned,
+            typed=draft.typed,
         )
 
         if stores:

@@ -37,21 +37,16 @@ happens to show.
 from __future__ import annotations
 
 import asyncio
-import base64
 import collections
 import contextlib
-import json
+import gc
 import logging
 import os
-import re
 import secrets
-import shutil
 import signal
-import sqlite3
 import subprocess
 import sys
 import threading
-from pathlib import Path, PurePath
 from urllib.parse import urlsplit
 
 import httpx
@@ -63,19 +58,19 @@ from pydantic import BaseModel
 
 from api.trust import (
     LOCAL_HEADER,
-    LOCAL_TOKEN_ENV,
     LOOPBACK,
     SAFE_METHODS,
     ConsoleGuard,
     announce_local_token,
-    local_token,
     loopback_origin_regex,
     require_local_request,
 )
-from olisar.runtime import profiles
+from olisar.runtime import bot_process, profiles
+from olisar.runtime.bot_process import WORKER_PORT_MARKER, HeadStart
 from olisar.runtime.console_files import ConsoleFiles
+from olisar.runtime.http_server import Server
+from olisar.runtime.local_token import local_token
 from olisar.runtime.paths import home_dir, web_dist_dir
-from olisar.runtime.server import WORKER_PORT_MARKER
 
 log = logging.getLogger("olisar.gateway")
 
@@ -89,15 +84,6 @@ ROUTE_COOKIE = "olisar_bot_route"
 _ROUTE_START = frozenset({"/auth/login"})
 _ROUTE_CALLBACK = frozenset({"/auth/callback"})
 
-# Configuration that belongs to one bot. A developer's environment configures the original
-# bot; every other bot starts without these, so it can't inherit that bot's token or keys
-# through the .env fallbacks.
-_BOT_SPECIFIC_ENV = (
-    "DISCORD_TOKEN", "DISCORD_CLIENT_ID", "DISCORD_CLIENT_SECRET", "TARGET_GUILD_ID",
-    "GEMINI_API_KEY", "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN", "UEX_API_KEY",
-    "TAILSCALE_AUTH", "OLISAR_FUNNEL_HOSTNAME", "SESSION_SECRET", "PUBLIC_BASE_URL",
-)
-
 _HOP_BY_HOP = frozenset({
     "connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailer",
     "trailers", "transfer-encoding", "upgrade",
@@ -106,8 +92,8 @@ _HOP_BY_HOP = frozenset({
 READY_TIMEOUT = 180.0   # a worker that hasn't answered /api/health by then is restarted
 FAILED_AFTER = 3        # consecutive failed starts before a bot is reported as failed
 STOP_GRACE = 15.0       # how long a worker gets to close its Discord session on shutdown
-# A bot that ran this long before exiting counts as having worked; one that exits sooner is
-# restarted on a growing backoff, capped here. Every restart logs in to Discord again, and a
+# A bot that ran this long before exiting had been working, and restarts at once. One that
+# exits sooner is restarted on a growing backoff, capped here. Every restart logs in to Discord again, and a
 # bot that crashes a few seconds after each login would otherwise spend Discord's daily
 # session-start allowance in hours.
 STABLE_AFTER = 300.0
@@ -143,7 +129,8 @@ def _in_thread(fn, *args) -> asyncio.Future:
 class Worker:
     """One bot's backend process, kept running: started, watched, restarted with backoff."""
 
-    def __init__(self, profile_id: str, *, console_url: str, token: str) -> None:
+    def __init__(self, profile_id: str, *, console_url: str, token: str,
+                 begun: subprocess.Popen | None = None) -> None:
         self.profile_id = profile_id
         self.console_url = console_url
         self.token = token
@@ -151,8 +138,10 @@ class Worker:
         self.state = "stopped"      # starting | ready | restarting | failed | stopped
         self.tail: collections.deque[str] = collections.deque(maxlen=40)
         self.client: httpx.AsyncClient | None = None
-        self._proc: subprocess.Popen | None = None
-        self._ready = asyncio.Event()
+        # Already started for us (bot_process.head_start), so the first _spawn takes it over.
+        self._begun = self._proc = begun
+        self._port_known = asyncio.Event()
+        self._ready = asyncio.Event()    # up, or not about to be: nobody should wait on it
         self._settled = asyncio.Event()  # the first start attempt came up, or didn't
         self._retry = asyncio.Event()
         self._stopping = False
@@ -188,6 +177,7 @@ class Worker:
     async def stop(self) -> None:
         self._stopping = True
         self._retry.set()
+        self._ready.set()  # answer the requests held for it: the gateway can't close until they are
         await _in_thread(self._terminate)
         if self._task is not None:
             with contextlib.suppress(asyncio.CancelledError, Exception):
@@ -204,47 +194,15 @@ class Worker:
         return (p.get("name") or self.profile_id)[:24]
 
     def _command(self) -> list[str]:
-        if getattr(sys, "frozen", False):  # the PyInstaller bundle is the backend binary itself
-            return [sys.executable, "--worker", self.profile_id]
-        return [sys.executable, "-m", "olisar.runtime", "--worker", self.profile_id]
+        return bot_process.command(self.profile_id)
 
     def _env(self) -> dict[str, str]:
-        legacy = profiles.is_legacy(self.profile_id)
-        env = dict(os.environ)
-        if not legacy:
-            for key in _BOT_SPECIFIC_ENV:
-                env.pop(key, None)
-            env["OLISAR_NO_DOTENV"] = "1"
-        env.update({
-            "OLISAR_HOME": str(home_dir()),
-            "OLISAR_DATA_DIR": str(profiles.data_dir_for(self.profile_id)),
-            "DATABASE_PATH": str(profiles.db_path_for(self.profile_id)),
-            "OLISAR_PROFILE_ID": self.profile_id,
-            "OLISAR_CONSOLE_URL": self.console_url,
-            "OLISAR_GATEWAY_TOKEN": self.token,
-            LOCAL_TOKEN_ENV: local_token(),
-            "OLISAR_COOKIE_SUFFIX": "" if legacy else f"_{self.profile_id}",
-            "PYTHONUNBUFFERED": "1",
-            "PYTHONUTF8": "1",
-            "PYTHONIOENCODING": "utf-8",
-        })
-        env.pop("OLISAR_PORT", None)  # a worker picks its own port
-        return env
+        return bot_process.environment(self.profile_id, console_url=self.console_url, token=self.token)
 
     def _spawn(self) -> subprocess.Popen:
-        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
-        proc = subprocess.Popen(
-            self._command(),
-            env=self._env(),
-            stdin=subprocess.PIPE,  # held open for our lifetime; EOF tells the worker we're gone
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            bufsize=1,
-            creationflags=creationflags,
-        )
+        proc, self._begun = self._begun, None
+        if proc is None:
+            proc = bot_process.spawn(self._command(), self._env())
         self._proc = proc  # before the reader starts: it checks the port line is from this one
         threading.Thread(
             target=self._pump, args=(proc, self._label()), name=f"olisar-worker-log-{self.profile_id}",
@@ -271,6 +229,7 @@ class Worker:
     def _on_port(self, proc: subprocess.Popen, port: int) -> None:
         if proc is self._proc:
             self.port = port
+            self._port_known.set()
 
     def _terminate(self) -> None:
         proc = self._proc
@@ -302,6 +261,7 @@ class Worker:
         failures = 0
         while not self._stopping:
             self.port = 0
+            self._port_known.clear()
             self._ready.clear()
             self.state = "starting" if failures < FAILED_AFTER else "failed"
             try:
@@ -325,13 +285,16 @@ class Worker:
                 if self._stopping:
                     break
                 log.warning("bot %s's process exited (code %s)", self.profile_id, code)
-                failures = 1 if loop.time() - started >= STABLE_AFTER else failures + 1
+                failures = 0 if loop.time() - started >= STABLE_AFTER else failures + 1
             if self._stopping:
                 break
             self.state = "failed" if failures >= FAILED_AFTER else "restarting"
-            # A Retry pressed while the last attempt was still going counts: it isn't cleared
-            # until it has been acted on.
-            if not self._retry.is_set():
+            if self.state == "failed":
+                self._ready.set()  # answer the requests held for it: it's not about to come up
+            # A bot that had been working starts again at once; the backoff is for one that
+            # hasn't. A Retry pressed while the last attempt was still going counts: it isn't
+            # cleared until it has been acted on.
+            if failures and not self._retry.is_set():
                 with contextlib.suppress(asyncio.TimeoutError):
                     await asyncio.wait_for(self._retry.wait(), min(MAX_BACKOFF, 2.0 ** failures))
             if self._retry.is_set() and not self._stopping:
@@ -340,43 +303,59 @@ class Worker:
         self.state = "stopped"
 
     async def _watch_ready(self, proc: subprocess.Popen) -> None:
-        """Poll the worker's health until it answers, then open it to the console."""
-        deadline = asyncio.get_running_loop().time() + READY_TIMEOUT
-        async with httpx.AsyncClient(timeout=2.0) as probe:
-            while asyncio.get_running_loop().time() < deadline:
-                if proc.poll() is not None:
-                    return
-                if self.port:
-                    with contextlib.suppress(httpx.HTTPError):
-                        r = await probe.get(f"http://127.0.0.1:{self.port}/api/health")
-                        if self._stopping or proc is not self._proc:
-                            return
-                        if r.status_code == 200:
-                            self.client = httpx.AsyncClient(
-                                base_url=f"http://127.0.0.1:{self.port}",
-                                timeout=httpx.Timeout(None, connect=10.0),
-                                limits=httpx.Limits(max_connections=64, max_keepalive_connections=16),
-                            )
-                            self.state = "ready"
-                            self._ready.set()
-                            self._settled.set()
-                            self._retry.clear()  # nothing left for a pending Retry to do
-                            p = profiles.get(self.profile_id)
-                            if p is not None and not p.get("created"):
-                                profiles.mark_created(self.profile_id)
-                            return
-                await asyncio.sleep(0.3)
-        log.error("bot %s never became healthy — restarting it", self.profile_id)
-        await _in_thread(self._terminate)
+        """Open the worker to the console once it answers a health check. The first one is
+        sent as soon as its port is known, while it's still starting, and waits there (see
+        ``run_worker``) to be answered the moment it can be."""
+        client = None
+        try:
+            async with asyncio.timeout(READY_TIMEOUT):
+                await self._port_known.wait()
+                client = httpx.AsyncClient(
+                    base_url=f"http://127.0.0.1:{self.port}",
+                    timeout=httpx.Timeout(None, connect=10.0),
+                    limits=httpx.Limits(max_connections=64, max_keepalive_connections=16),
+                    # Loopback and plain HTTP: no proxy from the environment, and no reading
+                    # the certificate store to get ready for TLS.
+                    trust_env=False,
+                    verify=False,
+                )
+                while not await self._healthy(client):
+                    await asyncio.sleep(0.3)
+            if self._stopping or proc is not self._proc or proc.poll() is not None:
+                return
+            self.client, client = client, None
+            self.state = "ready"
+            self._ready.set()
+            self._settled.set()
+            self._retry.clear()  # nothing left for a pending Retry to do
+            p = profiles.get(self.profile_id)
+            if p is not None and not p.get("created"):
+                profiles.mark_created(self.profile_id)
+        except TimeoutError:
+            log.error("bot %s never became healthy — restarting it", self.profile_id)
+            await _in_thread(self._terminate)
+        finally:
+            if client is not None:
+                await client.aclose()
+
+    @staticmethod
+    async def _healthy(client: httpx.AsyncClient) -> bool:
+        with contextlib.suppress(httpx.HTTPError):
+            return (await client.get("/api/health")).status_code == 200
+        return False
 
 
 class Pool:
     """A worker per bot profile in the registry."""
 
-    def __init__(self, console_url: str) -> None:
+    def __init__(self, console_url: str, first: HeadStart | None = None) -> None:
         self.console_url = console_url
-        self.token = secrets.token_urlsafe(32)
+        self.token = first.token if first else secrets.token_urlsafe(32)
         self.workers: dict[str, Worker] = {}
+        if first is not None:
+            self.workers[first.profile_id] = Worker(
+                first.profile_id, console_url=console_url, token=self.token, begun=first.proc,
+            )
 
     def get(self, profile_id: str | None) -> Worker | None:
         return self.workers.get(profile_id or "")
@@ -406,124 +385,6 @@ class Pool:
         workers = list(self.workers.values())
         self.workers.clear()
         await asyncio.gather(*(w.stop() for w in workers), return_exceptions=True)
-
-
-# ── upgrading from one bot at a time ──────────────────────────────────────────
-
-
-def _read_only_uri(db: PurePath) -> str:
-    """``db`` as a SQLite URI that opens it read-only. Percent-encoded: in a bare
-    ``file:{path}``, a ``#`` or ``?`` in the path (``Olisar #2``) ends it, and SQLite opens, and
-    creates, a writable database at what's left. On Windows it's ``file:///C:/…``."""
-    return (db if db.is_absolute() else Path(db).absolute()).as_uri() + "?mode=ro"
-
-
-def _remote_access(db: Path) -> tuple[bool, str]:
-    """Whether a bot's database has remote access turned on, and the public host it last had
-    (read-only, stdlib sqlite)."""
-    if not db.is_file():
-        return False, ""
-    try:
-        con = sqlite3.connect(_read_only_uri(db), uri=True, timeout=5)
-    except sqlite3.Error:
-        return False, ""
-    try:
-        try:
-            row = con.execute(
-                "SELECT tunnel_enabled, tunnel_hostname FROM app_config WHERE id = 1"
-            ).fetchone()
-        except sqlite3.OperationalError:  # a database from before the host was kept
-            row = con.execute("SELECT tunnel_enabled, '' FROM app_config WHERE id = 1").fetchone()
-        return bool(row and row[0]), str((row and row[1]) or "").lower()
-    except sqlite3.Error:
-        return False, ""
-    finally:
-        con.close()
-
-
-def _tunnel_enabled(db: Path) -> bool:
-    return _remote_access(db)[0]
-
-
-def _node_name(state_dir: Path) -> tuple[str, str] | None:
-    """The host name a Tailscale node was last started under and its tailnet's domain (``""``
-    when that can't be read), from the state tsnet keeps: a JSON map of keys to base64 values,
-    the current profile's preferences among them. Best effort; None when it can't be read."""
-    try:
-        store = json.loads((state_dir / "tailscaled.state").read_text("utf-8"))
-
-        def value(key: str) -> bytes:
-            return base64.b64decode(store[key])
-
-        current = value("_current-profile").decode()
-        host = str(json.loads(value(current)).get("Hostname") or "").lower()
-        domain = ""
-        with contextlib.suppress(Exception):
-            for p in json.loads(value("_profiles")).values():
-                if p.get("Key") == current:
-                    domain = str((p.get("NetworkProfile") or {}).get("MagicDNSName") or "").lower()
-    except Exception:  # noqa: BLE001 — not tsnet's layout, or not readable: no answer
-        return None
-    return (host, domain.strip(".")) if host else None
-
-
-def _was_called(public_host: str, node: tuple[str, str]) -> bool:
-    """Whether ``public_host`` (``name.tailnet.ts.net``) is the node's: its name, or its name
-    with the -1, -2… Tailscale adds when the tailnet already has one."""
-    label, _, domain = public_host.partition(".")
-    host, node_domain = node
-    if node_domain and domain and domain.strip(".") != node_domain:
-        return False
-    return label == host or re.fullmatch(rf"{re.escape(host)}-\d+", label) is not None
-
-
-def adopt_shared_tailscale(last_active: str | None = None) -> str | None:
-    """Hand the install's Tailscale node to the bot that was actually using it.
-
-    When bots ran one at a time they shared one node (``home_dir()/tailscale``), which is the
-    original bot's directory. Now each bot has its own, and two bots can't run one node at
-    once. If the original bot never turned remote access on, the node is another bot's web
-    address — its OAuth redirect is registered against it — so move it into that bot's
-    directory rather than let the bot come up as a new device. When several had remote access
-    on, one bot keeps it and the rest get devices of their own, and which one doesn't change
-    from launch to launch: the bot that was on screen when this version was first launched
-    (``last_active``, the one that last ran, and so last named the node), else the one whose
-    public address is the node's name, else the oldest. Returns the bot it went to, if any.
-    Runs before any bot starts, so nothing holds the node open."""
-    shared = home_dir() / "tailscale"
-    if not shared.is_dir():
-        return None
-    bots = profiles.list()
-    legacy = next((p["id"] for p in bots if p.get("legacy")), None)
-    if legacy and _tunnel_enabled(profiles.db_path_for(legacy)):
-        return None  # the original bot's own, as it always was
-    candidates = []
-    for p in bots:
-        if p.get("legacy") or (profiles.data_dir_for(p["id"]) / "tailscale").exists():
-            continue
-        enabled, public_host = _remote_access(profiles.db_path_for(p["id"]))
-        if enabled:
-            candidates.append((p, public_host))
-    if not candidates:
-        return None
-    chosen = next((p["id"] for p, _ in candidates if p["id"] == last_active), None)
-    if chosen is None:
-        node = _node_name(shared)
-        named = [p for p, host in candidates if node and host and _was_called(host, node)]
-        order = {p["id"]: i for i, p in enumerate(bots)}
-        oldest = min(
-            named or [p for p, _ in candidates],
-            key=lambda p: (str(p.get("created_at") or ""), order[p["id"]]),
-        )
-        chosen = oldest["id"]
-    target = profiles.data_dir_for(chosen) / "tailscale"
-    try:
-        shutil.move(str(shared), str(target))
-    except OSError as exc:
-        log.warning("couldn't hand the Tailscale node to bot %s: %s", chosen, exc)
-        return None
-    log.info("moved the shared Tailscale node to bot %s, which was using it", chosen)
-    return chosen
 
 
 # ── forwarding ─────────────────────────────────────────────────────────────────
@@ -886,6 +747,8 @@ def create_app(pool: Pool) -> FastAPI:
         if worker.state == "failed":  # no point holding the request for a bot that keeps failing
             return JSONResponse({"detail": "This bot couldn't start."}, status_code=503)
         if not await worker.wait_ready(60.0):
+            if worker.state == "failed":
+                return JSONResponse({"detail": "This bot couldn't start."}, status_code=503)
             return JSONResponse({"detail": "This bot is still starting. Try again in a moment."}, status_code=503)
         return await forward(request, worker)
 
@@ -896,28 +759,21 @@ def create_app(pool: Pool) -> FastAPI:
     return app
 
 
-async def run(host: str, port: int) -> None:
+async def run(host: str, port: int, first: HeadStart) -> None:
     """Serve the console and run every bot until SIGINT/SIGTERM, then stop them all."""
-    last_active = profiles.active_id()  # the bot on screen when the app last ran
-    profiles.set_active(profiles.default_id())  # the console opens on the launch default
-    # A deletion that stopped partway goes first: the original bot's Tailscale node, say,
-    # mustn't be handed to another bot, and nothing of a deleted bot should start again.
-    profiles.finish_deletions()
-    adopt_shared_tailscale(last_active)
-
     # Each bot logs its own requests; the gateway's copy of every line would only double them.
     logging.getLogger("httpx").setLevel(logging.WARNING)
 
-    pool = Pool(console_url=f"http://127.0.0.1:{port}")
+    pool = Pool(first.console_url, first)
     announce_local_token(home_dir(), pool.console_url)
     app = create_app(pool)
     config = uvicorn.Config(app, host=host, port=port, loop="asyncio", log_config=None, access_log=False)
-    server = uvicorn.Server(config)
+    server = Server(config)
 
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
         with contextlib.suppress(NotImplementedError):  # SIGTERM is absent on Windows
-            loop.add_signal_handler(sig, lambda: setattr(server, "should_exit", True))
+            loop.add_signal_handler(sig, server.stop)
 
     # The desktop shell holds our stdin open and closes it to stop us — the one graceful
     # signal Windows has — and if the shell dies, the pipe closing stops us all the same.
@@ -927,16 +783,28 @@ async def run(host: str, port: int) -> None:
                 fd = sys.stdin.fileno()
                 while os.read(fd, 4096):
                     pass
-            loop.call_soon_threadsafe(setattr, server, "should_exit", True)
+            loop.call_soon_threadsafe(server.stop)
 
         threading.Thread(target=watch_parent, name="olisar-shell-watch", daemon=True).start()
 
     starting = asyncio.create_task(pool.start_all(), name="olisar-start-bots")
-    log.info("gateway listening on http://%s:%d", host, port)
-    try:
-        await server.serve()
-    finally:
+
+    async def stop_bots() -> None:
+        """Alongside the server winding down, not after: a request it's still finishing is
+        usually one a bot is still answering."""
+        await server.stopping.wait()
         starting.cancel()
         with contextlib.suppress(asyncio.CancelledError, Exception):
             await starting
         await pool.stop_all()
+
+    stopping = asyncio.create_task(stop_bots(), name="olisar-stop-bots")
+    log.info("gateway listening on http://%s:%d", host, port)
+    gc.freeze()  # everything loaded so far is here to stay
+    gc.enable()
+    try:
+        await server.serve()
+    finally:
+        server.stop()
+        await stopping
+        await pool.stop_all()  # again: a bot a last request started

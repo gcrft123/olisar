@@ -14,8 +14,6 @@ import (
 	"context"
 	"flag"
 	"fmt"
-	"net/http"
-	"net/http/httputil"
 	"net/url"
 	"os"
 	"strings"
@@ -46,7 +44,17 @@ func main() {
 	}
 	awaitName(srv, *hostname)
 
-	ln, err := srv.ListenFunnel("tcp", ":443")
+	backend, err := url.Parse(*target)
+	if err != nil {
+		fail("bad target url: " + err.Error())
+	}
+	lc, err := srv.LocalClient()
+	if err != nil {
+		fail(err.Error())
+	}
+	certs := &certCache{fetch: lc.GetCertificate}
+
+	ln, err := srv.ListenFunnel("tcp", ":443", tsnet.FunnelTLSConfig(certs.tlsConfig()))
 	if err != nil {
 		// The most common cause is Funnel not being enabled for this node yet; the
 		// error text from Tailscale includes the enable URL.
@@ -54,25 +62,17 @@ func main() {
 	}
 	defer ln.Close()
 
+	go greetRelays(lc.Status, pinger(lc))
+
 	if u := publicURL(srv); u != "" {
 		fmt.Printf("OLISAR_FUNNEL_URL=%s\n", u)
+		go certs.warm(strings.TrimPrefix(u, "https://"), func(ctx context.Context, domain string) error {
+			_, _, err := lc.CertPair(ctx, domain)
+			return err
+		})
 	}
 
-	backend, err := url.Parse(*target)
-	if err != nil {
-		fail("bad target url: " + err.Error())
-	}
-	proxy := httputil.NewSingleHostReverseProxy(backend)
-	// Forward the original public host + scheme so the backend's OAuth flow sees the
-	// `.ts.net` origin (the cookie set on /auth/login then matches /auth/callback).
-	defaultDirector := proxy.Director
-	proxy.Director = func(r *http.Request) {
-		origHost := r.Host
-		defaultDirector(r) // rewrites r.URL + sets r.Host = backend host
-		r.Header.Set("X-Forwarded-Host", origHost)
-		r.Header.Set("X-Forwarded-Proto", "https") // Funnel terminates TLS for us
-	}
-	_ = http.Serve(ln, proxy) // blocks until the listener closes
+	_ = newServer(newProxy(backend)).Serve(ln) // blocks until the listener closes
 }
 
 // awaitName holds off until the node goes by the hostname it was started with. A renamed

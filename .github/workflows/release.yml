@@ -186,7 +186,27 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG='${{ github.ref_name }}'
+          # On a re-run, patch files from the first one would build that .dmg's app, not this one's.
+          gh release view "$TAG" --json assets --jq '.assets[].name | select(contains(".delta."))' |
+            while read -r name; do gh release delete-asset "$TAG" "$name" --yes; done
           gh release upload "$TAG" desktop/out/*.dmg --clobber
+
+      # The files an installed Mac app patches itself with, so an update downloads what changed
+      # instead of the whole .dmg (desktop/delta.js). Made from the finished .dmg, because a
+      # patched app has to match the notarized one byte for byte. A release without them still
+      # updates from the .dmg, so a failure here is a warning and not a failed release.
+      - name: Attach the patch files to the draft release
+        if: startsWith(github.ref, 'refs/tags/')
+        continue-on-error: true
+        working-directory: desktop
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          npm run delta:mac
+          # The pack first: the updater only looks for a pack once a release has a list.
+          gh release upload "$TAG" out/*.delta.pack --clobber
+          gh release upload "$TAG" out/*.delta.json.gz --clobber
 
       # A rehearsal run publishes nothing, so hand the .dmg back as an artifact — the same file
       # a tag would have released, signed and stapled, there to be mounted and checked by hand.

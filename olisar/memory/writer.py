@@ -7,9 +7,13 @@ on a background queue (Phase 2), so this never blocks a reply.
 
 from __future__ import annotations
 
+import json
+from collections.abc import Iterable
 from datetime import datetime, timezone
+from typing import NamedTuple
 
-from sqlalchemy import Select, and_, delete, func, or_, select, update
+from sqlalchemy import DateTime, Select, and_, bindparam, delete, func, or_, select, text, update
+from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from olisar.db.models import (
@@ -25,6 +29,7 @@ from olisar.db.models import (
     snowflake_time,
     utcnow,
 )
+from olisar.memory.purge import purge_search_rows
 
 
 def _paused(pause_until) -> bool:
@@ -37,18 +42,6 @@ def _paused(pause_until) -> bool:
     if pause_until.tzinfo is None:
         pause_until = pause_until.replace(tzinfo=timezone.utc)
     return pause_until > utcnow()
-
-
-async def _indexing_disabled(session: AsyncSession, channel_id: int) -> bool:
-    """Whether a channel is excluded from the all-channel search index. Threads
-    inherit their parent channel's setting (matching mode inheritance)."""
-    ci = await session.get(GuildChannelInfo, channel_id)
-    if ci is None:
-        return False
-    if ci.kind == "thread" and ci.parent_id:
-        parent = await session.get(GuildChannelInfo, ci.parent_id)
-        return parent is not None and not parent.index_enabled
-    return not ci.index_enabled
 
 
 def _channel_and_threads(guild_id: int, channel_id: int):
@@ -64,49 +57,44 @@ def _channel_and_threads(guild_id: int, channel_id: int):
 async def delete_channel_index(session: AsyncSession, guild_id: int, channel_id: int) -> int:
     """Drop a channel's (and its threads') rows from the search index, and halt the
     backfill for them. Returns the number of indexed messages removed. The FTS AFTER
-    DELETE trigger drops the corresponding search terms automatically."""
+    DELETE trigger drops the corresponding search terms automatically.
+
+    Commits ``session``: the halt goes first, then the rows in batches, so the bot can keep
+    storing messages while a big channel is cleared."""
     ids = list((await session.scalars(_channel_and_threads(guild_id, channel_id))).all())
     if channel_id not in ids:
         ids.append(channel_id)
-    removed = await session.scalar(
-        select(func.count())
-        .select_from(SearchMessage)
-        .where(SearchMessage.guild_id == guild_id, SearchMessage.channel_id.in_(ids))
-    ) or 0
-    await session.execute(
-        delete(SearchMessage).where(
-            SearchMessage.guild_id == guild_id, SearchMessage.channel_id.in_(ids)
-        )
-    )
     await session.execute(
         update(GuildChannelInfo)
         .where(GuildChannelInfo.channel_id.in_(ids))
         .values(backfill_done=True, last_indexed_message_id=None)
     )
-    return removed
+    await session.commit()
+    return await purge_search_rows(
+        session, SearchMessage.guild_id == guild_id, SearchMessage.channel_id.in_(ids)
+    )
 
 
 async def clear_search_index(session: AsyncSession, guild_id: int) -> int:
     """Wipe the entire server-wide search index for a guild and halt all backfill
     (so it doesn't immediately re-crawl). Live indexing of new posts continues — use
     the per-channel "not indexed" toggle to stop that. ``/olisar reindex`` rebuilds it.
-    Returns the number of indexed messages removed."""
-    removed = await session.scalar(
-        select(func.count()).select_from(SearchMessage).where(SearchMessage.guild_id == guild_id)
-    ) or 0
-    await session.execute(delete(SearchMessage).where(SearchMessage.guild_id == guild_id))
+    Returns the number of indexed messages removed. Commits ``session``, like
+    delete_channel_index."""
     await session.execute(
         update(GuildChannelInfo)
         .where(GuildChannelInfo.guild_id == guild_id)
         .values(backfill_done=True, last_indexed_message_id=None)
     )
-    return removed
+    await session.commit()
+    return await purge_search_rows(session, SearchMessage.guild_id == guild_id)
 
 
 async def rearm_search_index(session: AsyncSession, guild_id: int) -> int:
     """Re-walk every indexed channel's history into the search index (the console's
     **Re-index all**). Rows update in place, keyed by message id, so this is safe to run
-    anytime. Returns how many channels were queued."""
+    anytime. Returns how many channels were queued. Commits ``session``, like
+    delete_channel_index."""
     # Only channels that are actually in the index. Ones set to "not indexed" stay halted
     # (re-enabling one re-arms it via reindex_channel).
     result = await session.execute(
@@ -119,7 +107,8 @@ async def rearm_search_index(session: AsyncSession, guild_id: int) -> int:
     )
     # DMs are their own category: clearing their rows makes the DM backfill pass rebuild
     # them from the message table, since Discord can't page DM history.
-    await session.execute(delete(SearchMessage).where(SearchMessage.guild_id == 0))
+    await session.commit()
+    await purge_search_rows(session, SearchMessage.guild_id == 0)
     return result.rowcount or 0
 
 
@@ -228,6 +217,36 @@ async def upsert_profile(
         profile.joined_at = joined_at
     profile.last_seen = utcnow()
     return profile
+
+
+async def upsert_roster(session: AsyncSession, guild_id: int, members: list[dict]) -> None:
+    """``upsert_profile`` for many members of a server at once. Each has ``user_id``,
+    ``display_name``, ``avatar``, ``roles`` and ``joined_at``."""
+    if not members:
+        return
+    # As in upsert_profile: a profile created now starts opted out for someone who asked.
+    opted_out = set((await session.scalars(
+        select(MemoryOptOut.user_id).where(MemoryOptOut.user_id.in_([m["user_id"] for m in members]))
+    )).all())
+    now = utcnow()
+    row = insert(UserProfile)
+    new = row.excluded
+    await session.execute(
+        row.on_conflict_do_update(
+            index_elements=["user_id", "guild_id"],
+            set_={
+                "display_name": func.coalesce(func.nullif(new.display_name, ""), UserProfile.display_name),
+                "avatar": func.coalesce(func.nullif(new.avatar, ""), UserProfile.avatar),
+                "roles": new.roles,
+                "joined_at": func.coalesce(new.joined_at, UserProfile.joined_at),
+                "last_seen": new.last_seen,
+            },
+        ),
+        [
+            {**m, "guild_id": guild_id, "memory_opt_out": m["user_id"] in opted_out, "last_seen": now}
+            for m in members
+        ],
+    )
 
 
 async def _ensure_dm_channel(session: AsyncSession, channel_id: int) -> None:
@@ -388,6 +407,104 @@ async def record_reaction_ack(
     return msg
 
 
+class Indexable(NamedTuple):
+    """One message on its way into the search index."""
+
+    channel_id: int
+    channel_name: str
+    message_id: int
+    author_id: int
+    author_name: str
+    content: str
+
+
+# Everything that keeps a message out of the search index, looked up for a whole batch at once:
+# - a channel with indexing off (threads inherit their parent's setting, matching mode
+#   inheritance);
+# - an author who asked not to be: the memory opt-out (same gate as conversational recording),
+#   the two portal-set flags that bear on indexing (search_opt_out, "keep talking to me, just
+#   don't make me findable", and an active pause), and in DMs the DM opt-out kept on the
+#   guild-0 profile. With no profile here yet, their /forget-me opt-out decides (opted_out);
+# - being there already (gateway re-delivery, or backfill overlapping live).
+_KEPT_OUT = text(
+    """
+    SELECT 'channel', c.channel_id
+      FROM guild_channel_info c
+      LEFT JOIN guild_channel_info p ON p.channel_id = c.parent_id
+     WHERE c.channel_id IN (SELECT value FROM json_each(:channels))
+       AND NOT CASE WHEN c.kind = 'thread' AND coalesce(c.parent_id, 0) != 0
+                    THEN coalesce(p.index_enabled, 1) ELSE c.index_enabled END
+    UNION ALL
+    SELECT 'author', u.user_id
+      FROM user_profile u
+     WHERE u.guild_id = :guild AND u.user_id IN (SELECT value FROM json_each(:authors))
+       AND (u.memory_opt_out OR u.search_opt_out OR (:guild = 0 AND u.dm_opt_out)
+            OR coalesce(u.pause_until > :now, 0))
+    UNION ALL
+    SELECT 'author', o.user_id
+      FROM memory_opt_out o
+     WHERE o.user_id IN (SELECT value FROM json_each(:authors))
+       AND NOT EXISTS (SELECT 1 FROM user_profile u
+                        WHERE u.user_id = o.user_id AND u.guild_id = :guild)
+    UNION ALL
+    SELECT 'message', m.message_id
+      FROM search_message m
+     WHERE m.message_id IN (SELECT value FROM json_each(:messages))
+    """
+).bindparams(bindparam("now", type_=DateTime(timezone=True)))
+_ADD_SEARCHABLE = insert(SearchMessage.__table__).on_conflict_do_nothing()
+
+
+async def record_search_messages(
+    session: AsyncSession, guild_id: int, messages: Iterable[Indexable]
+) -> set[int]:
+    """Index one server's messages (guild 0 is DMs) into the server-wide search corpus
+    (``search_message``), and return the Discord ids of those that were added.
+
+    Captures messages from EVERY channel (the admin opted into all-channel search),
+    deliberately separate from conversational memory. Skips empty content and whatever
+    ``_KEPT_OUT`` lists. Two statements, however many messages there are."""
+    todo: dict[int, Indexable] = {}
+    for m in messages:
+        if (m.content or "").strip():
+            todo.setdefault(m.message_id, m)
+    if not todo:
+        return set()
+    kept_out: dict[str, set[int]] = {"channel": set(), "author": set(), "message": set()}
+    for kind, value in await session.execute(
+        _KEPT_OUT,
+        {
+            "guild": guild_id,
+            "now": utcnow(),
+            "channels": json.dumps(list({m.channel_id for m in todo.values()})),
+            "authors": json.dumps(list({m.author_id for m in todo.values()})),
+            "messages": json.dumps(list(todo)),
+        },
+    ):
+        kept_out[kind].add(value)
+    rows = [
+        {
+            "guild_id": guild_id,
+            "channel_id": m.channel_id,
+            "channel_name": (m.channel_name or "")[:128],
+            "message_id": m.message_id,
+            "author_id": m.author_id,
+            "author_name": (m.author_name or "")[:128],
+            "content": m.content.strip(),
+            # Real post time from the snowflake — correct even for old history
+            # backfilled today (the column default would otherwise be 'now').
+            "created_at": snowflake_time(m.message_id),
+        }
+        for m in todo.values()
+        if m.message_id not in kept_out["message"]
+        and m.channel_id not in kept_out["channel"]
+        and m.author_id not in kept_out["author"]
+    ]
+    if rows:
+        await session.execute(_ADD_SEARCHABLE, rows)
+    return {row["message_id"] for row in rows}
+
+
 async def record_search_message(
     session: AsyncSession,
     *,
@@ -399,70 +516,13 @@ async def record_search_message(
     author_name: str,
     content: str,
 ) -> bool:
-    """Index one message into the server-wide search corpus (``search_message``).
-
-    Captures messages from EVERY channel (the admin opted into all-channel search),
-    deliberately separate from conversational memory. Skips empty content, opt-out
-    users (right-to-be-forgotten), and duplicates. Returns True if a row was added.
-    """
-    content = (content or "").strip()
-    if not content:
-        return False
-    # Respect a per-channel indexing opt-out (threads inherit their parent's setting).
-    if await _indexing_disabled(session, channel_id):
-        return False
-    # Respect opt-out (same gate as conversational recording), plus the two portal-set
-    # flags that bear on indexing: search_opt_out ("keep talking to me, just don't make me
-    # findable") and an active pause. Fetched in one row rather than a scalar per flag.
-    flags = (
-        await session.execute(
-            select(
-                UserProfile.memory_opt_out,
-                UserProfile.search_opt_out,
-                UserProfile.pause_until,
-            ).where(UserProfile.user_id == author_id, UserProfile.guild_id == guild_id)
-        )
-    ).first()
-    if flags is not None:
-        memory_opted, search_opted, pause_until = flags
-        if memory_opted or search_opted or _paused(pause_until):
-            return False
-    elif await session.get(MemoryOptOut, author_id) is not None:
-        return False  # no profile here yet, so their /forget-me opt-out decides (opted_out)
-    # DMs: also honour the per-user DM opt-out (kept on the guild-0 profile).
-    if guild_id == 0:
-        dm_opted = await session.scalar(
-            select(UserProfile.dm_opt_out).where(
-                UserProfile.user_id == author_id, UserProfile.guild_id == 0
-            )
-        )
-        if dm_opted:
-            return False
-    # Dedup on the Discord id (gateway re-delivery, or backfill overlapping live).
-    exists = await session.scalar(
-        select(SearchMessage.id).where(SearchMessage.message_id == message_id)
-    )
-    if exists is not None:
-        return False
-    session.add(
-        SearchMessage(
-            guild_id=guild_id,
-            channel_id=channel_id,
-            channel_name=(channel_name or "")[:128],
-            message_id=message_id,
-            author_id=author_id,
-            author_name=(author_name or "")[:128],
-            content=content,
-            # Real post time from the snowflake — correct even for old history
-            # backfilled today (the column default would otherwise be 'now').
-            created_at=snowflake_time(message_id),
-        )
-    )
-    return True
+    """``record_search_messages`` for one message. Returns True if a row was added."""
+    message = Indexable(channel_id, channel_name, message_id, author_id, author_name, content)
+    return bool(await record_search_messages(session, guild_id, [message]))
 
 
 def dm_index_backlog() -> Select:
-    """Stored DMs that ``record_search_message`` would index but the index doesn't hold yet.
+    """Stored DMs that ``record_search_messages`` would index but the index doesn't hold yet.
 
     The same gates for guild 0, in SQL: from a person, with text, and from an author whose
     guild-0 profile isn't opted out of memory, search or DMs and isn't paused (or, with no

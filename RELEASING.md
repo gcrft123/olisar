@@ -3,7 +3,8 @@
 The desktop app checks this repo's **GitHub Releases** on launch (and every 6 hours,
 and on demand from the tray → *Check for Updates…*). When a release with a **higher version
 number** than the running app is found, it **installs it in place**: *Install & Restart*
-downloads the release `.dmg`, swaps the app bundle, and relaunches into the new version.
+downloads what changed since the installed version (or the whole `.dmg` when it can't patch),
+swaps the app bundle, and relaunches into the new version.
 The macOS build is signed with a Developer ID certificate and notarized by Apple, so the
 swapped-in bundle carries its own valid signature and stapled ticket. (On platforms it
 can't self-install yet, it opens the installer to download instead.)
@@ -259,6 +260,7 @@ cd desktop && npm install && npm run release:mac
 # 4. open a draft, attach the .dmg, then publish (drop --prerelease for a stable release)
 gh release create v2.0.beta-1 --draft --title "v2.0.beta-1" --notes "…" --prerelease
 gh release upload v2.0.beta-1 out/Olisar-2.0.0-beta.1-arm64.dmg --clobber
+npm run delta:mac && gh release upload v2.0.beta-1 out/*.delta.pack out/*.delta.json.gz --clobber
 gh release edit v2.0.beta-1 --draft=false
 ```
 
@@ -270,6 +272,14 @@ then build and sign the `.dmg`) followed by `npm run notarize:dmg` (notarize + s
 `.dmg`, then verify the lot with `codesign`, `stapler` and `spctl`). Publishing is a separate
 step on purpose — electron-builder starts uploading an artifact the moment it's written, and
 stapling rewrites the file.
+
+`npm run delta:mac` reads the finished `.dmg` and writes two more files: `.delta.pack`, the app's
+contents cut into compressed chunks, and `.delta.json.gz`, the list of which chunks make up each
+file. An installed Mac app compares the list with its own files and downloads only the chunks it
+lacks (`desktop/delta.js`), then checks every file's SHA-256 and the signature before swapping. Run
+it last, since stapling changes the app. A release without the two files is updated from the
+whole `.dmg`, and so is any install the patch doesn't work out for. In CI this step can't fail
+the release.
 
 On **Windows**, which isn't signed, `npm run dist:win` builds the installer into
 `desktop/out/`; upload the `.exe` the same way.
