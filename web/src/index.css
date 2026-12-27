@@ -1887,6 +1887,18 @@ input[type='number']::-webkit-inner-spin-button { -webkit-appearance: none; marg
 .srv-access .srv-password .desc { color: var(--text-2); font-size: 12px; line-height: 1.5; margin: 8px 0 0; }
 .srv-access .disclosure-title { white-space: nowrap; }  /* on a phone the hint wraps, not the title */
 .srv-key-only { display: flex; margin: -4px 0 0 -14px; }  /* the ghost button's label lines up with the box */
+/* Under the address it's about, as quiet as a field's description, and ruled off from nothing. */
+.srv-ssh { margin: -7px 0 17px; font-size: 12px; line-height: 1.5; color: var(--text-2); }
+.deploy-seg.srv-system { margin-bottom: 0; }
+.srv-ssh > summary { margin-left: -4px; display: inline-flex; align-items: center; gap: 6px; list-style: none; cursor: pointer; border-radius: var(--radius-xs); }
+.srv-ssh > summary::-webkit-details-marker { display: none; }
+.srv-ssh > summary:hover { color: var(--text); }
+.srv-ssh > summary:focus-visible { outline: none; box-shadow: var(--ring); }
+.srv-ssh[open] .disclosure-chev { transform: rotate(90deg); }
+.srv-ssh dl { margin: 8px 0 0 16px; display: grid; gap: 6px; }
+.srv-ssh dl > div { display: grid; grid-template-columns: 64px minmax(0, 1fr); }
+.srv-ssh dt { color: var(--text); font-weight: 550; }
+.srv-ssh dd { margin: 0; }
 /* The button, what it's doing beside it, and what it found under both. The result's wrapper is
    the live region, and it's laid out as its contents so its first line can sit on the button's. */
 .srv-check { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: 12px; }
@@ -1895,7 +1907,8 @@ input[type='number']::-webkit-inner-spin-button { -webkit-appearance: none; marg
 .srv-check .check-line svg { flex: none; }
 .srv-found, .srv-problem { grid-column: 1 / -1; margin-top: 12px; }
 .srv-found p { margin: 0; font-size: 13px; line-height: 1.5; color: var(--text); overflow-wrap: anywhere; }
-.srv-found p + p { margin-top: 4px; color: var(--text-2); }
+.srv-found p + p { margin-top: 4px; }
+.srv-found .srv-will { color: var(--text-2); }
 .srv-problem .err-block { margin: 0; }
 .srv-problem .err, .srv-ask { margin: 0; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
 .srv-problem .codeblock { margin: 10px 0 0; }

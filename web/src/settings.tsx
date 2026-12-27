@@ -212,7 +212,7 @@ function Logs({ onReport }: { onReport?: (logText?: string) => void }) {
       <Head
         title="Logs"
         sub={source === 'vm'
-          ? 'Container logs from the server, newest first.'
+          ? 'Logs from the server, newest first.'
           : 'This bot’s own output, newest first.'}
       />
       {/* Same toolbar as the Activity ledger, so reload sits in one place across the modal.

@@ -6,7 +6,7 @@ import { FeedbackButton } from './settings'
 import { logTail, reportBody } from './feedback'
 import { SHAPE } from './form'
 import { Glide, handOff, Pane, shake, useForm, usePulseOn, useShell } from './onboarding'
-import { onEnter, serverAt, ServerAccess, ServerProblem, turnedAway, useServerAccess } from './serveraccess'
+import { onEnter, platformOf, serverAt, ServerAccess, ServerProblem, turnedAway, useServerAccess, type Platform } from './serveraccess'
 import { Badge, Field, Segmented, Select, Text, copyText, usePoll } from './ui'
 import { toast } from './overlays'
 
@@ -105,7 +105,7 @@ const MODES: { id: Mode; title: string; blurb: string }[] = [
   { id: 'local', title: 'Local unshared hosting', blurb: 'Runs on this machine, reachable only from here.' },
   { id: 'tunnel', title: 'Local shared hosting', blurb: 'Runs on this machine, shared online over Tailscale so other admins can sign in. Free, no domain.' },
   { id: 'server', title: 'Cloud server hosting', blurb: 'Runs 24/7 on a free cloud server, even with this computer off.' },
-  { id: 'own', title: 'Your own server', blurb: 'Runs 24/7 on a Linux machine you own, such as a home server.' },
+  { id: 'own', title: 'Your own server', blurb: 'Runs 24/7 on a computer you own, such as a home server.' },
 ]
 
 function ModeChoice({ mode, onPick }: { mode: Mode; onPick: (m: Mode) => void }) {
@@ -373,7 +373,7 @@ export function SetupWizard(
   const [deployLog, setDeployLog] = useState('')
   const [deployErr, setDeployErr] = useState('')
   // The command that fixes what a server another bot shares turned the deploy away for.
-  const [deployFix, setDeployFix] = useState('')
+  const [deployFix, setDeployFix] = useState<{ fix: string; platform?: Platform } | null>(null)
   // The bot deployed and is running, but its console has no address (Tailscale refused the
   // key, most often). Not a failed deploy: the fix is a new key and another Deploy.
   const [consoleErr, setConsoleErr] = useState('')
@@ -594,11 +594,11 @@ export function SetupWizard(
     }
   }
 
-  // Server hosting: the app SSHes into the operator's server, installs Docker + the config,
-  // and starts the container. On success the app is in server mode (no local bot) and
+  // Server hosting: the app SSHes into the operator's server, installs what it runs on and the config,
+  // and starts the bot. On success the app is in server mode (no local bot) and
   // flips to the remote control panel.
   async function deployServer() {
-    setDeployErr(''); setDeployFix(''); setConsoleErr('')
+    setDeployErr(''); setDeployFix(null); setConsoleErr('')
     if (sharing && !share) return setDeployErr(shareErr || 'Still connecting to that server.')
     const to = sharing ? { host: share!.host, user: share!.user, port: share!.port, password: '' } : access.target()
     if (!to) return
@@ -619,7 +619,7 @@ export function SetupWizard(
         access.fail(r)
       }
       else if (r?.ok) { finished(); return }
-      else { setDeployErr(r?.error || 'Deploy failed.'); setDeployFix(r?.fix || ''); setDeployLog(r?.log || '') }
+      else { setDeployErr(r?.error || 'Deploy failed.'); setDeployFix(r?.fix ? { fix: r.fix, platform: platformOf(r) } : null); setDeployLog(r?.log || '') }
     } catch (e: any) {
       setDeployErr(e?.message || 'Couldn’t reach the server.')
     }
@@ -995,7 +995,7 @@ export function SetupWizard(
                 </div>
               </div>
             ) : mode === 'own' ? (
-              <ServerAccess s={own} verb="Deploying" busy={deploying} report="Deploying Olisar to my server failed." />
+              <ServerAccess s={own} sshHelp verb="Deploying" busy={deploying} report="Deploying Olisar to my server failed." />
             ) : (
               <>
                 {/* Creating the VM, click by click, lives in the docs, which open beside this. */}
@@ -1031,7 +1031,7 @@ export function SetupWizard(
             )}
             {/* The costliest failure in setup: minutes in, with the log already on screen.
                 The report carries both, so nobody has to copy a terminal's worth of text. */}
-            {deployErr && deployFix && <ServerProblem error={deployErr} fix={deployFix} />}
+            {deployErr && deployFix && <ServerProblem error={deployErr} {...deployFix} />}
             {deployErr && !deployFix && (
               <div className="err-block wiz-appear" data-arrival>
                 <div className="err">{deployErr}</div>

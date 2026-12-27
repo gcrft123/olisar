@@ -12,6 +12,7 @@ import { Field, Segmented, Text } from './ui'
 // use this one set of fields, so a server that turns Olisar away explains itself the same way
 // on each. `useServerAccess` holds the values and the answer; `ServerAccess` draws them.
 
+export type Platform = 'linux' | 'macos' | 'windows'
 export type ServerTarget = { host: string; user: string; port: number; password: string }
 
 /** What /check answers, and the part of it a refused deploy, connect or move also carries. */
@@ -22,8 +23,12 @@ export type ServerCheck = {
   needs_password?: boolean
   /** A command to run on the server that gets past the problem without the password. */
   fix?: string
-  machine?: { os: string; arch: string; docker: string; free_gb: number } | null
+  /** Known before signing in, so a refusal has it with no `machine`. */
+  platform?: Platform
+  machine?: { platform?: Platform; os: string; arch: string; docker: string; free_gb: number } | null
   will?: string[]
+  /** Things about the server to know before running a bot on it, each a sentence. */
+  notes?: string[]
   bots?: number
   host?: string
   user?: string
@@ -33,13 +38,15 @@ export type ServerCheck = {
 /** A deploy turned away by the checks it starts with, rather than one that failed installing. */
 export const turnedAway = (r: ServerCheck | null | undefined) => !!r && !r.ok && !!(r.needs_password || r.fix || r.stage)
 
+export const platformOf = (r: ServerCheck) => r.platform || r.machine?.platform
+
 type FieldName = 'host' | 'user' | 'port' | 'password'
 type SignIn = 'password' | 'key'
 type Result =
   | { ok: true; check: ServerCheck; user: string }
   /** `asks`: nothing is wrong yet, the server wants the password. `acted`: a deploy, connect
    *  or move failed, rather than a check or an empty field, so it can be reported. */
-  | { ok: false; error: string; fix: string; password: boolean; asks: boolean; acted: boolean }
+  | { ok: false; error: string; fix: string; platform?: Platform; password: boolean; asks: boolean; acted: boolean }
 
 /** `user@host:port`, `ssh://user@host:port` or `[v6]:port`, taken apart. A plain address comes
  *  back as just its host. */
@@ -70,6 +77,10 @@ export function useServerAccess({ user: firstUser = '', botId }: { user?: string
   const idOf = (f: FieldName) => `${uid}${f}`
   const [v, setV] = useState({ host: '', user: firstUser, port: '22', password: '' })
   const [signIn, setSignIn] = useState<SignIn>('password')
+  /** Which command adds the key there: Windows keeps keys elsewhere, and isn't reached by `sh`.
+   *  The operator says, until a check has found out. */
+  const [windows, setWindows] = useState(false)
+  const learn = (r: ServerCheck) => { const p = platformOf(r); if (p) setWindows(p === 'windows') }
   /** The parts a form can keep folded away, and brings out when one of them is the problem. */
   const [open, setOpen] = useState({ signIn: false, login: false })
   const [checking, setChecking] = useState(false)
@@ -123,10 +134,11 @@ export function useServerAccess({ user: firstUser = '', botId }: { user?: string
 
   /** Shows why a check, deploy, connect or move was refused. */
   function fail(r: ServerCheck, acted = true) {
+    learn(r)
     const password = !!r.needs_password
     const given = signIn === 'password' && !!v.password
     setResult({
-      ok: false, error: r.error || 'Couldn’t connect to the server.', fix: r.fix || '',
+      ok: false, error: r.error || 'Couldn’t connect to the server.', fix: r.fix || '', platform: platformOf(r),
       password, asks: password && !given, acted,
     })
     if (!password) return
@@ -151,12 +163,13 @@ export function useServerAccess({ user: firstUser = '', botId }: { user?: string
     if (n !== seq.current) return
     setChecking(false)
     if (r.host) setV((o) => ({ ...o, host: r.host!, user: r.user || o.user, port: String(r.port || o.port) }))
-    if (r.ok) setResult({ ok: true, check: r, user: r.user || t.user })
-    else fail(r, false)
+    if (!r.ok) return fail(r, false)
+    learn(r)
+    setResult({ ok: true, check: r, user: r.user || t.user })
   }
 
   return {
-    v, set, split, signIn, choose, open, setOpen, checking, result, flagged, idOf, botId,
+    v, set, split, signIn, choose, windows, setWindows, open, setOpen, checking, result, flagged, idOf, botId,
     check, target, fail, clear: forget,
     /** Fills the fields in: a server already known, from the panel or another bot. */
     load: (s: { host: string; user: string; port: number }) => {
@@ -178,7 +191,7 @@ export const onEnter = (run: () => void) => (e: ReactKeyboardEvent) => {
   run()
 }
 
-export function ServerAccess({ s, kind = 'own', verb, busy, report, folded, userHint }: {
+export function ServerAccess({ s, kind = 'own', verb, busy, report, folded, userHint, sshHelp }: {
   s: ServerAccessState
   /** `cloud`: a server from a provider, which takes the key when it's created, so only its
    *  address is asked for and the rest is behind a disclosure. */
@@ -192,6 +205,8 @@ export function ServerAccess({ s, kind = 'own', verb, busy, report, folded, user
   /** The server most likely has the key already, so how to sign in starts folded away. */
   folded?: boolean
   userHint?: string
+  /** For a server that may be new to this: how to turn SSH on where it's off by default. */
+  sshHelp?: boolean
 }) {
   const cloud = kind === 'cloud'
   const pk = usePubkey(cloud || (s.signIn === 'key' && (!folded || s.open.signIn)), s.botId)
@@ -246,6 +261,7 @@ export function ServerAccess({ s, kind = 'own', verb, busy, report, folded, user
       ) : (
         <>
           <Field label="Address">{address}</Field>
+          {sshHelp && <SshHelp />}
           {userPort}
           {folded
             ? <Fold title="How Olisar signs in" hint="If its SSH key isn’t on the server" open={s.open.signIn} onOpen={(signIn) => s.setOpen((o) => ({ ...o, signIn }))}>{signIn}</Fold>
@@ -269,7 +285,7 @@ export function ServerAccess({ s, kind = 'own', verb, busy, report, folded, user
   )
 }
 
-const PASSWORD_USE = 'Used once to add Olisar’s SSH key and set up Docker. Not saved.'
+const PASSWORD_USE = 'Used once to add Olisar’s SSH key and set up the server. Not saved.'
 
 function PasswordInput({ s, label, describedBy }: { s: ServerAccessState; label?: string; describedBy?: string }) {
   return (
@@ -296,13 +312,30 @@ function SignInChoice({ s, pk }: { s: ServerAccessState; pk: ReturnType<typeof u
   )
 }
 
+// Off unless someone has turned it on, on both. Most Linux servers have it on already.
+function SshHelp() {
+  return (
+    <details className="srv-ssh">
+      <summary><DisclosureChev />On a Mac or Windows PC, turn on SSH first</summary>
+      <dl>
+        <div><dt>Mac</dt><dd>In System Settings → General → Sharing, turn on Remote Login.</dd></div>
+        <div><dt>Windows</dt><dd>In Settings → System → Optional features, add OpenSSH Server. Then in Services, set OpenSSH SSH Server to Automatic and start it.</dd></div>
+      </dl>
+    </details>
+  )
+}
+
 // The command that adds this app's key. It names the server, so there's nothing right to copy
 // until the address and user are in: the box says so in its place, at the same height.
 function KeyCommand({ s, pk }: { s: ServerAccessState; pk: ReturnType<typeof usePubkey> }) {
-  const command = pk.pubkey ? keyCommand(s.v.host, s.v.user, s.v.port, pk.pubkey) : ''
+  const command = pk.pubkey ? keyCommand(s.v.host, s.v.user, s.v.port, pk.pubkey, s.windows) : ''
   if (pk.err) return <PubkeyBox state={pk} />
   return (
     <>
+      <Field plain label="Server’s system">
+        <Segmented className="deploy-seg srv-system" ariaLabel="Server’s system" value={s.windows ? 'windows' : 'unix'} onChange={(v) => s.setWindows(v === 'windows')}
+          options={[{ value: 'unix', label: 'Mac or Linux' }, { value: 'windows', label: 'Windows' }]} />
+      </Field>
       <Cb file="Run in a terminal on this computer" code={command || (pk.pubkey ? 'Enter the address and user first.' : 'generating…')} off={!command} />
       {pk.pubkey && <div className="srv-key-only"><CopyText text={pk.pubkey} label="Copy only the key" /></div>}
     </>
@@ -310,21 +343,46 @@ function KeyCommand({ s, pk }: { s: ServerAccessState; pk: ReturnType<typeof use
 }
 
 /** '' unless every part is something a shell reads as plain text. Double quotes outside, so it
- *  also runs in PowerShell and cmd. The first `echo` ends a file whose last line has no newline,
- *  which would otherwise take the key onto the end of the key before it. */
-export function keyCommand(rawHost: string, rawUser: string, rawPort: string, pubkey: string): string {
+ *  also runs from PowerShell and cmd. For a Mac or Linux, the command the server's shell runs: the
+ *  first `echo` ends a file whose last line has no newline, which would otherwise take the key
+ *  onto the end of the key before it. */
+export function keyCommand(rawHost: string, rawUser: string, rawPort: string, pubkey: string, windows = false): string {
   const got = splitAddress(rawHost)
   const host = got.host, user = (got.user ?? rawUser).trim(), port = portOf(got.port ?? rawPort)
   const key = pubkey.trim().replace(/\s+/g, ' ')
-  if (!/^[A-Za-z0-9:][A-Za-z0-9.:%_-]*$/.test(host) || !/^[A-Za-z0-9_][A-Za-z0-9._@+-]*$/.test(user)) return ''
+  if (!/^[A-Za-z0-9:][A-Za-z0-9.:%_-]*$/.test(host) || !/^[\p{L}\p{N}_][\p{L}\p{N}._@+ -]*$/u.test(user)) return ''
   if (!port || !/^[A-Za-z0-9+/=@._ -]+$/.test(key)) return ''
+  // A Windows account's name can have a space or an accent in it.
+  const at = /^[\w.@+-]+$/.test(user) ? `${user}@${host}` : `"${user}@${host}"`
+  if (windows) return `ssh -p ${port} ${at} "powershell -NoProfile -NonInteractive -OutputFormat Text -EncodedCommand ${encoded(windowsKeyScript(key))}"`
   const keys = '~/.ssh/authorized_keys'
-  return `ssh -p ${port} ${user}@${host} "mkdir -p ~/.ssh && chmod 700 ~/.ssh && echo >> ${keys} && echo ${key} >> ${keys} && chmod 600 ${keys}"`
+  return `ssh -p ${port} ${at} "mkdir -p ~/.ssh && chmod 700 ~/.ssh && echo >> ${keys} && echo ${key} >> ${keys} && chmod 600 ${keys}"`
 }
+
+/** The same for Windows. Its SSH server reads an administrator's keys from one file for all of
+ *  them, and ignores that file if anyone but administrators and the system can open it. Those
+ *  two are named by their SDDL letters, since Windows translates the group's name. */
+export const windowsKeyScript = (key: string) => [
+  "$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue'",
+  `$k='${key}'`,
+  "$admin=[Security.Principal.WindowsIdentity]::GetCurrent().Groups.Value -contains 'S-1-5-32-544'",
+  "$d=if($admin){\"$env:ProgramData\\ssh\"}else{\"$env:USERPROFILE\\.ssh\"}",
+  "$f=if($admin){\"$d\\administrators_authorized_keys\"}else{\"$d\\authorized_keys\"}",
+  '$null=[IO.Directory]::CreateDirectory($d)',
+  "$t=if([IO.File]::Exists($f)){[IO.File]::ReadAllText($f)}else{''}",
+  '$nl=[string][char]10',
+  'if(($t.Split([char]10)|%{$_.Trim()}) -notcontains $k){if($t -and !$t.EndsWith($nl)){$k=$nl+$k};[IO.File]::AppendAllText($f,$k+$nl)}',
+  "if($admin){$a=New-Object Security.AccessControl.FileSecurity;$a.SetSecurityDescriptorSddlForm('O:BAD:P(A;;FA;;;BA)(A;;FA;;;SY)');[IO.File]::SetAccessControl($f,$a)}",
+].join('\n')
+
+/** What PowerShell's -EncodedCommand takes: UTF-16LE in base64, which no shell on the way there
+ *  reads anything into. The script is ASCII. */
+const encoded = (script: string) => btoa([...script].map((c) => c + '\0').join(''))
 
 const and = (l: string[]) => (l.length < 2 ? l.join('') : `${l.slice(0, -1).join(', ')} and ${l[l.length - 1]}`)
 
-/** What will change on the server, in words. Letting a user run Docker is as good as making
+/** What will change on the server, in words. Linux gets Docker; a Mac or a Windows PC gets a
+ *  service, and the two never mix. Letting a user run Docker is as good as making
  *  them root, so that line says so. */
 export function changes(will: string[], user: string, verb: string): string {
   const has = (w: string) => will.includes(w)
@@ -332,23 +390,27 @@ export function changes(will: string[], user: string, verb: string): string {
     ...(has('install_docker') ? ['installs Docker'] : has('start_docker') ? ['starts Docker'] : []),
     ...(has('install_compose') ? ['installs Docker Compose'] : []),
   ]
+  if (has('start_at_boot')) does.push('adds a service that starts Olisar when the server starts up')
+  if (has('keep_awake')) does.push('keeps the server awake while the bot is on')
   const group = has('docker_group')
   if (group) does.push(`lets ${user} use ${does.length === 1 && !has('install_compose') ? 'it' : 'Docker'}`)
   if (!does.length) return ''
-  return `${verb} ${and(does)}${group ? `, which gives ${user} root-level control of the server` : ''}.`
+  return `${verb} ${has('keep_awake') ? does.join(', and ') : and(does)}${group ? `, which gives ${user} root-level control of the server` : ''}.`
 }
 
 function Ready({ r, verb }: { r: Extract<Result, { ok: true }>; verb: string }) {
   const m = r.check.machine
-  const facts = m ? [m.os, m.arch, m.docker && `Docker ${m.docker}`, m.free_gb >= 0 && `${Math.round(m.free_gb)} GB free`].filter(Boolean) : []
+  const facts = m ? [m.os, m.arch, m.docker && (m.platform ?? 'linux') === 'linux' && `Docker ${m.docker}`, m.free_gb >= 0 && `${Math.round(m.free_gb)} GB free`].filter(Boolean) : []
   const will = changes(r.check.will || [], r.user, verb)
+  const notes = r.check.notes || []
   return (
     <>
       <span className="check-line ok wiz-appear"><Icon.check size={14} weight="Bold" aria-hidden /> Connected</span>
-      {(facts.length > 0 || will) && (
+      {(facts.length > 0 || will || notes.length > 0) && (
         <div className="srv-found wiz-appear" data-arrival>
           {facts.length > 0 && <p>{facts.join(' · ')}</p>}
-          {will && <p>{will}</p>}
+          {will && <p className="srv-will">{will}</p>}
+          {notes.map((n) => <p key={n}>{n}</p>)}
         </div>
       )}
     </>
@@ -356,8 +418,8 @@ function Ready({ r, verb }: { r: Extract<Result, { ok: true }>; verb: string }) 
 }
 
 /** Why a server turned Olisar away: the reason, then the command that fixes it there. */
-export function ServerProblem({ error, fix, password, asks, acted, report }: {
-  error: string; fix?: string; password?: boolean; asks?: boolean; acted?: boolean; report?: string
+export function ServerProblem({ error, fix, platform, password, asks, acted, report }: {
+  error: string; fix?: string; platform?: Platform; password?: boolean; asks?: boolean; acted?: boolean; report?: string
 }) {
   return (
     <div className="srv-problem wiz-appear" data-arrival>
@@ -369,7 +431,7 @@ export function ServerProblem({ error, fix, password, asks, acted, report }: {
           </FeedbackButton>
         )}
       </div>
-      {fix && <Cb file={password ? 'Or run on the server' : 'Run on the server'} code={fix} />}
+      {fix && <Cb file={`${password ? 'Or run' : 'Run'} on the server${platform === 'windows' ? ' as administrator' : ''}`} code={fix} />}
     </div>
   )
 }

@@ -579,7 +579,13 @@ const MOCK_AUDIT = {
 //   badsudo…     lets Olisar in, but needs the password or a command run there to use Docker
 //   badkey…      turns the key away and doesn't allow passwords, so the key is added there
 //   baddocker…   has something only a command run there fixes
-//   bados…       isn't Linux
+//   bados…       is a system Olisar doesn't run on
+//   mac…         a Mac: a service to add, and no Docker
+//   macbook…     a Mac laptop with FileVault on, so there are notes to read
+//   badmac…      a Mac that needs the password to add the service
+//   win…         a Windows PC
+//   badwin…      a Windows PC, signed in to with an account that isn't an administrator
+//   badwinpass…  a Windows PC that wants the account's password
 //   badinstall…  checks out, then the deploy fails partway with its install log
 //   bad…         can't be reached
 //   ….9          runs two installs already, so connecting asks which bot this is
@@ -760,9 +766,9 @@ function mockActivity() {
 function mockCheck(b: any) {
   const host = String(b.host || '').trim(), user = String(b.user || '').trim() || 'ubuntu', port = Number(b.port) || 22
   const password = String(b.password || ''), wrong = password.toLowerCase().startsWith('bad')
-  const machine = { os: 'Debian GNU/Linux 13', arch: 'x86-64', docker: '', free_gb: 303 }
+  const machine = { platform: 'linux', os: 'Debian GNU/Linux 13', arch: 'x86-64', docker: '', free_gb: 303 }
   const no = (stage: string, error: string, more: object = {}) =>
-    ({ ok: false, stage, error, needs_password: false, fix: '', machine: null, will: [], bots: 0, host, user, port, ...more })
+    ({ ok: false, stage, error, needs_password: false, fix: '', machine: null, will: [], notes: [], bots: 0, host, user, port, ...more })
   const is = (s: string) => host.toLowerCase().startsWith(s)
   const addKey = `mkdir -p ~/.ssh && chmod 700 ~/.ssh && { echo; echo '${MOCK_PUBKEY}'; } >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys`
   if (is('badkey')) return no('auth', `The server didn't accept Olisar's SSH key for ${user}, and it doesn't allow signing in with a password. Add the key to it with the SSH key option.`, { fix: addKey })
@@ -775,7 +781,25 @@ function mockCheck(b: any) {
       { needs_password: true, fix: `sudo usermod -aG docker ${user}`, machine: { ...machine, docker: '27.3.1' } })
   }
   if (is('baddocker')) return no('docker', 'The docker command on this machine is Podman, and Olisar needs Docker itself. Remove the podman-docker package, then check again.', { fix: 'sudo apt-get remove podman-docker', machine })
-  if (is('bados')) return no('system', 'Olisar needs a Linux machine, and this one runs FreeBSD.')
+  if (is('bados')) return no('system', 'Olisar runs on Linux, macOS and Windows, and this server runs FreeBSD.')
+  const mac = { platform: 'macos', os: 'macOS 26.2', arch: 'arm64', docker: '', free_gb: 412 }
+  const win = { platform: 'windows', os: 'Windows 11 Pro', arch: 'x86-64', docker: '', free_gb: 186 }
+  const service = ['start_at_boot', 'keep_awake']
+  const ready = (m: object, notes: string[] = []) =>
+    ({ ...no('ready', ''), ok: true, machine: m, will: service, notes })
+  if (is('badmac') && (!password || wrong)) {
+    return no('access', `Olisar has to add a service that starts it with the server, and sudo there ${wrong ? "didn't accept that password" : 'asks for a password'}.`,
+      { needs_password: true, fix: `sudo launchctl bootstrap system /Library/LaunchDaemons/com.olisar.server.${user}.plist`, machine: mac, will: service })
+  }
+  if (is('badwinpass') && (!password || wrong)) {
+    return no('auth', wrong ? `The server didn't accept that password for ${user}. For a Microsoft account, enter its password, not the PIN.`
+      : `The server didn't accept Olisar's SSH key for ${user}. Enter that account's password, or add the key to the server.`,
+      { needs_password: true, fix: 'powershell -NoProfile -EncodedCommand JABrAD0AJwBzAHMAaAAtAGUAZAAyADUANQAxADkA', platform: 'windows' })
+  }
+  if (is('badwin') && !is('badwinpass')) return no('access', `Olisar needs an administrator account to add the service that starts it, and ${user} isn't one. Sign in with an administrator account.`, { machine: win, will: service })
+  if (is('macbook')) return ready(mac, ['FileVault is on, so after a restart the bot starts once someone unlocks this Mac.', "Closing the lid puts it to sleep, and the bot stops until it's opened."])
+  if (is('mac') || is('badmac')) return ready(mac)
+  if (is('win') || is('badwinpass')) return ready(win)
   if (is('bad') && !is('badpass') && !is('badsudo') && !is('badinstall')) {
     return no('address', `Couldn't reach the server: ${host} didn't answer on port ${port}. Check the address, that the machine is on, and that its firewall lets SSH in.`)
   }
@@ -783,7 +807,7 @@ function mockCheck(b: any) {
   const found = host.endsWith('.30') || host.endsWith('.9') ? { machine: full, will: [] }
     : host.endsWith('.40') ? { machine: { ...full, arch: 'arm64' }, will: ['install_compose', 'start_docker'] }
     : { machine, will: ['install_docker', ...(user === 'root' ? [] : ['docker_group'])] }
-  return { ok: true, stage: 'ready', error: '', needs_password: false, fix: '', bots: host.endsWith('.9') ? 2 : 0, host, user, port, ...found }
+  return { ok: true, stage: 'ready', error: '', needs_password: false, fix: '', notes: [], bots: host.endsWith('.9') ? 2 : 0, host, user, port, ...found }
 }
 
 // The calls that reach a server for a bot, in the wizard and from Settings ▸ Bots alike.

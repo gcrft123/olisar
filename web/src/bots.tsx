@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { api } from './api'
 import { Icon } from './icons'
 import { Modal, confirmDialog, promptDialog, toast } from './overlays'
-import { onEnter, serverAt, ServerAccess, ServerProblem, showArrival, useServerAccess, type ServerTarget } from './serveraccess'
+import { onEnter, serverAt, ServerAccess, ServerProblem, showArrival, useServerAccess, type Platform, type ServerTarget } from './serveraccess'
 import { ScreenCorners } from './settings'
 import { Badge, Field, Select, type BadgeGlyph, type BadgeTone } from './ui'
 
@@ -564,7 +564,7 @@ function MoveBotModal(
   const [moving, setMoving] = useState(false)
   // A move that names no server here (back to this computer, or next to another bot) fails
   // with nothing to correct, so it says why in the same place the fields would.
-  const [problem, setProblem] = useState<{ error: string; fix?: string } | null>(null)
+  const [problem, setProblem] = useState<{ error: string; fix?: string; platform?: Platform } | null>(null)
   const problemRef = useRef<HTMLDivElement>(null)
   const movingRef = useRef<HTMLDivElement>(null)
   useEffect(() => { if (problem) showArrival(problemRef.current) }, [problem])
@@ -591,14 +591,14 @@ function MoveBotModal(
     try {
       if (target.startsWith('share:')) {
         const s = await api.shareServer(target.slice(6), bot.id)
-        if (!s?.ok) { setProblem({ error: s?.error || 'Couldn’t use that server.', fix: s?.fix }); setMoving(false); return }
+        if (!s?.ok) { setProblem({ error: s?.error || 'Couldn’t use that server.', fix: s?.fix, platform: s?.platform }); setMoving(false); return }
         to = { host: s.host, user: s.user || 'ubuntu', port: s.port || 22, password: '' }
       }
       const r = await api.moveBot(bot.id, to ? { target: 'server', ...to } : { target: 'local' })
       if (!r?.ok) {
         setMoving(false)
         if (access) return access.fail({ ...r, error: r?.error || 'Move failed.' })
-        if (!to || !r?.needs_password) return setProblem({ error: r?.error || 'Move failed.', fix: r?.fix })
+        if (!to || !r?.needs_password) return setProblem({ error: r?.error || 'Move failed.', fix: r?.fix, platform: r?.platform })
         // The other bot's server wants a password, which only the fields ask for.
         own.load(to)
         setTarget('own')
@@ -636,7 +636,7 @@ function MoveBotModal(
             <Select value={target} onChange={(t) => { setTarget(t); setProblem(null) }} options={options} />
           </Field>
 
-          {access && <ServerAccess key={target} s={access} kind={target === 'cloud' ? 'cloud' : 'own'} verb="Moving the bot" busy={moving} />}
+          {access && <ServerAccess key={target} s={access} kind={target === 'cloud' ? 'cloud' : 'own'} sshHelp verb="Moving the bot" busy={moving} />}
 
           {moving && (
             <div className="callout note" ref={movingRef}>

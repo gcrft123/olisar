@@ -562,6 +562,7 @@ and the answer, `<ServerAccess>` draws them, and the form keeps its primary butt
 ```
 Address
 [ 192.168.1.20                      ]
+> On a Mac or Windows PC, turn on SSH first
 User                        Port
 [ gyp                     ] [ 22    ]
 How Olisar signs in
@@ -576,9 +577,9 @@ Deploying installs Docker and lets gyp use it, which gives gyp root-level contro
 | State | Shows |
 |---|---|
 | Checking | a spinner and "Checking…" beside the button. The button is `aria-disabled`, not `disabled`, so it keeps focus, and the form's primary waits |
-| Ready | "Connected" beside the button, the machine on one line under it, then what will change there |
+| Ready | "Connected" beside the button, the machine on one line under it, then what will change there in `--text-2`, then anything to know about it first (`notes`), a line each. A Mac or Windows PC never mentions Docker |
 | Needs the password | the choice switches to Password and the field takes focus. Asked for the first time it's plain text, since nothing is wrong yet; a password that was refused is an error, and shakes |
-| Refused | the reason in `--danger`, then the command that fixes it in a CodeBlock titled "Run on the server" ("Or run on the server" beside a password) |
+| Refused | the reason in `--danger`, then the command that fixes it in a CodeBlock titled "Run on the server" ("Or run on the server" beside a password). On Windows the title ends "as administrator" |
 | Edited | the result goes the moment a field changes, and a check still running is ignored |
 
 - **A refused deploy, connect or move shows the same way,** through `fail()`. Report a problem joins it only when there's no command or password that would fix it.
@@ -586,7 +587,9 @@ Deploying installs Docker and lets gyp use it, which gives gyp root-level contro
 - **The result is a `role="status"` region, and nothing above it moves.** What's below it closes or opens the gap on a transform (`<Glide>` in onboarding.tsx).
 - **The password stays in React state.** It never goes in a toast, a report's prefill, a log box, storage or a URL. `done()` clears it once the thing it was typed for has worked.
 - **`kind="cloud"` is the short form:** the key to paste when creating the VM, its IP address, and "User and port" in a disclosure. It opens the password field only when the server asks for one.
+- **The server can be a Mac, a Windows PC or Linux.** Nothing on the form names one of them as the default. `sshHelp` (Deploy and Move) adds the disclosure under Address on turning SSH on, which is off by default on the first two. It's `.srv-ssh`, 12px and unruled like a field's description, since it belongs to the field above it.
 - **`folded`** puts the sign-in choice in a disclosure, for a server that most likely has the key (Reconnect).
+- The SSH key choice asks for the server's system, Mac or Linux or Windows, because the command differs. A check that finds out sets it.
 - The SSH key command names the server, so until the address and user are in, its CodeBlock says so in the command's place (`.off`: `--text-3`, no copy button) at the same height.
 
 ### First-run screens (setup, the server panel, sign-in)
