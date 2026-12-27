@@ -168,6 +168,8 @@ Launching waited too. The desktop app showed nothing for about four seconds whil
 
 ### Fixed
 
+[90497c1] — A model that never answers can't hold up the bot's startup status; after 30 seconds the next model is asked.
+
 [23caaaf] — Olisar's status no longer disappears when Discord makes it start a new session.
 
 [99d7283] — Uninstalling an extension takes its slash commands down right away, not at the next restart.
