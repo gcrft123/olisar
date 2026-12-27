@@ -83,7 +83,7 @@ async def _known_pages(session, source_id: int) -> dict[str, Page]:
     return {
         r.url: Page(
             url=r.url, title=r.title, text=None, links=r.links,
-            etag=r.etag, last_modified=r.last_modified, digest=r.digest,
+            etag=r.etag, digest=r.digest,
         )
         for r in rows
     }
@@ -94,8 +94,7 @@ async def _store_pages(session, source_id: int, pages: list[Page]) -> None:
     rows = [
         {
             "source_id": source_id, "url": p.url, "title": p.title, "links": p.links,
-            "etag": p.etag, "last_modified": p.last_modified, "digest": p.digest,
-            "reader": READER,
+            "etag": p.etag, "digest": p.digest, "reader": READER,
         }
         for p in pages
         if p.digest

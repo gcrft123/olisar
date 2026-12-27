@@ -25,13 +25,14 @@ from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import httpx
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 
 from olisar import netguard
 from olisar.db import engine
 from olisar.db.engine import session_scope
 from olisar.db.models import KBChunk, KBPage, KBSource, KBSourceType, KBStatus
 from olisar.knowledge import crawler, ingest, sources
+from olisar.memory.vectors import store_embeddings
 
 SITE = "http://public.test"
 
@@ -53,7 +54,9 @@ class _Site(unittest.IsolatedAsyncioTestCase):
         self.answers: dict = {}
         self.robots = ""
         self.requests: list[httpx.Request] = []
+        self.statuses: list[int] = []
         self.latency = 0.0
+        self.slow: dict[str, float] = {}  # a path's own latency
         self.open = self.most_open = 0
 
         async def handle(request: httpx.Request) -> httpx.Response:
@@ -61,8 +64,10 @@ class _Site(unittest.IsolatedAsyncioTestCase):
             self.open += 1
             self.most_open = max(self.most_open, self.open)
             try:
-                await asyncio.sleep(self.latency)
-                return self.answer(request)
+                await asyncio.sleep(self.slow.get(request.url.path, self.latency))
+                response = self.answer(request)
+                self.statuses.append(response.status_code)
+                return response
             finally:
                 self.open -= 1
 
@@ -104,8 +109,8 @@ class WhichPages(_Site):
     async def test_pages_come_in_link_order_up_to_the_cap(self):
         self.pages = {"/": _html("home", [f"/{i}" for i in range(20)])}
         self.pages |= {f"/{i}": _html(str(i)) for i in range(20)}
-        # The first ones answer last: arrival order must not decide.
-        self.latency = 0.01
+        # Each group of four answers in reverse: arrival order must not decide.
+        self.slow = {f"/{i}": 0.02 * (4 - i % 4) for i in range(20)}
         pages = await self.crawl(max_pages=8)
         self.assertEqual([p.title for p in pages], ["home", *map(str, range(7))])
         self.assertEqual(len(self.asked()), 8)  # nothing past the cap was fetched
@@ -120,6 +125,21 @@ class WhichPages(_Site):
         self.pages = {"/": _html("home", ["/a"]), "/a": _html("a", ["/b", "/"]), "/b": _html("b")}
         self.assertEqual([p.title for p in await self.crawl(max_depth=1)], ["home", "a"])
         self.assertEqual([p.title for p in await self.crawl(max_depth=2)], ["home", "a", "b"])
+
+    async def test_links_remembered_from_a_deeper_crawl_are_not_followed_past_the_depth(self):
+        self.pages = {"/": _html("home", ["/a"]), "/a": _html("a", ["/b"]), "/b": _html("b")}
+        for self.etags in (True, False):
+            known = {page.url: page for page in await self.crawl(max_depth=2)}
+            again = await self.crawl(max_depth=1, known=known)
+            self.assertEqual([p.title for p in again], ["home", "a"])
+
+    async def test_a_crawl_that_runs_out_of_time_keeps_what_it_has(self):
+        self.pages = {"/": _html("home", ["/a"]), "/a": _html("a")}
+        with patch.object(crawler, "CRAWL_DEADLINE", -1), self.assertLogs(crawler.log, "WARNING"):
+            self.assertEqual(await self.crawl(), [])
+        self.slow["/"] = 0.1
+        with patch.object(crawler, "CRAWL_DEADLINE", 0.05), self.assertLogs(crawler.log, "WARNING"):
+            self.assertEqual([p.title for p in await self.crawl()], ["home"])
 
     def test_link_order_is_the_same_in_every_process(self):
         script = (
@@ -177,27 +197,70 @@ class Pace(_Site):
         self.assertGreaterEqual(loop.time() - started, 1.9)
         self.assertEqual(self.most_open, 1)
 
-    async def test_a_busy_site_is_asked_again_and_then_read_one_at_a_time(self):
-        refusals = []
+    async def test_a_fractional_crawl_delay_is_kept_too(self):
+        self.robots = "User-agent: *\nCrawl-delay: 0.5\n"
+        await self.crawl(max_pages=3)
+        async with crawler._Fetcher(public_only=True) as fetcher:
+            robots = await crawler._load_robots(fetcher, f"{SITE}/")
+        self.assertEqual(robots.crawl_delay(crawler.USER_AGENT), 1)
+        self.assertEqual(self.most_open, 1)
 
-        def busy_once(request):
-            if not refusals:
-                refusals.append(1)
+    def refuse(self, path: str, times: int) -> None:
+        """Have ``path`` say the site is busy this many times before it answers."""
+        left = [times]
+
+        def answer(request):
+            if left[0]:
+                left[0] -= 1
                 return httpx.Response(429, headers={"retry-after": "0"})
-            return httpx.Response(
-                200, headers={"content-type": "text/html"}, text=self.pages["/0"]
-            )
+            return httpx.Response(200, headers={"content-type": "text/html"}, text=self.pages[path])
 
-        self.answers["/0"] = busy_once
+        self.answers[path] = answer
+
+    async def test_a_busy_site_is_asked_again_and_then_read_one_page_at_a_time(self):
+        self.refuse("/", 1)
         pages = await self.crawl()
         self.assertEqual([p.title for p in pages], ["home", *map(str, range(9))])
-        self.assertEqual(self.asked().count("/0"), 2)
+        self.assertEqual(self.asked()[:2], ["/", "/"])
+        self.assertEqual(self.most_open, 1)
+
+    async def test_pages_refused_together_are_all_asked_again(self):
+        for i in range(4):
+            self.refuse(f"/{i}", 1)
+        pages = await self.crawl()
+        self.assertEqual([p.title for p in pages], ["home", *map(str, range(9))])
+
+    async def test_a_page_is_asked_until_the_waits_run_out(self):
+        self.refuse("/0", crawler.MAX_BUSY_WAITS)
+        self.assertEqual(len(await self.crawl()), 10)
+        self.refuse("/0", crawler.MAX_BUSY_WAITS + 1)
+        self.assertEqual(len(await self.crawl()), 9)
 
     async def test_a_site_that_stays_busy_is_not_asked_forever(self):
         for i in range(9):
             self.answers[f"/{i}"] = lambda r: httpx.Response(503)
         self.assertEqual(len(await self.crawl()), 1)
-        self.assertEqual(len(self.asked()), 10 + crawler.MAX_BUSY_WAITS)
+        # The four pages out together can each use every wait; the rest are asked once.
+        most = 10 + crawler.CONCURRENCY * crawler.MAX_BUSY_WAITS
+        self.assertLessEqual(len(self.asked()), most)
+
+    async def test_pages_read_at_once_share_a_connection_to_a_host_they_redirect_to(self):
+        for i in range(4):
+            self.answers[f"/{i}"] = lambda r: httpx.Response(
+                302, headers={"location": f"http://other.test{r.url.path}"}
+            ) if r.url.host == "public.test" else httpx.Response(
+                200, headers={"content-type": "text/html"}, text=self.pages[r.url.path]
+            )
+        resolved = []
+
+        async def resolve(host):
+            resolved.append(host)
+            await asyncio.sleep(0.01)
+            return "93.184.216.34"
+
+        with patch.object(netguard, "resolve_public", new=resolve):
+            self.assertEqual(len(await self.crawl()), 10)
+        self.assertEqual(resolved, ["public.test", "other.test"])
 
 
 class _Source(_Site):
@@ -256,6 +319,7 @@ class _Source(_Site):
         async with session_scope() as session:
             sources.requeue(await session.get(KBSource, self.sid))
         self.requests.clear()
+        self.statuses.clear()
         self.parsed = 0
         self.assertTrue(await ingest.process_pending_sources())
 
@@ -276,6 +340,7 @@ class Rereads(_Source):
         self.assertEqual((len(before), self.parsed), (3, 3))
         await self.read()
         self.assertEqual(self.asked(), ["/", "/a", "/b"])  # links came from the last read
+        self.assertEqual(self.statuses, [200, 304, 304, 304])  # the 200 is robots.txt
         self.assertEqual(self.parsed, 0)
         self.assertEqual(await self.passages(), before)
 
@@ -286,6 +351,22 @@ class Rereads(_Source):
         await self.read()
         self.assertEqual(self.parsed, 0)
         self.assertEqual(await self.passages(), before)
+
+    async def test_a_page_whose_date_never_changes_is_still_read(self):
+        def dated(request):
+            if "if-modified-since" in request.headers:
+                return httpx.Response(304)
+            return httpx.Response(
+                200, text=self.pages["/a"], headers={
+                    "content-type": "text/html", "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+                },
+            )
+
+        self.answers["/a"] = dated
+        await self.read()
+        self.pages["/a"] = _html("a, rewritten")
+        await self.read()
+        self.assertIn("a, rewritten", [row[3] for row in await self.passages()])
 
     async def test_only_the_page_that_changed_gets_new_passages(self):
         await self.read()
@@ -353,6 +434,11 @@ class Rereads(_Source):
     async def test_deleting_a_source_leaves_nothing(self):
         await self.read()
         async with session_scope() as session:
+            await store_embeddings(
+                session, "kb_chunk_embedding",
+                [(id_, text_, [1.0] + [0.0] * 767) for id_, text_, *_ in await self.passages()],
+            )
+        async with session_scope() as session:
             removed = await sources.delete_source(session, await session.get(KBSource, self.sid))
         self.assertEqual(removed, 3)
         async with session_scope() as session:
@@ -360,6 +446,8 @@ class Rereads(_Source):
                 self.assertEqual(
                     await session.scalar(select(func.count()).select_from(model)), 0
                 )
+            vectors = await session.scalar(text("SELECT count(*) FROM kb_chunk_embedding"))
+        self.assertEqual(vectors, 0)
 
 
 class Moves(_Source):

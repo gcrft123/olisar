@@ -36,8 +36,8 @@ MAX_INTERVAL_HOURS = 8760
 # A source is claimed by flipping it to ``crawling``; if the process dies before it writes
 # the result, the row is stranded there and its schedule stops forever. Anything still
 # claimed after this long is treated as abandoned and re-queued. The ceiling is deliberately
-# far above a real crawl — 100 pages one at a time, at the longest Crawl-delay the crawler
-# waits (10s) and its 20s request deadline, is 50 minutes in the worst case — so this can only fire on a claim nobody is holding.
+# far above a real crawl, which starts no page after an hour (CRAWL_DEADLINE in
+# olisar.knowledge.crawler), so this can only fire on a claim nobody is holding.
 STALE_CLAIM_HOURS = 2
 
 _IN_FLIGHT = (KBStatus.crawling, KBStatus.chunking)

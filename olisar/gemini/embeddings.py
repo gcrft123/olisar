@@ -34,8 +34,8 @@ from olisar.gemini.rate_limiter import (
 )
 
 BATCH_SIZE = 50  # texts per request
-# The part of the per-minute limit background embedding may fill. Recall embeds every message
-# Olisar answers, and waits its turn behind whatever filled the minute. Half also keeps
+# The part of the per-minute limit indexing the knowledge base may fill. Recall embeds every
+# message Olisar answers, and waits its turn behind whatever filled the minute. Half also keeps
 # knowledge-base passages, the longest texts embedded (about 450 tokens each), inside the
 # tokens a minute Google allows an embedding key: 30,000 free, 1,000,000 with billing on.
 BACKGROUND_SHARE = 0.5

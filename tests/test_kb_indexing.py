@@ -49,7 +49,8 @@ class Indexing(unittest.IsolatedAsyncioTestCase):
             await create_schema()
         self.asked: list[list[str]] = []
 
-        async def embed(texts, *, share=1.0):
+        async def embed(texts, *, share):
+            self.assertEqual(share, embeddings.BACKGROUND_SHARE)
             self.asked.append(list(texts))
             return [_vector(t) for t in texts]
 

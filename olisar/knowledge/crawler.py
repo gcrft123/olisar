@@ -18,6 +18,8 @@ import asyncio
 import contextlib
 import hashlib
 import logging
+import math
+import re
 from collections import deque
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
@@ -39,14 +41,16 @@ TIMEOUT = 15.0
 # Pages fetched at once, and the least time between the starts of two requests.
 CONCURRENCY = 4
 SPACING_SECONDS = 0.1
-# The spacing once a site has said it's busy, when requests also go one at a time.
+# The spacing once a site has said it's busy, when pages are also read one at a time.
 DELAY_SECONDS = 0.5
 # The longest Crawl-delay and Retry-After waited out, and how many times a crawl waits for a
-# busy site before it takes the refusals as they come. These bound how long a crawl can run
-# (see STALE_CLAIM_HOURS in olisar.knowledge.refresh).
+# busy site before it takes the refusals as they come.
 MAX_CRAWL_DELAY = 10.0
 MAX_RETRY_AFTER = 30.0
 MAX_BUSY_WAITS = 3
+# No page is started after this long. A site can link to any number of addresses that turn out
+# not to be pages, which the page cap doesn't count, and each one waits out the Crawl-delay.
+CRAWL_DEADLINE = 3600.0
 MAX_REDIRECTS = 10
 # TIMEOUT bounds each wait on the server, not a whole response, so a server sending a byte
 # every few seconds could hold a crawl forever. A request, redirects included, gets this long.
@@ -83,10 +87,9 @@ class _Response:
     status: int
     text: str | None = None  # None unless it's a 200 (and HTML, when that was asked for)
     retry_after: float = 0.0
-    # What to send back to ask whether it changed. None after a redirect: they'd describe
-    # wherever it led this time, and the address may lead somewhere else next time.
+    # What to send back to ask whether it changed. None after a redirect: it'd describe
+    # wherever that led this time, and the address may lead somewhere else next time.
     etag: str | None = None
-    last_modified: str | None = None
 
 
 class _Fetcher:
@@ -102,6 +105,7 @@ class _Fetcher:
     def __init__(self, *, public_only: bool) -> None:
         self._public_only = public_only
         self._clients: dict[str, httpx.AsyncClient] = {}
+        self._opening = asyncio.Lock()  # or two reads at once would each open a host's client
 
     async def __aenter__(self) -> _Fetcher:
         return self
@@ -112,16 +116,17 @@ class _Fetcher:
 
     async def _client(self, url: httpx.URL) -> httpx.AsyncClient:
         host = url.raw_host.decode("ascii") if self._public_only else ""
-        client = self._clients.get(host)
-        if client is None:
-            pinned = {}
-            if self._public_only:
-                address = await netguard.resolve_public(host)
-                pinned["transport"] = netguard.PinnedTransport(host, address)
-            client = httpx.AsyncClient(
-                headers={"User-Agent": USER_AGENT}, timeout=TIMEOUT, **pinned
-            )
-            self._clients[host] = client
+        async with self._opening:
+            client = self._clients.get(host)
+            if client is None:
+                pinned = {}
+                if self._public_only:
+                    address = await netguard.resolve_public(host)
+                    pinned["transport"] = netguard.PinnedTransport(host, address)
+                client = httpx.AsyncClient(
+                    headers={"User-Agent": USER_AGENT}, timeout=TIMEOUT, **pinned
+                )
+                self._clients[host] = client
         return client
 
     async def get(
@@ -146,12 +151,8 @@ class _Fetcher:
                         return _Response(resp.status_code)
                     body = await _read(resp, limit)
                     text = body.decode(resp.encoding or "utf-8", errors="replace")
-                    if hop:
-                        return _Response(resp.status_code, text)
-                    return _Response(
-                        resp.status_code, text, etag=resp.headers.get("etag"),
-                        last_modified=resp.headers.get("last-modified"),
-                    )
+                    etag = None if hop else resp.headers.get("etag")
+                    return _Response(resp.status_code, text, etag=etag)
         raise httpx.TooManyRedirects(f"more than {MAX_REDIRECTS} redirects", request=resp.request)
 
 
@@ -178,15 +179,15 @@ class Page:
     url: str
     title: str | None
     text: str | None  # None when the page hasn't changed since the read it was ``known`` from
-    links: list[str] | None = None  # None when the crawl went no deeper than this page
+    links: list[str] | None = None  # None when they weren't looked for
     etag: str | None = None
-    last_modified: str | None = None
     digest: str = ""
 
     def validators(self) -> dict[str, str]:
-        """The headers that ask a site to send the page only if it has changed."""
-        asked = {"If-None-Match": self.etag, "If-Modified-Since": self.last_modified}
-        return {name: value for name, value in asked.items() if value}
+        """The header that asks a site to send the page only if it has changed. Only an ETag is
+        trusted with that: a Last-Modified can be the date of a template whose content comes
+        from somewhere else, and such a page would never be read again."""
+        return {"If-None-Match": self.etag} if self.etag else {}
 
 
 class _Pace:
@@ -197,22 +198,29 @@ class _Pace:
         self._spacing = min(float(crawl_delay), MAX_CRAWL_DELAY) if crawl_delay else SPACING_SECONDS
         self._next = 0.0
         self._busy_waits = 0
+        self._last_busy = 0.0
 
-    async def turn(self) -> None:
-        """Wait until the next request may go out."""
+    async def turn(self) -> float:
+        """Wait until the next request may go out. Returns the time it does."""
         clock = asyncio.get_running_loop().time
         while (wait := self._next - clock()) > 0:
             await asyncio.sleep(wait)
-        self._next = clock() + self._spacing
+        now = clock()
+        self._next = now + self._spacing
+        return now
 
-    def back_off(self, seconds: float) -> bool:
-        """The site said it's busy: hold every request for ``seconds``, and send them one at a
-        time from here on. False once it has said so too often to be worth asking again."""
+    def back_off(self, sent: float, seconds: float) -> bool:
+        """The site refused a request ``sent`` then because it's busy: hold every request for
+        ``seconds``, and read one page at a time from here on. False once it has said so too
+        often to be worth asking again. Requests that were out together and are refused
+        together count as one time."""
+        if sent > self._last_busy:
+            if self._busy_waits == MAX_BUSY_WAITS:
+                return False
+            self._busy_waits += 1
+            self._last_busy = asyncio.get_running_loop().time()
         self.width = 1
         self._spacing = max(self._spacing, DELAY_SECONDS)
-        self._busy_waits += 1
-        if self._busy_waits > MAX_BUSY_WAITS:
-            return False
         hold = asyncio.get_running_loop().time() + max(seconds, self._spacing)
         self._next = max(self._next, hold)
         return True
@@ -222,7 +230,13 @@ async def _load_robots(fetcher: _Fetcher, start_url: str) -> RobotFileParser:
     rp = RobotFileParser()
     try:
         resp = await fetcher.get(urljoin(start_url, "/robots.txt"), limit=MAX_ROBOTS_BYTES)
-        rp.parse((resp.text or "").splitlines())
+        # The parser drops a Crawl-delay that isn't a whole number, so round it up to one.
+        text = re.sub(
+            r"(?im)^(\s*crawl-delay\s*:\s*)(\d*\.\d+)",
+            lambda m: f"{m[1]}{math.ceil(float(m[2]))}",
+            resp.text or "",
+        )
+        rp.parse(text.splitlines())
     except Exception:
         rp.parse([])  # no robots reachable -> allow
     return rp
@@ -302,11 +316,14 @@ async def crawl(
         pace = _Pace(robots.crawl_delay(USER_AGENT))
 
         async def fetch(url: str, prior: Page | None) -> _Response:
-            await pace.turn()
-            return await fetcher.get(
-                url, limit=MAX_PAGE_BYTES, html_only=True,
-                headers=prior.validators() if prior else None,
-            )
+            while True:
+                sent = await pace.turn()
+                resp = await fetcher.get(
+                    url, limit=MAX_PAGE_BYTES, html_only=True,
+                    headers=prior.validators() if prior else None,
+                )
+                if resp.status not in (429, 503) or not pace.back_off(sent, resp.retry_after):
+                    return resp
 
         async def read(url: str, depth: int) -> tuple[Page | None, list[str], int]:
             deeper = depth < max_depth
@@ -315,33 +332,39 @@ async def crawl(
                 prior = None  # its links are wanted now, and weren't then
             try:
                 resp = await fetch(url, prior)
-                if resp.status in (429, 503) and pace.back_off(resp.retry_after):
-                    resp = await fetch(url, prior)
             except Exception:
                 return None, [], depth
             if resp.status == 304 and prior is not None:
-                return replace(prior, text=None), prior.links or [], depth
-            if resp.text is None:
+                page = replace(prior, text=None)
+                links = prior.links
+            elif resp.text is None:
                 return None, [], depth
-            digest = hashlib.sha256(resp.text.encode("utf-8", "replace")).hexdigest()
-            if prior is not None and prior.digest == digest:
-                page, links = replace(prior, text=None), prior.links or []
             else:
-                async with parsing:
-                    page, links = await asyncio.to_thread(
-                        _parse, resp.text, url, root_netloc, links=deeper
-                    )
-            if page is not None:
-                page.links = links if deeper else None
-                page.etag, page.last_modified = resp.etag, resp.last_modified
-                page.digest = digest
-            return page, links, depth
+                digest = hashlib.sha256(resp.text.encode("utf-8", "replace")).hexdigest()
+                if prior is not None and prior.digest == digest:
+                    page = replace(prior, text=None, etag=resp.etag)
+                    links = prior.links
+                else:
+                    async with parsing:
+                        page, links = await asyncio.to_thread(
+                            _parse, resp.text, url, root_netloc, links=deeper
+                        )
+                    if page is not None:
+                        page.links = links if deeper else None
+                        page.etag, page.digest = resp.etag, digest
+            # A known page can have links from when it was nearer the start than it is now.
+            return page, (links or []) if deeper else [], depth
 
         # Reads run side by side but are taken in queue order, and no more are started than
         # pages are still wanted, so the crawl reads what a one-at-a-time crawl would.
         reads: deque[asyncio.Task] = deque()
+        clock = asyncio.get_running_loop().time
+        deadline = clock() + CRAWL_DEADLINE
         try:
             while len(pages) < max_pages:
+                if queue and clock() > deadline:
+                    log.warning("stopped reading %s after %d pages: out of time", start_url, len(pages))
+                    queue.clear()
                 while queue and len(reads) < min(pace.width, max_pages - len(pages)):
                     url, depth = queue.popleft()
                     if url in seen:
