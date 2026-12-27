@@ -296,7 +296,9 @@ export default function App() {
   // in has a portal, just not a console.
   useEffect(() => {
     if (setup !== 'done') return
-    ;(take('me') ?? api.me())
+    // An early failure other than "not signed in" may only mean the bot was still starting.
+    const asked = take('me')?.catch((e) => { if (e instanceof Unauthorized) throw e; return api.me() }) ?? api.me()
+    asked
       .then((m) => { setBotName(m.bot_name); setMe(m); setAuth('in') })
       .catch(() => api.memberSession()
         .then((s) => { setBotName(s.bot_name); setMemberSession(s); setAuth('member') })
@@ -428,7 +430,7 @@ export default function App() {
   }} /></Onboarding>
   // Server hosting: the bot lives on the operator's VM. This local install is the loopback
   // control panel (start/stop over SSH) — no Discord login, no local console.
-  if (setup === 'done' && setupInfo?.hosting_mode === 'server') return <Onboarding sections={SERVER_SECTIONS}><Suspense fallback={<Pane>{null}</Pane>}><ServerControlPanel /></Suspense></Onboarding>
+  if (setup === 'done' && setupInfo?.hosting_mode === 'server') return <Onboarding sections={SERVER_SECTIONS}><PageBoundary page="Server" frame={(error) => <Pane>{error}</Pane>}><Suspense fallback={<Pane>{null}</Pane>}><ServerControlPanel /></Suspense></PageBoundary></Onboarding>
   // Straight after a local setup, the frame waits for sign-in with it rather than blanking.
   if (auth === 'loading') {
     return fromSetup.current
@@ -439,12 +441,14 @@ export default function App() {
   // otherwise sit on "Loading your servers…" forever.
   if (auth === 'member' && memberSession) {
     return (
-      <Suspense fallback={<Waiting />}>
-        <MemberPortal
-          session={memberSession}
-          onSignOut={async () => { await api.logout(); setMemberSession(null); setAuth('out') }}
-        />
-      </Suspense>
+      <PageBoundary page="Member portal" frame={(error) => <div className="login"><div className="box wide">{error}</div></div>}>
+        <Suspense fallback={<Waiting />}>
+          <MemberPortal
+            session={memberSession}
+            onSignOut={async () => { await api.logout(); setMemberSession(null); setAuth('out') }}
+          />
+        </Suspense>
+      </PageBoundary>
     )
   }
   if (auth === 'out') return <Onboarding sections={FIRST_RUN_SECTIONS}><Login /></Onboarding>

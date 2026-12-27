@@ -7,7 +7,7 @@ import type { FeedbackPrefill } from './feedback'
 import { PageBoundary, Spinner } from './ui'
 
 // Not a lazyPage: its reload would lose what's been typed into the wizard beside the docs.
-const Docs = lazy(() => import('./docspage'))
+const lazyDocs = () => lazy(() => import('./docspage'))
 
 // ── The first-run shell ─────────────────────────────────────────────────────────────
 // Setup, the server panel and sign-in share one frame: a thin rail on the far left (the logo,
@@ -160,6 +160,7 @@ function Rail({ docsOpen, onDocs, onSettings }: { docsOpen: boolean; onDocs: () 
 function DocsDrawer({ section, onClose }: { section: string | null; onClose: () => void }) {
   const open = !!section
   const [ever, setEver] = useState(false)
+  const [Docs, setDocs] = useState(lazyDocs)
   const el = useRef<HTMLElement>(null)
   useEffect(() => { if (open) setEver(true) }, [open])
   useInert(el, !open)
@@ -174,7 +175,7 @@ function DocsDrawer({ section, onClose }: { section: string | null; onClose: () 
   return (
     <aside id="onb-docs" ref={el} className={'docs-panel' + (open ? ' open' : '')} aria-label="Docs">
       {ever && (
-        <PageBoundary page="Docs">
+        <PageBoundary page="Docs" onReset={() => setDocs(lazyDocs)}>
           <Suspense fallback={<Spinner />}><Docs embedded start={section || undefined} /></Suspense>
         </PageBoundary>
       )}

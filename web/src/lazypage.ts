@@ -4,6 +4,15 @@
 
 import { lazy, type ComponentType } from 'react'
 
+/** A page's file couldn't be fetched, even after a reload. React keeps that answer for as long
+ *  as the console is open, so trying again takes another reload. */
+export class PageFileError extends Error {
+  constructor(cause: unknown) {
+    super(cause instanceof Error ? cause.message : String(cause))
+    if (cause instanceof Error) this.name = cause.name
+  }
+}
+
 const RELOADED = 'olisar_reloaded_for_page'
 const loaders: (() => Promise<unknown>)[] = []
 
@@ -18,7 +27,7 @@ export function lazyPage<T extends ComponentType<any>>(load: () => Promise<{ def
       sessionStorage.removeItem(RELOADED)
       return page
     } catch (error) {
-      if (sessionStorage.getItem(RELOADED)) { sessionStorage.removeItem(RELOADED); throw error }
+      if (sessionStorage.getItem(RELOADED)) { sessionStorage.removeItem(RELOADED); throw new PageFileError(error) }
       sessionStorage.setItem(RELOADED, '1')
       window.location.reload()
       return new Promise<never>(() => {})
