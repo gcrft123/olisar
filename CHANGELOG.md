@@ -22,6 +22,8 @@ Opening the console over remote access was slow. Each connection through Tailsca
 
 Launching waited too. The desktop app showed nothing for about four seconds while the backend loaded every library a bot might need, and the bot and console both waited for Tailscale, up to 97 seconds when it was unreachable. Updating downloaded the whole app or server image each time. Because the installed version runs the update, the first update onto this one still downloads everything.
 
+The docs were accurate but hard to follow. Setup had no short path from download to a first reply. One hosting page of about 4,800 words mixed cloud servers with Linux, Mac and Windows machines, so readers had to pick out the parts for their case. Troubleshooting put causes in wide tables without saying what to check first.
+
 ### New
 
 [77cf58e] — A bot can run on a Linux machine you own, reached by a LAN address, a `.local` name, a domain or a Tailscale address, on any SSH port.
@@ -194,6 +196,16 @@ Launching waited too. The desktop app showed nothing for about four seconds whil
 
 [a6c7d4a] — The backend checks its TypeScript compiler after it's running, so it starts sooner.
 
+[77e705f] — Every user docs page, the README and the server deploy README are rewritten to lead with the common task, and most are shorter.
+
+[77e705f] — A new Quick start page covers setup from download to a first reply.
+
+[77e705f] — Host on a server is now a short overview, with Set up a cloud server and Set up your own server as separate pages.
+
+[77e705f] — Troubleshooting lists numbered checks for each problem, starting with the most likely cause.
+
+[77e705f] — Privacy & data now covers memory replays: what they store, that making one sends indexed messages to Google Gemini, that `/forget-me` takes a member out of them, and that Clear memory leaves finished ones in place.
+
 ### Fixed
 
 [90497c1] — A model that never answers can't hold up the bot's startup status; after 30 seconds the next model is asked.
@@ -255,6 +267,10 @@ Launching waited too. The desktop app showed nothing for about four seconds whil
 [7eecbd1] — A message posted during a clear is kept.
 
 [9632319] — The animation shown during desktop app and server updates no longer forms a bright white clump at the top on displays faster than 60 Hz or with reduced motion on.
+
+[b7cc668] — Links to the setup guides in the console's Docs tab now open on the docs site instead of doing nothing.
+
+[fd709c5] — On the docs site, subheadings in the setup guides no longer appear at the same size as main headings, and a warning no longer shows as raw text.
 
 ## [2.1] — 2026-11-11
 

@@ -37,7 +37,7 @@ const { DOCS, DOC_GROUPS } = await import(pathToFileURL(tmpModule).href + `?t=${
 // Parsed from the existing DOCUMENTATION.md so setup stays editable there without
 // polluting the in-app Docs tab. Each ### under "## Setup" is a page, in this order of ids;
 // the title is whatever the heading says.
-const SETUP_IDS = ['install', 'discord-app', 'wizard', 'from-source']
+const SETUP_IDS = ['quick-start', 'install', 'discord-app', 'wizard', 'from-source']
 
 function extractSetupSections(mdText) {
   const start = mdText.search(/^## Setup\s*$/m)
@@ -52,6 +52,12 @@ function extractSetupSections(mdText) {
     // before the next chapter, which belongs to the file, not the page.
     const body = part.slice(nl + 1).trim().replace(/\n+(?:-{3,}|\*{3,})\s*$/, '').trim()
       .replace(/^#####(?= )/gm, '###').replace(/^####(?= )/gm, '##')
+      // A callout is written back as a GitHub alert, so it's read back as one.
+      .replace(/^> \[!(TIP|NOTE|WARNING)\]\n((?:>.*(?:\n|$))+)/gm, (_, kind, quoted) => {
+        const inner = quoted.trimEnd().split('\n').map((l) => l.replace(/^> ?/, ''))
+        const title = /^\*\*(.+)\*\*$/.exec(inner[0])
+        return `:::${kind.toLowerCase()}${title ? ` ${title[1]}` : ''}\n${inner.slice(title ? 1 : 0).join('\n')}\n:::\n`
+      })
     return { id: SETUP_IDS[i], title: part.slice(0, nl).trim(), body }
   })
 }
@@ -388,7 +394,7 @@ function mdFromDocBody(body) {
     }
     let l = rewriteMdLinks(line)
     if (l.startsWith('#### ')) l = '##### ' + l.slice(5)
-    else if (l.startsWith('### ')) l = '#### ' + l.slice(4)
+    else if (l.startsWith('### ')) l = '##### ' + l.slice(4)
     else if (l.startsWith('## ')) l = '#### ' + l.slice(3)
     out += l + '\n'
     i++

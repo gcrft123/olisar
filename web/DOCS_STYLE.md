@@ -71,9 +71,9 @@ Every page follows the same shape. Leave out any part the topic doesn't need.
 1. Open with one or two sentences, with no heading above them, saying what the feature is or what the page lets you do. Add one sentence on when you'd use it if that helps.
 2. State requirements or limits, if there are any, right after the opening, as a sentence or a short list.
 3. Put the body under `##` headings in the order the reader needs it: the common task first, the rare one last, reference tables at the end.
-4. Add troubleshooting only for failure modes the reader will actually hit, as `###` headings named after the symptom ("The bot shows as offline").
+4. Add troubleshooting only for failure modes the reader will actually hit, as `###` headings named after the symptom ("The bot shows as offline"). Under each, number the checks with the most likely cause first, and say what to do in the same step.
 
-Aim for a page someone can read in two to five minutes. Reference pages, such as the SDK, can run longer, because readers search them rather than read them top to bottom.
+Aim for a page someone can read in two to five minutes. When a page covers separate paths and a reader follows only one, give each path a page and link them from a short overview, as Host on a server does. Reference pages, such as the SDK, can run longer, because readers search them rather than read them top to bottom.
 
 ## Formatting
 
@@ -96,7 +96,7 @@ Aim for a page someone can read in two to five minutes. Reference pages, such as
 
 ### Tables
 
-Use a table for anything with two or more attributes per item: settings and what they do, modes, commands and who can run them, limits, defaults, comparisons. Keep cells short. A cell can hold inline formatting and links but no lists or line breaks.
+Use a table for anything with two or more attributes per item: settings and what they do, modes, commands and who can run them, limits, defaults, comparisons. Keep cells short. A cell can hold inline formatting and links but no lists, line breaks or `|`, which ends the cell even when escaped.
 
 ### Inline formatting
 
@@ -115,6 +115,7 @@ Don't use bold for emphasis in running text. If a sentence needs emphasis to be 
 
 - Link to another docs page with `[text](#page-id)`. The text says where it goes ("see [Remote access](#remote)"), never "click here".
 - Link to a console tab with `[text](tab:id)`. Valid ids: `persona`, `behavior`, `messages`, `channels`, `access`, `knowledge`, `members`, `extensions`, `keys`, `usage`. On the public site these render as plain text, so the sentence must still make sense without the link.
+- The Setup pages (`quick-start`, `install`, `discord-app`, `wizard`, `from-source`) link the same way. The console doesn't include them, so there the link opens the public site.
 - Link out with a full `https://` URL.
 - Link a page at most once per section, on first mention.
 
