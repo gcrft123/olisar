@@ -8,9 +8,8 @@
  *   - btn-sm       : a TEXT button uses `sm` (only icon-btn may be `sm`; text buttons are 34px).
  *   - btn-variant  : a button mixes >1 colour variant (e.g. `ghost danger`).
  *   - btn-warn     : a button uses the class `warn` (the amber button variant is `caution`).
+ *   - icon-weight  : a Solar weight other than Linear or Bold (the build drops the rest).
  *   - native-dialog: window.alert/confirm/prompt (use the overlays toast()/confirmDialog()).
- *   - icon-weight  : a Solar icon in a weight other than Linear or Bold (a build drops the rest,
- *                    see iconWeights in vite.config.ts, so it would draw nothing).
  */
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, extname, basename, relative, dirname } from 'node:path'
@@ -128,10 +127,10 @@ for (const file of walk(SRC)) {
   const dlgRe = /\b(?:window\.)?(alert|confirm|prompt)\s*\(/g
   while ((m = dlgRe.exec(src))) add(file, lineOf(src, m.index), 'native-dialog', `${m[1]}() — use overlays toast()/confirmDialog()/promptDialog()`)
 
-  const weightRe = /\bweight\b[^\n]*?['"](BoldDuotone|LineDuotone|Broken|Outline)['"]/g
-  while ((m = weightRe.exec(src))) add(file, lineOf(src, m.index), 'icon-weight', `icon weight ${m[1]}: use Linear or Bold`)
-
   if (ext === '.tsx') {
+    for (const w of src.matchAll(/['"](Broken|Outline|LineDuotone|BoldDuotone)['"]/g)) {
+      add(file, lineOf(src, w.index), 'icon-weight', `icon weight "${w[1]}" isn't in the build — use Linear or Bold (see ICON_WEIGHTS in vite.config.ts)`)
+    }
     // Buttons. Static className → check the whole string. Dynamic className={…} →
     // check each string literal independently (ternary branches are alternatives,
     // not a combined class list — joining them would false-positive on a+b vs a?b:c).

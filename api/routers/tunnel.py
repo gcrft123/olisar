@@ -42,6 +42,7 @@ async def status(request: Request) -> dict:
     return {
         "available": mgr is not None,
         "running": bool(mgr and mgr.running),
+        "starting": bool(mgr and mgr.starting),
         "helper": bool(funnel_helper_path()),  # is the Funnel binary bundled?
         # Headless (server) deployments manage the funnel from env, so the console hides
         # the on/off toggle and treats remote access as always-on.
@@ -107,7 +108,7 @@ async def rename(body: TunnelRenameIn, request: Request) -> dict:
     key is needed. Discord refuses sign-ins at the new address until its redirect is
     registered, which is why that comes back too, with a ``note`` when Tailscale gave the
     device some other name."""
-    from olisar.runtime.tunnel import DEVICE_NAME_RULES, device_name, rename_note
+    from olisar.runtime.tunnel import DEVICE_NAME_RULES, STOPPED, device_name, rename_note
 
     mgr = getattr(request.app.state, "tunnel", None)
     if mgr is None or not mgr.running:
@@ -121,6 +122,8 @@ async def rename(body: TunnelRenameIn, request: Request) -> dict:
 
     await mgr.stop()
     ok, result = await mgr.start(auth_key, node, target, state_dir)
+    if result == STOPPED:  # turned off meanwhile: leave it off
+        raise HTTPException(status_code=409, detail="Remote access was turned off before it was renamed.")
     if not ok:
         # Back up under the old name, so a rename that fails doesn't take the console offline.
         back, url = await mgr.start(auth_key, old, target, state_dir)

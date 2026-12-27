@@ -1,13 +1,14 @@
-import React, { lazy, Suspense, useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import React, { Suspense, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { api } from './api'
 import { botName } from './botname'
 import { Icon, CloseX, type BadgeIconName, type IconName } from './icons'
+import { lazyPage } from './lazypage'
 import { modelName } from './models'
 import { Modal, confirmDialog, fromToasts, promptDialog, restoreFocus, toast } from './overlays'
 import { rectToViewport, uiScale } from './theme'
 import { hasFeedbackHost, openFeedback, reportBody } from './feedback'
-import { ReplaySection } from './replay'
+import { ReplaySection } from './replay-entry'
 import { Area, Badge, Disclosure, Field, Markdown, Num, SaveBar, SaveDock, ScrollFade, Section, Segmented, Select, Spinner, Stack, Text, Toggle, hasUnsavedChanges, serverDate, useAsync, useDirtyGuard, useDraft, useEditable, useFieldIds, usePoll, useSaver, type BadgeGlyph, type BadgeTone } from './ui'
 
 export function PageHead(props: { icon: IconName; title: string; sub?: string; doc?: string }) {
@@ -2839,7 +2840,7 @@ function Marketplace(props: { onBack: () => void; onInstalled: (key: string) => 
 
 // The code editor ("Build" mode) is heavy (Monaco) and operator-only, so it loads only
 // when an operator drills in to create or edit an extension.
-const ExtensionEditor = lazy(() => import('./authoring'))
+const ExtensionEditor = lazyPage(() => import('./authoring'))
 
 export function Extensions(props: { isOperator?: boolean } = {}) {
   const ed = useEditable<any[]>(api.getExtensions)

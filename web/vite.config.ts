@@ -1,4 +1,6 @@
-import { defineConfig, type Plugin } from 'vite'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { defineConfig, transformWithEsbuild, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import { configureMock, handle } from './mock/fixture'
 
@@ -29,26 +31,51 @@ function mockPlugin(): Plugin {
   }
 }
 
-// Every Solar icon carries its drawing in six weights, and the console uses two of them (the
-// "Two weights by state" rule in DESIGN.md, which design-lint holds it to). The other four
-// were a third of the entry file. Only builds go through this; `vite` serves all six.
-function iconWeights(): Plugin {
+// Puts src/early.ts inline at the top of index.html (see that file). Left out of a demo build,
+// where the script answers the API and nothing else can.
+function earlyPlugin(): Plugin {
+  const file = fileURLToPath(new URL('./src/early.ts', import.meta.url))
+  return {
+    name: 'olisar-early',
+    async transformIndexHtml(html) {
+      if (process.env.VITE_DEMO) return html
+      const { code } = await transformWithEsbuild(readFileSync(file, 'utf8'), file, { minify: true, sourcemap: false })
+      // After the charset, which a browser only looks for in the first 1024 bytes.
+      const charset = '<meta charset="UTF-8" />'
+      if (!html.includes(charset)) throw new Error(`index.html has no ${charset} to put early.ts after`)
+      return html.replace(charset, () => `${charset}\n    <script>${code.trim()}</script>`)
+    },
+  }
+}
+
+// Solar draws every icon in six weights and ships them together. The console uses two
+// (DESIGN.md, Iconography), and the other four were 30% of its script. This drops them from
+// the build; design-lint fails on a weight that isn't here, since `vite dev` still shows it.
+const ICON_WEIGHTS = new Set(['Linear', 'Bold'])
+
+function iconWeightsPlugin(): Plugin {
   return {
     name: 'olisar-icon-weights',
     apply: 'build',
     transform(code, id) {
-      if (!/@solar-icons\/react\/dist\/esm\/defs\//.test(id)) return
-      const kept = code.replace(/\n\t\["(?!Bold"|Linear")\w+"[\s\S]*?(?=\n\t\["|\n\]\))/g, '')
-      if (!kept.includes('["Bold"') || !kept.includes('["Linear"') || kept.length === code.length) {
-        this.error(`${id} isn't laid out the way iconWeights expects, so check it against the installed @solar-icons/react`)
+      if (!/@solar-icons\/react\/dist\/esm\/defs\//.test(id)) return null
+      // Each file is one `new Map([[weight, drawing], …])`.
+      const body = (this.parse(code) as any).body
+      const map = body.flatMap((n: any) => n.declarations ?? []).find((d: any) => d.init?.callee?.name === 'Map')
+      const entries: any[] = map?.init.arguments[0]?.elements ?? []
+      const kept = entries.filter((e) => ICON_WEIGHTS.has(e.elements[0].value))
+      if (kept.length !== ICON_WEIGHTS.size) this.error(`${id} isn't laid out the way iconWeightsPlugin expects`)
+      const list = map.init.arguments[0]
+      return {
+        code: code.slice(0, list.start) + '[' + kept.map((e) => code.slice(e.start, e.end)).join(',') + ']' + code.slice(list.end),
+        map: null,
       }
-      return { code: kept, map: null }
     },
   }
 }
 
 export default defineConfig({
-  plugins: [react(), iconWeights(), ...(MOCK ? [mockPlugin()] : [])],
+  plugins: [react(), earlyPlugin(), iconWeightsPlugin(), ...(MOCK ? [mockPlugin()] : [])],
   server: {
     port: process.env.PORT ? Number(process.env.PORT) : 5173,
     // In dev, proxy API + auth to the FastAPI server so the browser sees a

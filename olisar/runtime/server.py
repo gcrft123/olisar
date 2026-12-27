@@ -400,6 +400,53 @@ async def run_worker(profile_id: str) -> None:
     )
 
 
+async def _auto_start_tunnel(tunnel) -> None:
+    """Bring the Funnel up when the operator enabled it, or in a headless server deployment
+    given a Tailscale auth key, so a cloud VM publishes its …ts.net URL without the
+    loopback-only /api/tunnel/enable call. Then publish how that went.
+
+    Runs beside the bot and the console rather than ahead of them: with Tailscale unreachable
+    it takes up to 100 seconds to give up, and neither of them needs it."""
+    from olisar import runtime_config
+    from olisar.config import settings
+    from olisar.runtime import state
+    from olisar.runtime.paths import tailscale_state_dir
+    from olisar.runtime.tunnel import STOPPED
+
+    try:
+        # On a server the key and the device name live in the VM's .env, which is where the
+        # control panel replaces a dead key or renames the device. A copy in the database (a
+        # local→server move carries the local one over) would otherwise shadow them, and the
+        # new value would never be tried.
+        token = (settings.tunnel_token if settings.headless else "") or await runtime_config.tunnel_token()
+        node = (settings.tunnel_node if settings.headless else "") or await runtime_config.tunnel_node()
+        if not (await runtime_config.tunnel_enabled() or (settings.headless and token)):
+            return
+        ok, result = await tunnel.start(
+            token, node or "olisar", runtime_config.listen_url(), str(tailscale_state_dir())
+        )
+        if result == STOPPED:
+            return  # the console turned it off meanwhile, and recorded that itself
+        if not ok:
+            # The URL already published is then the loopback one, or a stale …ts.net host from
+            # a boot where the Funnel did come up, and neither reaches the console.
+            log.warning("Funnel auto-start skipped: %s", result)
+            state.write(tunnel_error=result)
+            return
+        # Persist so public_base_url() / the OAuth redirect resolve to the public …ts.net host.
+        # Headless, nothing else ever records that it's on. Elsewhere it already says so, unless
+        # it was turned off a moment ago, which this mustn't undo.
+        host = result.replace("https://", "").replace("http://", "").rstrip("/")
+        await runtime_config.save(
+            tunnel_hostname=host, **({"tunnel_enabled": True} if settings.headless else {})
+        )
+        if tunnel.running:
+            state.write(public_url=await runtime_config.public_base_url(), tunnel_error="")
+    except Exception as exc:  # the bot and the console carry on without it
+        log.exception("couldn't bring up the Funnel")
+        state.write(tunnel_error=str(exc) or type(exc).__name__)
+
+
 async def serve_instance(
     *,
     profile_id: str,
@@ -466,56 +513,26 @@ async def serve_instance(
     tunnel = FunnelManager()
     app.state.tunnel = tunnel  # /api/tunnel control + tray toggle
     stopper: asyncio.Task | None = None
+    tunnel_up: asyncio.Task | None = None
     # From here on, whatever stops us stops the Tailscale helper too: a failure on the way up
     # included, which would otherwise leave it holding this bot's node.
     try:
         # A helper an earlier run of this bot left behind keeps its node even with remote
         # access now off, and nothing else would ever stop it.
         await asyncio.to_thread(reap_stale_helper, str(tailscale_state_dir()))
-        # Auto-start the Funnel when the operator enabled it, or in a headless server
-        # deployment given a Tailscale auth key — so a cloud VM publishes its …ts.net URL
-        # without the loopback-only /api/tunnel/enable call.
-        # On a server the key and the device name live in the VM's .env, which is where the
-        # control panel replaces a dead key or renames the device. A copy in the database (a
-        # local→server move carries the local one over) would otherwise shadow them, and the
-        # new value would never be tried.
-        token = (settings.tunnel_token if settings.headless else "") or await runtime_config.tunnel_token()
-        node = (settings.tunnel_node if settings.headless else "") or await runtime_config.tunnel_node()
-        tunnel_error = ""
-        if await runtime_config.tunnel_enabled() or (settings.headless and token):
-            ok, msg = await tunnel.start(
-                token,
-                node or "olisar",
-                runtime_config.listen_url(),
-                str(tailscale_state_dir()),
-            )
-            if ok and msg.startswith("http"):
-                # Persist so public_base_url() / the OAuth redirect resolve to the public
-                # …ts.net host. The headless auto-start never goes through /api/tunnel/enable
-                # (which is what normally records this), so the console would otherwise keep
-                # seeing the loopback URL — Remote access stuck on "Starting…", sidebar "off".
-                # NB: a distinct name — must NOT shadow the `host` bind address passed to uvicorn.
-                funnel_host = msg.replace("https://", "").replace("http://", "").rstrip("/")
-                await runtime_config.save(tunnel_enabled=True, tunnel_hostname=funnel_host)
-            elif not ok:
-                log.warning("Funnel auto-start skipped: %s", msg)
-                tunnel_error = msg
-
         # Publish what only this process knows (public URL + self-check results) so an
         # out-of-band reader doesn't have to grep our logs for it. In a server deployment
-        # that reader is the desktop control panel, over `docker exec … cat`. A failed funnel
-        # publishes its reason: the URL beside it is then the loopback one, or a stale …ts.net
-        # host from a boot where the funnel did come up, and neither reaches the console.
+        # that reader is the desktop control panel, over `docker exec … cat`.
         from olisar.runtime import state
 
         state.write(
             public_url=await runtime_config.public_base_url(),
-            tunnel_error=tunnel_error,
             vec_ok=vec_ok,
             sandbox_ok=sandbox_ok,
             transpile_ok=transpile_ok,
             signing_ok=signing_ok,
         )
+        tunnel_up = asyncio.create_task(_auto_start_tunnel(tunnel), name="olisar-tunnel-start")
 
         # Trust X-Forwarded-* from the Tailscale Funnel sidecar (a local-only reverse proxy
         # in front of this server) so the OAuth flow sees the real public host/scheme.
@@ -527,17 +544,17 @@ async def serve_instance(
         # Electron/the parent process owns lifecycle — don't let uvicorn grab the signals.
         server.install_signal_handlers = lambda: None
 
+        stop = stop or asyncio.Event()
         loop = asyncio.get_running_loop()
         for sig in (signal.SIGINT, signal.SIGTERM):
             with contextlib.suppress(NotImplementedError):  # SIGTERM is absent on Windows
-                loop.add_signal_handler(sig, lambda: setattr(server, "should_exit", True))
+                loop.add_signal_handler(sig, stop.set)
 
-        if stop is not None:
-            async def _stop_when_told() -> None:
-                await stop.wait()
-                server.should_exit = True
+        async def _stop_when_told() -> None:
+            await stop.wait()
+            server.should_exit = True
 
-            stopper = asyncio.create_task(_stop_when_told(), name="olisar-stop-watch")
+        stopper = asyncio.create_task(_stop_when_told(), name="olisar-stop-watch")
 
         await start_bot(app)
 
@@ -551,11 +568,22 @@ async def serve_instance(
 
             remote.spawn_autoupdate()
 
+        # A server's first healthy check tells the control panel that state.json holds this
+        # boot's Funnel outcome (see remote._settled_probe), so it isn't answered before then.
+        # Nobody can reach that console any other way, and the bot is already running.
+        if settings.headless:
+            await asyncio.wait({tunnel_up, stopper}, return_when=asyncio.FIRST_COMPLETED)
+        if stop.is_set():
+            return
+
         log.info("backend listening on %s", runtime_config.listen_url())
         await server.serve(sockets=[sock] if sock is not None else None)
     finally:
         if stopper is not None:
             stopper.cancel()
+        if tunnel_up is not None:
+            tunnel_up.cancel()
+            await asyncio.wait({tunnel_up})
         await stop_bot(app)
         await tunnel.stop()
         with contextlib.suppress(Exception):

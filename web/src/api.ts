@@ -46,6 +46,20 @@ function botHeaders(): Record<string, string> {
   return shownBot ? { [BOT_HEADER]: shownBot } : {}
 }
 
+// The answer to a read early.ts started before this script loaded, once each. They're for the
+// first paint only: a write, or the page having been open a while, makes the rest stale.
+const EARLY_MS = 15_000
+
+function takeEarly(path: string, method: string): Promise<Response> | null {
+  const early = window.__olisarEarly
+  if (!early?.size) return null
+  if (method !== 'GET' || performance.now() > EARLY_MS) { early.clear(); return null }
+  const hit = early.get(path)
+  if (!hit || (hit.guild && hit.guild !== currentGuild)) return null
+  early.delete(path)
+  return hit.res
+}
+
 // `timeoutMs` is opt-in — most calls have none (deploy/reindex legitimately run for minutes),
 // but SSH-backed reads (server status/pubkey/logs) pass a short timeout so a wedged/unreachable
 // backend surfaces as an error instead of hanging the UI forever.
@@ -54,11 +68,8 @@ function botHeaders(): Record<string, string> {
 // link it to the timeout controller so either source can cancel the same fetch. The abort reason
 // is what tells them apart afterwards — a timeout is the backend's fault and gets a message; a
 // cancel is the operator's own doing and must not be reported as a failure.
-//
-// `quiet` leaves a 401 to the caller. The console asks who's signed in as it loads, and "no
-// one" there isn't a session being revoked.
-async function req(path: string, opts: RequestInit & { timeoutMs?: number; quiet?: boolean } = {}): Promise<any> {
-  const { timeoutMs, quiet, signal: callerSignal, ...init } = opts
+async function req(path: string, opts: RequestInit & { timeoutMs?: number } = {}): Promise<any> {
+  const { timeoutMs, signal: callerSignal, ...init } = opts
   const headers: Record<string, string> = { 'Content-Type': 'application/json', ...botHeaders() }
   if (currentGuild) headers['X-Guild-Id'] = currentGuild
   // Sent on every member call rather than only the mutating ones: the server ignores it on
@@ -73,12 +84,15 @@ async function req(path: string, opts: RequestInit & { timeoutMs?: number; quiet
   }
   let res: Response
   try {
-    res = await fetch(BASE + path, {
+    const send = () => fetch(BASE + path, {
       credentials: 'include',
       ...init,
       ...(ctrl ? { signal: ctrl.signal } : {}),
       headers,
     })
+    const early = takeEarly(path, init.method ?? 'GET')
+    // An early failure other than "not signed in" may only mean the bot was still starting.
+    res = await (early && !ctrl ? early.then((r) => (r.ok || r.status === 401 ? r : send()), send) : send())
   } catch (e: any) {
     if (ctrl?.signal.aborted) {
       if (ctrl.signal.reason === 'timeout') throw new Error('timed out — the backend didn’t respond')
@@ -101,7 +115,7 @@ async function req(path: string, opts: RequestInit & { timeoutMs?: number; quiet
     window.location.reload()
     return new Promise(() => {})  // the page is going away; don't report the refused save
   }
-  if (res.status === 401) { if (!quiet) onUnauthorized?.(); throw new Unauthorized('not authenticated') }
+  if (res.status === 401) { onUnauthorized?.(); throw new Unauthorized('not authenticated') }
   if (!res.ok) {
     const body = await res.text().catch(() => '')
     let msg = body || res.statusText
@@ -139,8 +153,8 @@ export const api = {
   desktopClaim: (nonce: string) =>
     req('/auth/desktop/claim', { method: 'POST', body: JSON.stringify({ nonce }) }),
 
-  me: (quiet = false) => req('/api/me', { quiet }),
-  guilds: (quiet = false) => req('/api/guilds', { quiet }),
+  me: () => req('/api/me'),
+  guilds: () => req('/api/guilds'),
   pendingGuilds: () => req('/api/guilds/pending'),
   approveGuild: (id: string) => req(`/api/guilds/${id}/approve`, { method: 'POST' }),
   leaveGuild: (id: string) => req(`/api/guilds/${id}/leave`, { method: 'POST' }),

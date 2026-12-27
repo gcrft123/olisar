@@ -7,7 +7,7 @@ import {
   Persona, Behavior, Messages, Channels, Access, Knowledge, Members, Extensions, ApiKeys,
 } from './pages'
 import { AI_STUDIO_KEYS, usd, type Billing } from './billing'
-import { SetupWizard, type SetupStatus } from './setup'
+import type { SetupStatus } from './setup'
 import { lazyPage, preloadPages } from './lazypage'
 import { Onboarding, Pane, useArrived, useForm, useInert, useShell } from './onboarding'
 import { SHAPE } from './form'
@@ -21,7 +21,9 @@ import { uiScale } from './theme'
 const Usage = lazyPage(() => import('./usage').then((m) => ({ default: m.Usage })))
 const Docs = lazyPage(() => import('./docspage'))
 const Developer = lazyPage(() => import('./developer').then((m) => ({ default: m.Developer })))
-const MemberPortal = lazyPage(() => import('./member').then((m) => ({ default: m.MemberPortal })))
+const loadMember = () => import('./member')
+const MemberPortal = lazyPage(() => loadMember().then((m) => ({ default: m.MemberPortal })))
+const SetupWizard = lazyPage(() => import('./setup').then((m) => ({ default: m.SetupWizard })))
 const ServerControlPanel = lazyPage(() => import('./server').then((m) => ({ default: m.ServerControlPanel })))
 
 // Settings as the first-run frame offers it: setup and sign-in, then the server panel, which
@@ -70,6 +72,8 @@ type Guild = { id: string; name: string; icon: string }
 type Invite = { url: string; available: boolean }
 type TunnelInfo = { available: boolean; running: boolean; helper: boolean; hostname: string; public_url: string }
 const GUILD_KEY = 'olisar_guild'
+// The server on screen last, whichever bot's it was: early.ts reads it before the script loads.
+const LAST_GUILD_KEY = 'olisar.guild.last'
 // Every bot's console is the same origin, so each remembers its server under its own key
 // (the original bot keeps the old one, and with it the selection it already had).
 const guildKey = (botId: string) => (botId && botId !== 'default' ? `${GUILD_KEY}:${botId}` : GUILD_KEY)
@@ -262,20 +266,7 @@ export default function App() {
     setSettingsOpen(true)
   }, [auth])
 
-  // Who's signed in and their servers are asked for along with the setup status rather than
-  // after it, since over remote access each round trip is time spent on a spinner. The effects
-  // below take each answer once, and ask for themselves after that.
-  const early = useRef<{ me?: Promise<any>; guilds?: Promise<Guild[]> }>({})
-  const take = <K extends 'me' | 'guilds'>(key: K) => {
-    const asked = early.current[key]
-    delete early.current[key]
-    return asked
-  }
-  useEffect(() => {
-    early.current = { me: api.me(true), guilds: api.guilds(true) }
-    for (const asked of Object.values(early.current)) asked.catch(() => {})
-    preloadPages()
-  }, [])
+  useEffect(() => { preloadPages() }, [])
 
   // First-run gate: if the backend reports no config yet, show the setup wizard
   // before the normal Discord login. If the status call fails (e.g. an older
@@ -283,7 +274,6 @@ export default function App() {
   useEffect(() => {
     api.setupStatus()
       .then((s: SetupStatus) => {
-        if (!s.configured) early.current = {}  // setup signs someone in, so these are stale by its end
         setSetupInfo(s)
         setSetup(s.configured ? 'done' : 'needed')
       })
@@ -296,13 +286,15 @@ export default function App() {
   // in has a portal, just not a console.
   useEffect(() => {
     if (setup !== 'done') return
-    // An early failure other than "not signed in" may only mean the bot was still starting.
-    const asked = take('me')?.catch((e) => { if (e instanceof Unauthorized) throw e; return api.me() }) ?? api.me()
-    asked
+    api.me()
       .then((m) => { setBotName(m.bot_name); setMe(m); setAuth('in') })
-      .catch(() => api.memberSession()
-        .then((s) => { setBotName(s.bot_name); setMemberSession(s); setAuth('member') })
-        .catch(() => setAuth('out')))
+      .catch(() => {
+        // Most people who aren't signed in here are members, so their portal loads meanwhile.
+        loadMember().catch(() => {})
+        return api.memberSession()
+          .then((s) => { setBotName(s.bot_name); setMemberSession(s); setAuth('member') })
+          .catch(() => setAuth('out'))
+      })
   }, [setup])
 
   // Remote-access (Tailscale Funnel) status, so the sidebar can surface the public
@@ -395,12 +387,12 @@ export default function App() {
       const sel = gs.find((g) => g.id === saved)?.id ?? gs[0].id
       apiSetGuild(sel)
       setGuildState(sel)
+      localStorage.setItem(LAST_GUILD_KEY, sel)
     }
   }
   useEffect(() => {
     if (auth !== 'in' || bots.loading) return
-    const asked = take('guilds')?.catch(() => api.guilds()) ?? api.guilds()
-    asked.then(adoptGuilds).catch(() => setGuilds([]))
+    api.guilds().then(adoptGuilds).catch(() => setGuilds([]))
   }, [auth, bots.loading, bots.activeId])  // eslint-disable-line react-hooks/exhaustive-deps
 
   // The link that adds the bot to another server, offered from the switcher and from the
@@ -419,7 +411,7 @@ export default function App() {
   // Setup, the server panel and sign-in share the first-run frame (onboarding.tsx). Each is
   // returned as the same element at the same place, so the frame and its form stay mounted
   // from one to the next.
-  if (setup === 'needed' && setupInfo) return <Onboarding sections={FIRST_RUN_SECTIONS}><SetupWizard status={setupInfo} onDone={async () => {
+  if (setup === 'needed' && setupInfo) return <Onboarding sections={FIRST_RUN_SECTIONS}><PageBoundary page="Setup" frame={(error) => <Pane>{error}</Pane>}><Suspense fallback={<Pane>{null}</Pane>}><SetupWizard status={setupInfo} onDone={async () => {
     fromSetup.current = true
     // Re-read status so routing sees the just-saved config. A server-hosting setup (deploy /
     // reconnect) changes hosting_mode to 'server'; without this refresh, the stale mount-time
@@ -427,7 +419,7 @@ export default function App() {
     // client id in server mode and dead-ends at Discord's "Invalid form body".
     try { setSetupInfo(await api.setupStatus()) } catch { /* keep prior status */ }
     setSetup('done')
-  }} /></Onboarding>
+  }} /></Suspense></PageBoundary></Onboarding>
   // Server hosting: the bot lives on the operator's VM. This local install is the loopback
   // control panel (start/stop over SSH) — no Discord login, no local console.
   if (setup === 'done' && setupInfo?.hosting_mode === 'server') return <Onboarding sections={SERVER_SECTIONS}><PageBoundary page="Server" frame={(error) => <Pane>{error}</Pane>}><Suspense fallback={<Pane>{null}</Pane>}><ServerControlPanel /></Suspense></PageBoundary></Onboarding>
@@ -465,6 +457,7 @@ export default function App() {
     if (id === guild || !(await leaveGuard('this server'))) return
     apiSetGuild(id)
     localStorage.setItem(guildKey(bots.activeId), id)
+    localStorage.setItem(LAST_GUILD_KEY, id)
     setGuildState(id)
   }
   const current = guilds.find((g) => g.id === guild) ?? guilds[0]
