@@ -203,7 +203,7 @@ layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec4 aSeed;
 out vec3 vPos;
 out vec4 vNrm;
-uniform float uDt, uFrame, uRespawn, uAttract, uDrift, uJolt;
+uniform float uDt, uStep, uFrame, uRespawn, uAttract, uDrift, uJolt;
 
 void main() {
   vec3 p = aPos;
@@ -222,9 +222,9 @@ void main() {
   f -= n * dot(f, n);
   p += f * uDt * uDrift * (0.6 + 0.8 * aSeed.w);
   p -= n * d * uAttract;
-  p += n * uPulse * uPulse * 0.01;      // a confirmation lifts the dust off the surface
+  p += n * uPulse * uPulse * 0.01 * uStep;      // a confirmation lifts the dust off the surface
   // A wrong value: the dust shivers off the surface for a moment and is pulled back.
-  p += (hash33(aSeed.xyz * 71.0 + vec3(uFrame * 0.173)) - 0.5) * 0.035 * uJolt;
+  p += (hash33(aSeed.xyz * 71.0 + vec3(uFrame * 0.173)) - 0.5) * 0.035 * uJolt * sqrt(uStep);
   vPos = p;
   vNrm = vec4(n, d);
 }`
@@ -624,10 +624,16 @@ export function createForm(canvas: HTMLCanvasElement, opts: { particles?: number
     g.useProgram(sim.p)
     common(sim)
     g.uniform1f(sim.u.uDt, dt)
-    g.uniform1f(sim.u.uRespawn, state.respawn)
+    // The rates below are per 60th of a second, scaled to the time this frame covers. Applied
+    // per frame instead, a 240 Hz display (or reduced motion's slower clock) holds the dust so
+    // hard that the updating sweep pushes it all up to the top, where it sets as a white clump.
+    const step = dt * 60
+    const over = (rate: number) => 1 - Math.pow(1 - rate, step)
+    g.uniform1f(sim.u.uStep, step)
+    g.uniform1f(sim.u.uRespawn, over(state.respawn))
     // A slower pull at first, so the opening gather reads as a gather and not a cut.
     const gg = Math.min(1, state.gather)
-    g.uniform1f(sim.u.uAttract, (0.018 + 0.112 * gg * gg * (3 - 2 * gg)) * state.loose)
+    g.uniform1f(sim.u.uAttract, over((0.018 + 0.112 * gg * gg * (3 - 2 * gg)) * state.loose))
     g.uniform1f(sim.u.uDrift, reduce.matches ? 0.05 : 0.12)
     g.uniform1f(sim.u.uJolt, Math.max(state.jolt, state.tremor))
     g.enable(g.RASTERIZER_DISCARD)
@@ -674,7 +680,7 @@ export function createForm(canvas: HTMLCanvasElement, opts: { particles?: number
     g.viewport(0, 0, W, H)
     g.clearColor(0, 0, 0, 0)
     g.clear(g.COLOR_BUFFER_BIT)
-    simulate(Math.max(1 / 240, Math.min(1 / 30, dt || 1 / 60)) * (reduce.matches ? 0.35 : 1), 1)
+    simulate(Math.min(1 / 30, dt || 1 / 60) * (reduce.matches ? 0.35 : 1), 1)
     const Q = P!
     const F = framingFn(view)
     const k = W / Math.max(1, view.w)                       // device px per layout px
