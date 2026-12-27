@@ -14,6 +14,7 @@
 
   var SEQ = 0;
   g.__OUTBOX = [];
+  g.__QUEUED = 0;  // requests in __OUTBOX; the pump only drains it when there are some
   g.__PENDING = {};
 
   // Queue an async capability call; resolve when the host settles it.
@@ -21,6 +22,7 @@
     var id = ++SEQ;
     var p = new Promise(function (res, rej) { g.__PENDING[id] = { res: res, rej: rej }; });
     g.__OUTBOX.push({ id: id, cap: cap, method: method, args: args || [] });
+    g.__QUEUED++;
     return p;
   }
 
@@ -124,7 +126,7 @@
   // ── Host-driven control surface (Python -> JS via eval only) ──
 
   // Drain queued capability requests (called each pump turn).
-  g.__drainOutbox = function () { var o = JSON.stringify(g.__OUTBOX); g.__OUTBOX = []; return o; };
+  g.__drainOutbox = function () { var o = JSON.stringify(g.__OUTBOX); g.__OUTBOX = []; g.__QUEUED = 0; return o; };
 
   // Settle a pending Promise with a JSON result (ok) or an error message.
   g.__settle = function (id, ok, payload) {

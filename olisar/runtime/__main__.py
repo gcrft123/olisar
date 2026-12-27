@@ -16,9 +16,6 @@ This module is the PyInstaller entry point inside the Electron app.
 
 from __future__ import annotations
 
-import argparse
-import asyncio
-import logging
 import os
 import sys
 
@@ -45,6 +42,8 @@ def _force_utf8_io() -> None:
 
 
 def _setup_logging() -> None:
+    import logging
+
     logging.basicConfig(level=logging.INFO, format=_LOG_FORMAT, datefmt=_LOG_DATEFMT)
     logging.getLogger("discord").setLevel(logging.WARNING)  # quiet the gateway chatter
     # Keep the last few thousand lines in memory so the dashboard's Settings → Logs
@@ -57,11 +56,15 @@ def _setup_logging() -> None:
 def main() -> None:
     if sys.argv[1:2] == ["--sandbox-host"]:
         # A child that runs untrusted extension code: it needs no data dir, config or
-        # logging, and the less it imports the faster it starts.
+        # logging, and the less it imports the faster it starts, so what only the backend
+        # needs is imported below.
         from olisar.runtime.sandbox_host import main as sandbox_host
 
         sandbox_host()
         return
+    import argparse
+    import asyncio
+
     _force_utf8_io()  # before any print/log — a stray ⚠ otherwise crashes on Windows cp1252
     # Must run before anything imports olisar.config / opens the DB.
     from olisar.runtime import paths

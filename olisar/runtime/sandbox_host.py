@@ -25,12 +25,15 @@ import struct
 import sys
 import threading
 import time
-from pathlib import Path
 from typing import Any, BinaryIO
 
-import quickjs
+# The C extension itself: the quickjs package around it imports concurrent.futures and
+# logging, which take longer to load than everything else here.
+from _quickjs import Context
 
-_BOOTSTRAP = Path(__file__).parents[1] / "sandbox" / "bootstrap.js"
+_BOOTSTRAP = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "sandbox", "bootstrap.js",
+)
 
 _HEADER = struct.Struct(">I")
 # Far above any legitimate message (a 20 MB file read as base64 is ~27 MB of JSON), and low
@@ -96,7 +99,7 @@ class _Budget:
     arming it once let code that awaits between bursts of work run until the wall-clock
     budget. Each turn is armed with only what's left."""
 
-    def __init__(self, ctx: quickjs.Context, seconds: float) -> None:
+    def __init__(self, ctx: Context, seconds: float) -> None:
         self._ctx = ctx
         self._ends = time.process_time() + seconds
         _watchdog.limit = self._ends + seconds + 1.0
@@ -109,9 +112,8 @@ class _Budget:
         return fn(*args)
 
 
-def _manifest(ctx: quickjs.Context, budget: _Budget, bootstrap: str, js: str) -> dict:
+def _manifest(ctx: Context, budget: _Budget, js: str) -> dict:
     try:
-        budget.call(ctx.eval, bootstrap)
         budget.call(ctx.eval, js)
         raw = budget.call(ctx.eval, "__collectManifest()")
     except Exception as exc:  # quickjs.JSException et al.
@@ -122,13 +124,20 @@ def _manifest(ctx: quickjs.Context, budget: _Budget, bootstrap: str, js: str) ->
         raise RuntimeError(f"manifest was not valid JSON: {exc}") from exc
 
 
+def _settle(ctx: Context, budget: _Budget, rid: Any, ok: bool, text: str) -> None:
+    if ok:
+        # Passed as an argument, so a large result isn't parsed as source first.
+        budget.call(budget.call(ctx.get, "__settle"), rid, True, text)
+    else:
+        # An error's text can hold a lone surrogate, which only survives as an escape.
+        budget.call(ctx.eval, f"__settle({json.dumps(rid)}, false, {json.dumps(text)})")
+
+
 def _invoke(
-    ctx: quickjs.Context, budget: _Budget, bootstrap: str, job: dict,
-    inp: BinaryIO, out: BinaryIO,
+    ctx: Context, budget: _Budget, job: dict, inp: BinaryIO, out: BinaryIO,
 ) -> Any:
     kind, name = job["kind"], job["name"]
     try:
-        budget.call(ctx.eval, bootstrap)
         budget.call(ctx.eval, job["js"])
         budget.call(
             ctx.eval,
@@ -140,26 +149,23 @@ def _invoke(
     idle_spins = 0
     while True:
         try:
-            done = bool(budget.call(ctx.eval, "__DONE"))
-            if done:
+            if budget.call(ctx.get, "__DONE"):
                 break
             ran = bool(budget.call(ctx.execute_pending_job))
+            queued = budget.call(ctx.get, "__QUEUED")
         except Exception as exc:
             raise RuntimeError(f"sandbox aborted (likely CPU limit): {exc}") from exc
 
         # Hand queued capability requests to the parent, which performs them, and settle
         # their promises with what comes back.
-        outbox = json.loads(budget.call(ctx.eval, "__drainOutbox()"))
+        outbox = json.loads(budget.call(ctx.eval, "__drainOutbox()")) if queued else None
         if outbox:
             write_frame(out, {"op": "calls", "calls": outbox})
             reply = read_frame(inp)
             if reply is None:
                 raise _ParentGone
             for rid, ok, text in reply["results"]:
-                budget.call(
-                    ctx.eval,
-                    f"__settle({json.dumps(rid)}, {'true' if ok else 'false'}, {json.dumps(text)})",
-                )
+                _settle(ctx, budget, rid, ok, text)
 
         if not ran and not outbox:
             idle_spins += 1
@@ -168,21 +174,25 @@ def _invoke(
         else:
             idle_spins = 0
 
-    err = budget.call(ctx.eval, "__ERROR")
+    err = budget.call(ctx.get, "__ERROR")
     if err:
         raise RuntimeError(str(err))
-    raw = budget.call(ctx.eval, "__RESULT")
+    raw = budget.call(ctx.get, "__RESULT")
     return None if raw is None else json.loads(raw)
 
 
-def _run(job: dict, bootstrap: str, inp: BinaryIO, out: BinaryIO) -> Any:
-    # A fresh, hermetic context per run: nothing one extension leaves behind reaches the next.
-    ctx = quickjs.Context()
+def _fresh_context(bootstrap: str) -> Context:
+    ctx = Context()
+    ctx.eval(bootstrap)
+    return ctx
+
+
+def _run(ctx: Context, job: dict, inp: BinaryIO, out: BinaryIO) -> Any:
     ctx.set_memory_limit(int(job["memory"]))
     budget = _Budget(ctx, float(job["cpu"]))
     if job.get("op") == "manifest":
-        return _manifest(ctx, budget, bootstrap, job["js"])
-    return _invoke(ctx, budget, bootstrap, job, inp, out)
+        return _manifest(ctx, budget, job["js"])
+    return _invoke(ctx, budget, job, inp, out)
 
 
 def main() -> None:
@@ -191,7 +201,9 @@ def main() -> None:
     # Ctrl-C in the operator's terminal reaches the whole process group. The parent decides
     # when this process ends, by closing stdin.
     signal.signal(signal.SIGINT, signal.SIG_IGN)
-    bootstrap = _BOOTSTRAP.read_text(encoding="utf-8")
+    with open(_BOOTSTRAP, encoding="utf-8") as f:
+        bootstrap = f.read()
+    ctx = _fresh_context(bootstrap)
     threading.Thread(target=_watchdog.run, name="sandbox-watchdog", daemon=True).start()
     write_frame(out, {"op": "ready"})
     while True:
@@ -199,7 +211,7 @@ def main() -> None:
         if job is None:
             return
         try:
-            reply = {"op": "done", "result": _run(job, bootstrap, inp, out)}
+            reply = {"op": "done", "result": _run(ctx, job, inp, out)}
         except _ParentGone:
             return
         except Exception as exc:  # noqa: BLE001 - every failure reaches the parent as a SandboxError
@@ -212,3 +224,6 @@ def main() -> None:
             return  # the parent has gone
         except Exception as exc:  # noqa: BLE001 - e.g. a result too large to send
             write_frame(out, {"op": "error", "message": f"couldn't return the result: {exc}"})
+        # A fresh, hermetic context per run: nothing one extension leaves behind reaches the
+        # next. Made now, while the parent has its answer, so the next run doesn't wait for it.
+        ctx = _fresh_context(bootstrap)
