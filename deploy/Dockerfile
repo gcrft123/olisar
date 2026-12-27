@@ -54,6 +54,6 @@ ENV PATH="/app/.venv/bin:$PATH" \
 RUN mkdir -p /var/lib/olisar && chown olisar:olisar /var/lib/olisar
 USER olisar
 EXPOSE 8000
-HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=5 \
+HEALTHCHECK --interval=30s --timeout=5s --start-period=300s --retries=5 \
     CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/api/health',timeout=3).status==200 else 1)"
 CMD ["python", "-m", "olisar.runtime", "--host", "0.0.0.0", "--port", "8000"]

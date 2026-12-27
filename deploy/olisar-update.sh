@@ -38,7 +38,8 @@ IMAGE="ghcr.io/${REPO}"
 # Resolve our own directory so this works identically over SSH and from a login shell
 # (where $HOME may or may not be set).
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-HEALTH_TIMEOUT="${OLISAR_HEALTH_TIMEOUT:-180}"   # Dockerfile start-period is 60s
+# A small or busy machine (a Raspberry Pi, an old NAS) can take over three minutes to start it.
+HEALTH_TIMEOUT="${OLISAR_HEALTH_TIMEOUT:-420}"
 
 # A command run over SSH gets a shorter PATH than a login shell's.
 PATH="$PATH:/usr/local/bin:/usr/bin:/bin:/snap/bin"; export PATH
@@ -123,11 +124,13 @@ image_id() {  # image_id <image-ref> — that image's ID on this host, "" if it 
 # Wait for the container to be running <image-ref> AND passing its healthcheck. The image
 # matters: when `up` doesn't replace the container, the old one is still there, and its
 # health says nothing about the image just pinned. It counts as that image by its image ID
-# or by the reference compose created it from (the pinned digest). Bails early on an
-# explicit "unhealthy" verdict rather than burning the whole timeout. An image with no
-# HEALTHCHECK (anything built before we added one) can only be judged on "running".
+# or by the reference compose created it from (the pinned digest). Docker's own "unhealthy"
+# isn't the end of it: that only says the backend took longer than the image allows for, and it
+# turns healthy once it's up. A container that exits, or that Docker has had to restart three
+# times since we started looking, won't. An image with no HEALTHCHECK (anything built before we
+# added one) can only be judged on "running".
 wait_healthy() {  # wait_healthy <image-ref>
-  local ref="$1" want deadline=$((SECONDS + HEALTH_TIMEOUT)) cid img st hl
+  local ref="$1" want deadline=$((SECONDS + HEALTH_TIMEOUT)) cid img st hl n first=""
   want="$(image_id "$ref")"
   while [ $SECONDS -lt $deadline ]; do
     cid="$(container_id)"
@@ -136,9 +139,11 @@ wait_healthy() {  # wait_healthy <image-ref>
       if { [ -n "$want" ] && [ "${img%%|*}" = "$want" ]; } || [ "${img#*|}" = "$ref" ]; then
         st="$($SUDO docker inspect --format '{{.State.Status}}' "$cid" 2>/dev/null)"
         hl="$($SUDO docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{end}}' "$cid" 2>/dev/null)"
-        [ "$hl" = "unhealthy" ] && return 1
         if [ "$st" = "running" ] && { [ "$hl" = "healthy" ] || [ -z "$hl" ]; }; then return 0; fi
         if [ "$st" = "exited" ] || [ "$st" = "dead" ]; then return 1; fi
+        n="$($SUDO docker inspect --format '{{.RestartCount}}' "$cid" 2>/dev/null)"
+        case "$n" in ''|*[!0-9]*) n=0 ;; esac
+        [ $((n - ${first:=$n})) -ge 3 ] && return 1
       fi
     fi
     sleep 3

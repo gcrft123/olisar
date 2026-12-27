@@ -20,6 +20,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -82,7 +83,15 @@ case "$1" in
     case "$fmt" in
       *Config.Image*) ref="$(cat "$STATE_DIR/container_ref" 2>/dev/null)"; echo "$(id_of "$ref")|$ref" ;;
       *State.Status*) cat "$STATE_DIR/status" 2>/dev/null || echo running ;;
-      *State.Health*) cat "$STATE_DIR/health" 2>/dev/null || echo healthy ;;
+      *State.Health*)
+        # healthy_after: how many times to say "unhealthy" first, like a machine slow to start it.
+        left="$(cat "$STATE_DIR/healthy_after" 2>/dev/null || echo 0)"
+        if [ "$left" -gt 0 ]; then echo $((left - 1)) > "$STATE_DIR/healthy_after"; echo unhealthy; exit 0; fi
+        cat "$STATE_DIR/health" 2>/dev/null || echo healthy ;;
+      *RestartCount*)
+        # crash_loop: one more restart every time it's asked.
+        [ -f "$STATE_DIR/crash_loop" ] || { echo 7; exit 0; }
+        n="$(cat "$STATE_DIR/crash_loop")"; echo $((n + 1)) > "$STATE_DIR/crash_loop"; echo "$n" ;;
     esac
     exit 0 ;;
   image)
@@ -199,6 +208,22 @@ class UpdateScriptTests(unittest.TestCase):
         self.assertEqual(versions["digest"], NEW_DIGEST)
         self.assertEqual(versions["previous_digest"], OLD_DIGEST)
         self.assertEqual(versions["tag"], TAG)
+
+    def test_a_slow_start_is_waited_out(self) -> None:
+        """Docker calls a container unhealthy when it's only slow; on an owner's small machine
+        that rolled back a release that was fine a few seconds later."""
+        (self.stub_dir / "healthy_after").write_text("1")
+        r = self.run_script("--start")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.last_update()["status"], "updated")
+
+    def test_a_crash_loop_is_given_up_on_early(self) -> None:
+        self.set_health("starting")
+        (self.stub_dir / "crash_loop").write_text("7")  # restarts from before this run don't count
+        began = time.monotonic()
+        r = self.run_script("--start", OLISAR_HEALTH_TIMEOUT="60")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertLess(time.monotonic() - began, 30)
 
     def test_unhealthy_release_is_rolled_back(self) -> None:
         """The whole point of the health gate: a release that doesn't come up must leave
