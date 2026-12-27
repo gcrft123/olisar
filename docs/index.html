@@ -889,18 +889,23 @@
           <div class="modes" role="radiogroup" aria-label="Where it runs" data-hosting>
             <div class="mode sel" role="radio" aria-checked="true" tabindex="0" data-host="local"><span class="radio"></span><div><b>Local unshared hosting</b></div></div>
             <div class="mode" role="radio" aria-checked="false" tabindex="-1" data-host="tunnel"><span class="radio"></span><div><b>Local shared hosting</b></div></div>
-            <div class="mode" role="radio" aria-checked="false" tabindex="-1" data-host="server"><span class="radio"></span><div><b>Server shared hosting</b></div></div>
+            <div class="mode" role="radio" aria-checked="false" tabindex="-1" data-host="server"><span class="radio"></span><div><b>Cloud server hosting</b></div></div>
+            <div class="mode" role="radio" aria-checked="false" tabindex="-1" data-host="own"><span class="radio"></span><div><b>Your own server</b></div></div>
           </div>
         </div>
       </div>
-      <figcaption class="sr-only">The setup wizard’s three hosting choices. Pick one to read what it involves.</figcaption>
+      <figcaption class="sr-only">The setup wizard’s four hosting choices. Pick one to read what it involves.</figcaption>
     </figure>
 
     <div class="cell txt" data-t="l" style="--c:2;--r:1;--i:2" aria-live="polite" data-k="hosting">
       <a class="cell-link" href="docs.html#hosting" aria-label="Hosting, in the docs" data-host-link><svg class="i" aria-hidden="true"><use href="#i-up-right"/></svg></a>
       <div class="host-panel" data-host-panel="server" hidden>
-        <h3>On a server, 24/7</h3>
-        <p>Set up a free Oracle Cloud VM or purchase cheap hosting from another provider to let Olisar stay on. A Linux machine with Docker works as well.</p>
+        <h3>On a cloud server, 24/7</h3>
+        <p>Run Olisar on a free Oracle Cloud VM or a Linux server from another provider, online even with your computer off.</p>
+      </div>
+      <div class="host-panel" data-host-panel="own" hidden>
+        <h3>On your own server, 24/7</h3>
+        <p>Run Olisar on an always-on Linux, macOS, or Windows computer you own, such as a home server. Linux uses Docker; macOS and Windows run Olisar directly.</p>
       </div>
       <div class="host-panel" data-host-panel="local">
         <h3>On this computer</h3>
@@ -989,13 +994,13 @@
     <div class="cell a" data-e="r" data-t="l r" style="--i:1"><p>Olisar has no subscription. By default it runs on your Gemini key’s free tier, so the cost is a daily limit: once every model in its chain has hit its limit, it stops replying until midnight Pacific. Turning on billing for the key in Google AI Studio lifts the daily limit. Google then charges per use, and the console shows what it costs and can hold it to a monthly budget. Image generation is optional: it uses Gemini once billing is on, or a free Cloudflare key.</p></div>
 
     <div class="cell q" data-e="l" data-t="l r"><h3>Does my computer have to stay on?</h3></div>
-    <div class="cell a" data-e="r" data-t="l r" style="--i:1"><p>Only if that’s where Olisar runs. Closing the window keeps it running in the menu bar or system tray. To keep it online with your computer off, the app can set it up on a free Oracle Cloud server, or on any Linux machine with Docker.</p></div>
+    <div class="cell a" data-e="r" data-t="l r" style="--i:1"><p>Only if that’s where Olisar runs. Closing the window keeps it running in the menu bar or system tray. To keep it online with your computer off, the app can set it up on a free Oracle Cloud server, or on a Linux, macOS, or Windows computer you own.</p></div>
 
     <div class="cell q" data-e="l" data-t="l r"><h3>Can one install run several servers, or several bots?</h3></div>
     <div class="cell a" data-e="r" data-t="l r" style="--i:1"><p>Both. A bot can join as many servers as you add it to, and you set it up for each one. The app can also run several bots at once, each with its own name, keys and data.</p></div>
 
     <div class="cell q" data-e="l" data-t="l r"><h3>Does it run on Linux or an Intel Mac?</h3></div>
-    <div class="cell a" data-e="r" data-t="l r" style="--i:1"><p>There’s no desktop app for either. On Linux you can run Olisar from source, and the desktop app can install it on a Linux server for you.</p></div>
+    <div class="cell a" data-e="r" data-t="l r" style="--i:1"><p>There’s no desktop app for either. On Linux you can run Olisar from source, and the desktop app on another Mac or Windows PC can install Olisar onto a Linux machine or an Intel Mac over SSH.</p></div>
 
     <div class="cell q" data-e="l" data-t="l r"><h3>Can members see what it knows about them?</h3></div>
     <div class="cell a" data-e="r" data-t="l r" style="--i:1"><p>Yes. <code class="tag">/privacy</code> shows them what it keeps, <code class="tag">/forget-me</code> erases them, and the member portal lets them read and delete single facts. Members who opt out are never recorded.</p></div>
@@ -1224,7 +1229,7 @@
     const cards = [...hosting.querySelectorAll('[role="radio"]')]
     const panels = [...document.querySelectorAll('[data-host-panel]')]
     const link = document.querySelector('[data-host-link]')
-    const docs = { local: 'hosting', tunnel: 'remote', server: 'host-server' }
+    const docs = { local: 'hosting', tunnel: 'remote', server: 'host-server', own: 'host-server' }
     const pick = (card, focus) => {
       cards.forEach((c) => {
         const on = c === card

@@ -26,9 +26,9 @@ It runs as the owner's own Discord bot, with their name, avatar and persona, on 
 
 ## Operating Context
 
-- Installed as a desktop app: macOS 13+ on Apple Silicon, or Windows 64-bit. No Linux or Intel Mac desktop build; server hosting runs on Linux.
+- Installed as a desktop app: macOS 13+ on Apple Silicon, or Windows 64-bit. No Linux or Intel Mac desktop build; server hosting runs on a Linux cloud VM or on a Linux, macOS or Windows machine you own.
 - Setup is a wizard: paste a bot token, a client secret and a Gemini key (a free one is enough). It turns on the intents the bot needs, invites the bot, and notices when it joins.
-- Three places to run it, mirroring the wizard: on your computer (online while it's on); on your computer and shared over Tailscale Funnel, so co-admins sign in from anywhere; or 24/7 on a free Oracle Cloud Arm server, which the app installs over SSH with no terminal. Oracle asks for a card to verify identity, its free Arm servers are often out of capacity, and this path needs a Tailscale account.
+- Four places to run it, mirroring the wizard: on your computer (online while it's on); on your computer and shared over Tailscale Funnel, so co-admins sign in from anywhere; 24/7 on a cloud server such as a free Oracle Cloud Arm VM, which the app installs over SSH with no terminal; or 24/7 on a machine you own (Linux, macOS or Windows, such as a home server), installed over SSH. Oracle asks for a card to verify identity, its free Arm servers are often out of capacity, and both server paths need a Tailscale account.
 - One install runs several bots at once, each in its own process with its own data, keys and sign-in.
 - Members reach it by saying its name, @mentioning it, replying to it, DMing it, or `/ask`.
 - Owners change settings in the console, or by asking the bot in Discord behind a PIN; the Activity log records who changed what and keeps the old value.

@@ -57,7 +57,8 @@ Use one name for each thing and keep it.
 | admin | Anyone with **Manage Server** on a server Olisar is in | moderator, mod |
 | member | A person in a Discord server | user (except for Discord's own "user" concepts) |
 | bot | One Discord application that Olisar runs; one install can run several | instance |
-| VM or cloud server | The Linux machine Olisar runs on when hosted on a server | host server, box |
+| cloud server or VM | A Linux virtual machine from a cloud provider, such as Oracle Cloud | host server, box |
+| your own server | A Linux, macOS or Windows machine you own that Olisar is installed on over SSH, such as a home server | box, self-hosted node |
 | knowledge base | Pages and files Olisar can look things up in | KB, docs store |
 | extension | An optional package of features | plugin, add-on, mod |
 

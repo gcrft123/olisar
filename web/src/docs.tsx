@@ -28,7 +28,7 @@ You set it up and control it from the *console*, a web app that comes with Olisa
 
 ## How Olisar runs
 
-One person, the *operator*, installs the Olisar desktop app on a Mac or Windows PC and connects it to a Discord application they create. The app runs the bot either on that computer or on a Linux cloud server (a VM), so it can stay online while the computer is off. Whatever Olisar stores stays on the machine that runs it. See [Hosting & your data](#hosting) and [Host on a server](#host-server).
+One person, the *operator*, installs the Olisar desktop app on a Mac or Windows PC and connects it to a Discord application they create. The app runs the bot either on that computer or on a server (a cloud VM or a machine you own), so it can stay online while your computer is off. Whatever Olisar stores stays on the machine that runs it. See [Hosting & your data](#hosting) and [Host on a server](#host-server).
 
 Olisar writes its replies with Google's Gemini models, using the operator's own API key. The free tier is enough to run the bot, and turning on billing for the key lifts its daily limits. Image generation is optional: it uses Gemini when the key has billing on, and Cloudflare Workers AI otherwise. See [API keys](#keys), [Models](#models) and [Usage & rate limits](#usage).
 
@@ -359,20 +359,20 @@ Extensions can add their own slash commands, such as the Star Citizen extension'
     id: 'hosting',
     title: 'Hosting & your data',
     body: `
-Olisar runs on a computer you control, either your own Mac or PC through the desktop app, or a Linux cloud server. Whichever you pick, that machine runs the bot, serves the console and keeps all of its data. There's no Olisar cloud service holding your bot.
+Olisar runs on a computer you control: the Mac or PC running the desktop app, a Linux cloud server, or a machine you own. Whichever you pick, that machine runs the bot, serves the console and keeps all of its data. There's no Olisar cloud service holding your bot.
 
 ## Where Olisar runs
 
-You pick one of three ways in the first step of the [setup wizard](#wizard). Each bot on an install makes its own choice.
+You pick one of four ways in the first step of the [setup wizard](#wizard). Each bot on an install makes its own choice.
 
-| | On this computer | Shared over Tailscale | On a cloud server |
-| --- | --- | --- | --- |
-| Wizard option | **Local unshared hosting** | **Local shared hosting** | **Server shared hosting** |
-| Where the bot runs | This computer | This computer | A Linux VM |
-| Online while this computer is off or asleep | No | No | Yes |
-| Where admins open the console | Only on this computer | Anywhere, at a \`…ts.net\` web link | Anywhere, at the server's \`…ts.net\` web link |
-| What you need besides the app | Nothing | A free Tailscale account | A Linux VM (free on Oracle Cloud) and a free Tailscale account |
-| [Member portal](#member-portal) and **Report this** links | Not available | Available | Available |
+| | On this computer | Shared over Tailscale | On a cloud server | On your own server |
+| --- | --- | --- | --- | --- |
+| Wizard option | **Local unshared hosting** | **Local shared hosting** | **Cloud server hosting** | **Your own server** |
+| Where the bot runs | This computer | This computer | A Linux cloud VM | A Linux, macOS or Windows machine you own |
+| Online while this computer is off or asleep | No | No | Yes | Yes, while that machine stays on |
+| Where admins open the console | Only on this computer | Anywhere, at a \`…ts.net\` web link | Anywhere, at the server's \`…ts.net\` web link | Anywhere, at the server's \`…ts.net\` web link |
+| What you need besides the app | Nothing | A free Tailscale account | A Linux VM (free on Oracle Cloud) and a free Tailscale account | An always-on machine reachable over SSH and a free Tailscale account |
+| [Member portal](#member-portal) and **Report this** links | Not available | Available | Available | Available |
 
 You can change your mind later. Turn the web link on or off for a bot on this computer under **Settings > Remote access** (see [Remote access](#remote)), and move a bot between this computer and a server with **Move / change hosting** under **Settings > Bots** (see [Host on a server](#host-server)).
 
@@ -390,19 +390,21 @@ On a Mac, Olisar lives in the menu bar; on Windows, in the system tray. Closing 
 | **Install update & restart**, **Download update** or **Check for Updates…** | Installs or downloads a newer version, or checks for one. See [Console settings](#settings). |
 | **Quit Olisar** | Stops every bot on this computer and closes the app |
 
-Bots on this computer are online only while Olisar is running and the computer is awake. Olisar doesn't keep the computer awake and doesn't open itself at login, so set the computer not to sleep and open Olisar again after a restart. Bots hosted on a cloud server don't depend on this computer at all.
+Bots on this computer are online only while Olisar is running and the computer is awake. Olisar doesn't keep the computer awake and doesn't open itself at login, so set the computer not to sleep and open Olisar again after a restart. Bots hosted on a server don't depend on this computer at all.
 
 To hide the icon, turn off **Show in the menu bar** under **Settings > Desktop app**. Opening Olisar again brings the window back.
 
 ## Where your data lives
 
-Everything a bot knows lives in its database: its Discord token and API keys, every server's settings, memory, member profiles, the search index and the knowledge base. Uploaded knowledge-base files sit next to it.
+Everything a bot knows is stored in its database: its Discord token and API keys, every server's settings, memory, member profiles, the search index and the knowledge base. Uploaded knowledge-base files sit next to it.
 
 | Where Olisar runs | Data folder |
 | --- | --- |
 | Desktop app on macOS | \`~/Library/Application Support/Olisar\` |
 | Desktop app on Windows | \`%APPDATA%\\Olisar\` |
-| Cloud server | A Docker volume on the VM, one per bot. The bot's credentials are in the \`.env\` file in its folder, \`~/olisar\` for the first bot. |
+| Linux server (cloud or your own) | A Docker volume on the server, one per bot. The bot's credentials are in the \`.env\` file in its folder, \`~/olisar\` for the first bot. |
+| macOS own server | \`~/olisar/data\` (or \`~/olisar-<id>/data\` for further bots). Credentials are in \`.env\` and logs are in \`logs\` inside the bot's folder. |
+| Windows own server | \`%USERPROFILE%\\olisar\\data\` (or \`%USERPROFILE%\\olisar-<id>\\data\` for further bots). Credentials are in \`.env\` and logs are in \`logs\` inside the bot's folder. |
 
 In the desktop app's folder, the first bot's database is \`olisar.db\`, and each bot you add gets a folder of its own under \`profiles\`. Before a new version changes a database, Olisar copies it to \`olisar.db.pre-<version>\` beside it and keeps the two most recent copies. Moving a bot leaves its old copy behind as a backup too.
 
@@ -420,7 +422,7 @@ The *operator* is the person who runs Olisar, recognized by owning the bot's Dis
 
 | | Operator | Admin |
 | --- | --- | --- |
-| Who | The owner of the bot's Discord application, or a member of its Developer Portal team (except read-only members). On a cloud server, also any Discord user ID listed in \`ADMIN_ALLOWLIST\` in its \`.env\` file. | Anyone with **Manage Server** on a server Olisar is in, once the operator has [approved](#servers) that server |
+| Who | The owner of the bot's Discord application, or a member of its Developer Portal team (except read-only members). On a server, also any Discord user ID listed in \`ADMIN_ALLOWLIST\` in its \`.env\` file. | Anyone with **Manage Server** on a server Olisar is in, once the operator has [approved](#servers) that server |
 | Servers they see | Every server the bot is in | Only the servers where they have **Manage Server** |
 | Only they can | Approve new servers, use the [API keys](tab:keys) tab, power the bot off and on from the sidebar drawer, set the [tool PIN](#settings), read **Logs** and **Activity**, change the update channel, and write or import [extensions](#extensions) | |
 
@@ -432,41 +434,87 @@ Olisar checks this again while you work. Losing **Manage Server** in Discord rem
 
 On the computer running the desktop app, open the window and press **Continue with Discord**. Your browser opens on Discord's sign-in page; finish there, then come back to the app.
 
-From anywhere else, open the bot's web link, either from [remote access](#remote) or from a [cloud server](#host-server), and press **Continue with Discord**. An account that isn't the operator or an admin sees **Access denied**, unless the [member portal](#member-portal) is open on one of its servers, in which case it lands there instead.
+From anywhere else, open the bot's web link, either from [remote access](#remote) or from a [server](#host-server), and press **Continue with Discord**. An account that isn't the operator or an admin sees **Access denied**, unless the [member portal](#member-portal) is open on one of its servers, in which case it lands there instead.
 `,
   },
   {
     id: 'host-server',
     title: 'Host on a server',
     body: `
-Hosting a bot on a cloud server keeps it online around the clock, whether your computer is on or not. The server runs the same Olisar as the desktop app, and its console gets a public \`https://…ts.net\` address that you and your admins sign in to with Discord.
+Hosting a bot on a server keeps it online around the clock, even when your computer is off. You can run Olisar on a cloud server (a Linux VM from a provider such as Oracle Cloud) or on a machine you own, such as a home server or another computer that stays on. The server runs the same Olisar as the desktop app, and its console gets a public \`https://…ts.net\` address that you and your admins sign in to with Discord.
 
-The easiest way is to let the desktop app install Olisar on the server for you over SSH. You can also set it up from a terminal on the server, without the desktop app.
+The desktop app installs and manages Olisar over SSH. On Linux, you can also set it up from a terminal on the server without the desktop app.
 
 ## Requirements
 
-- A Linux VM with a public IP address that you can reach over SSH. Olisar runs on both x86-64 and Arm. [Oracle Cloud's Always Free](https://www.oracle.com/cloud/free/) Arm VM costs nothing, and the steps are below.
-- For setup from the desktop app, a login user called \`ubuntu\` that can use \`sudo\` without a password. Ubuntu images on Oracle Cloud and AWS come with one. We recommend Ubuntu.
+Every server needs these accounts and keys:
+
 - Your Discord application's bot token and client secret. See [Create your Discord application](#discord-app).
 - A Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey). A server can't start without one.
-- A free [Tailscale account](https://login.tailscale.com/start) and a reusable auth key from [Settings > Keys](https://login.tailscale.com/admin/settings/keys). This gives the server's console its address, with no domain and no open ports. The first time, Tailscale may ask you to turn on Funnel for your tailnet; see [Remote access](#remote).
+- A free [Tailscale account](https://login.tailscale.com/start) and a reusable auth key from [Settings > Keys](https://login.tailscale.com/admin/settings/keys). Tailscale gives the console its \`https://…ts.net\` address, with no domain, public IP or open router ports needed. The first time, Tailscale may ask you to turn on Funnel for your tailnet; see [Remote access](#remote).
 
-## Set it up from the desktop app
+The machine itself depends on where you host:
 
-1. In the [setup wizard](#wizard), pick **Server shared hosting** and go through the steps. For another bot on an install that already has one, add it first under **Settings > Bots** (see [Running multiple bots](#bots)).
-2. On the **Deploy** step, copy the **SSH public key** it shows. The matching private key never leaves your computer.
-3. Create the VM and give it that key, following the Oracle Cloud steps below or the notes on other providers.
-4. Paste the VM's public IP into **VM public IP address**.
-5. Paste your Tailscale auth key into **Tailscale auth key**.
-6. Press **Deploy to server** and keep the window open. Olisar installs Docker on the VM if it isn't there, writes the bot's configuration, and starts the newest release on your [update channel](#settings). This takes a few minutes.
-7. When the deploy finishes, the window becomes the server panel. It shows a **Redirect URL**: add it under **Redirects** on your application's **OAuth2** page in the [Discord Developer Portal](https://discord.com/developers/applications) and press **Save Changes**. The panel ticks it off once Discord lists it.
+| Server kind | Requirements |
+| --- | --- |
+| Cloud server | A 64-bit Linux VM (Intel, AMD or Arm) with a public IP reachable over SSH, and a login user (usually \`ubuntu\`) that can run \`sudo\` without a password. [Oracle Cloud's Always Free](https://www.oracle.com/cloud/free/) Arm VM costs nothing. |
+| Your own server (Linux) | A 64-bit Intel, AMD or Arm machine that stays on, reachable over SSH from the computer running the desktop app, with \`bash\`, at least 2 GB free where Docker stores its data (1 GB if another Olisar bot already runs there), and an account that can use Docker or \`sudo\`. 32-bit systems (including 32-bit Raspberry Pi OS) and Podman posing as \`docker\` (\`podman-docker\`) aren't supported. |
+| Your own server (macOS) | macOS 13 or later (Apple silicon or Intel), **Remote Login** turned on under **System Settings > General > Sharing**, at least 2 GB free (1 GB if an Olisar bot already runs there), and an administrator account's password once, the first time a bot is put in that account. Later bots and updates in that account don't need it. Doesn't use Docker. |
+| Your own server (Windows) | 64-bit Windows 10 version 1809 or later, or Windows Server 2019 or later (Windows 11 on Arm), the **OpenSSH Server** optional feature installed and running, at least 2 GB free (1 GB if an Olisar bot already runs there), and an administrator account the first time. Doesn't use Docker or WSL. |
+
+## Host on your own server
+
+1. In the [setup wizard](#wizard), choose **Your own server** and go through the steps. For another bot on an install that already has one, add it first under **Settings > Bots** (see [Running multiple bots](#bots)).
+2. On a Mac or Windows PC, turn on SSH first (the deploy step includes a short reminder under **On a Mac or Windows PC, turn on SSH first**).
+3. Enter the server's **Address**, **User** and **Port** (default \`22\`). You can also paste \`user@host:port\` or \`ssh://user@host:port\` into **Address**, and Olisar splits it across the three fields.
+4. Under **How Olisar signs in**, choose **Password** and enter the account's password (used once to add Olisar's SSH key and set up the server, and not saved), or choose **SSH key**, pick **Mac or Linux** or **Windows** under **Server's system**, and run the shown command in a terminal on this computer (or press **Copy only the key** and add it yourself).
+5. Press **Check connection** to verify SSH access, inspect the machine and see what Olisar will change.
+6. Paste your Tailscale auth key into **Tailscale auth key** and press **Deploy to server**. Keep the window open while Olisar installs and starts the newest release on your [update channel](#settings); a bot gets up to 7 minutes to start before a deploy counts as failed.
+7. When the deploy finishes, the window becomes the server panel. Add the **Redirect URL** it shows under **Redirects** on your application's **OAuth2** page in the [Discord Developer Portal](https://discord.com/developers/applications) and press **Save Changes**. The panel ticks it off once Discord lists it.
 8. Press **Open console** and sign in with Discord.
 
-If the deploy fails, the step shows the error and the install log, with a button to send both to the Olisar team.
+### Server address and local network access
 
-You don't need to keep the desktop app open afterwards: the bot runs on the server either way. Open the app now and then, because that's when it updates the server (see Updates below).
+**Address** accepts a LAN IP (such as \`192.168.1.20\`), a \`.local\` name, a domain name, or a Tailscale address (\`100.x.y.z\` or \`*.ts.net\`).
 
-## Create a free VM on Oracle Cloud
+A LAN IP or \`.local\` name only works while the computer running the desktop app is on the same network. Away from that network, the server panel shows **Unreachable** while the bot keeps running on the server. Using the server's Tailscale address keeps the panel connected from any network.
+
+On macOS, the first time Olisar connects to a LAN address, macOS asks whether Olisar may find devices on local networks. Allow it. If you declined, turn Olisar on under **System Settings > Privacy & Security > Local Network**.
+
+### Check connection and what Olisar changes
+
+Pressing **Check connection** signs in over SSH and reports **Connected** with the server's OS, architecture, Docker version (on Linux) and free space, plus a line stating what deploying will change on the machine. On a laptop it also notes that closing the lid still puts the machine to sleep, and on a Mac with FileVault on it notes that the bot waits for someone to unlock the Mac after a restart. If you entered a password and Olisar's SSH key isn't on the server yet, checking adds the key so later checks and deploys don't ask for the password again. Nothing else changes until you press **Deploy to server**.
+
+On Linux, deploying makes these changes:
+
+- Adds Olisar's SSH public key (comment \`olisar-app\`) to \`~/.ssh/authorized_keys\`.
+- Installs Docker with Docker's official script (\`https://get.docker.com\`) if Docker is absent, installs the Docker Compose plugin if it's missing, and enables and starts the Docker service. On Linux distributions the script doesn't support, Olisar stops and tells you to install Docker yourself, showing the command when it knows your package manager.
+- Adds the login account to the \`docker\` group only when the account can't already run Docker and \`sudo\` asks for a password (or isn't installed). When passwordless \`sudo\` works, Olisar uses \`sudo\` instead. Membership in the \`docker\` group gives that account root-level control of the server, and Olisar notes this before deploying.
+- Stores all bot files in \`~/olisar\` (or \`~/olisar-<id>\` if another bot or an unrelated \`~/olisar\` folder already exists) and keeps its data in a Docker volume. Other containers, images and volumes on the machine aren't touched.
+
+To set up a Linux server without giving Olisar your \`sudo\` password, choose **SSH key** under **How Olisar signs in**, run the shown command to add the key, and press **Check connection**. Olisar shows the exact setup command under **Or run on the server**; run it on the server yourself, then press **Check connection** again.
+
+On macOS and Windows, deploying runs Olisar directly without Docker or WSL and makes these changes:
+
+- Adds Olisar's SSH public key (comment \`olisar-app\`). On macOS it goes into \`~/.ssh/authorized_keys\`. On Windows it goes into \`C:\\ProgramData\\ssh\\administrators_authorized_keys\` for an administrator account (Windows reads one file for every administrator, so the key works for each administrator account on that PC) or \`%USERPROFILE%\\.ssh\\authorized_keys\` otherwise.
+- Downloads Olisar's release from GitHub into the bot's folder (\`~/olisar\` on macOS, \`%USERPROFILE%\\olisar\` on Windows, or \`olisar-<id>\` for further bots), keeping the current release and the one before it. Data stays in \`data\`, credentials in \`.env\`, and logs in \`logs\` inside that folder.
+- Adds one startup service per account that starts every Olisar bot in that account when the computer starts, before anyone signs in, and restarts a bot that quits. On macOS it installs \`/Library/LaunchDaemons/com.olisar.server.<user>.plist\`, which runs \`~/.olisar-server/supervise.sh\` (macOS may list it under **System Settings > General > Login Items & Extensions**; leave it on). On Windows it creates a scheduled task named \`Olisar server (<user>)\`, which runs \`%USERPROFILE%\\.olisar-server\\supervise.ps1\`. The bot itself runs as that account without administrator rights.
+- Keeps the computer from going to sleep while a bot is on. Closing a laptop's lid still puts it to sleep, and the bot stops until it's opened. With FileVault on, a Mac that restarts waits for someone to unlock it, and the bot starts after that.
+- Opens no ports. The console listens on that computer only and is reached through Tailscale.
+
+## Host on a cloud server
+
+1. In the [setup wizard](#wizard), choose **Cloud server hosting** and go through the steps. For another bot on an install that already has one, add it first under **Settings > Bots** (see [Running multiple bots](#bots)).
+2. On the deploy step, copy the SSH public key it shows. The matching private key never leaves your computer.
+3. Create the VM and give it that key, following the Oracle Cloud steps below or another provider's SSH keys box.
+4. Paste the VM's public IP into **VM public IP address**. If the VM uses a user other than \`ubuntu\` or a port other than \`22\`, open **User and port** to change them.
+5. Paste your Tailscale auth key into **Tailscale auth key** and press **Deploy to server**. Keep the window open for a few minutes while Olisar installs Docker if needed, writes the bot's configuration, and starts the newest release on your [update channel](#settings).
+6. When the deploy finishes, the window becomes the server panel. Add the **Redirect URL** it shows under **Redirects** on your application's **OAuth2** page in the [Discord Developer Portal](https://discord.com/developers/applications) and press **Save Changes**. The panel ticks it off once Discord lists it.
+7. Press **Open console** and sign in with Discord.
+
+If a deploy fails, the step shows the error and the install log, with a button to send both to the Olisar team.
+
+### Create a free VM on Oracle Cloud
 
 Oracle Cloud's Always Free tier includes an Arm VM (the \`VM.Standard.A1.Flex\` shape) that runs Olisar at no cost. Signing up asks for two things worth knowing first:
 
@@ -479,7 +527,7 @@ Then create the VM:
 2. Open the navigation menu, go to **Compute > Instances**, and press **Create instance**.
 3. Under **Image and shape**, change the image to **Canonical Ubuntu** and the shape to **VM.Standard.A1.Flex** (under **Ampere**). Keep 1 OCPU and 6 GB of memory, which stays inside the Always Free allowance.
 4. Under **Networking**, keep a public subnet and set **Assign a public IPv4 address** to **Yes**.
-5. Under **Add SSH keys**, choose **Paste public keys** and paste the key from Olisar's **Deploy** step.
+5. Under **Add SSH keys**, choose **Paste public keys** and paste the key from Olisar's deploy step.
 6. Press **Create**.
 7. When the instance is running, copy its **Public IP address** from the instance's details page.
 
@@ -489,13 +537,13 @@ If Oracle says it's out of host capacity, it has no free Arm servers left in tha
 Oracle may reclaim an Always Free instance whose CPU, network and memory use all stay under 20% for 7 days. A quiet bot can look idle by that measure. See Oracle's [Always Free resources](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm) page for the current rules.
 :::
 
-## Use another provider
+### Use another cloud provider
 
-Any provider works if the VM meets the requirements above. Create the VM with the key from the **Deploy** step in the provider's SSH keys box. If the VM already exists, add the key on its own line to \`~/.ssh/authorized_keys\` for the \`ubuntu\` user. Then continue from step 4 of the desktop app steps.
+Any cloud provider works if the VM meets the cloud server requirements above. Paste the key from the deploy step into the provider's SSH keys box when creating the VM, or add it on its own line to \`~/.ssh/authorized_keys\` on an existing VM. If the VM uses a login user other than \`ubuntu\` or a port other than \`22\`, open **User and port** before deploying.
 
 ## The server panel
 
-Once a bot runs on a server, opening it in the desktop app shows its server panel, **Your Olisar server**, instead of the console. It reads the server's state over SSH every 15 seconds.
+Once a bot runs on a server, opening it in the desktop app shows its server panel, **Your Olisar server**, instead of the console. It reads the server's state over SSH every 15 seconds. You don't need to keep the desktop app open: the bot runs on the server either way. Open the app now and then so it can update the server.
 
 | Status | Means |
 | --- | --- |
@@ -505,9 +553,9 @@ Once a bot runs on a server, opening it in the desktop app shows its server pane
 | Powered down | The bot was powered off from its console, but the server is up. Press **Turn on**. |
 | Stopped | The server was stopped. Press **Start server**. |
 | Unhealthy | The server is running but failing its health check. Check **Settings > Logs**. |
-| Unreachable | The app can't reach the VM. It keeps trying; if the VM's IP changed, use **Reconnect**. |
+| Unreachable | The app can't reach the server over SSH. On a LAN address, this can mean your computer is on another network while the bot is still running. The panel keeps trying; if the address changed, use **Reconnect**. |
 
-Below the status are the console's address, the server's IP, the version it runs and its uptime. **Open console** opens the console in your browser, and **Stop server** or **Start server** stops or starts the whole server. The **More** menu holds **Reconnect**.
+Below the status are the console's address, **Server** (the address, with port if it isn't 22), the version it runs and its uptime. **Open console** opens the console in your browser, and **Stop server** or **Start server** stops or starts the bot on the server. The **More** menu holds **Reconnect**.
 
 When the server is running and Discord lists its redirect, the panel shrinks into the top-left corner, and the window fills with what the bot has been doing: who it answered, who joined, what it learned and the sources it read. Select one to read it in full. Anything that needs your attention brings the full panel back, including these.
 
@@ -515,43 +563,43 @@ When the server is running and Discord lists its redirect, the panel shrinks int
 | --- | --- |
 | Discord refuses the bot because an intent is off | Press **Turn on and restart**. If Discord won't let Olisar turn it on itself, the panel links to the switch in the Developer Portal. |
 | Your console can't be reached | Tailscale refused the auth key, most often because it expired or was already used. Paste a new key and press **Use key**. |
-| **Redirect URL** | Discord doesn't list the console's sign-in address yet. Register it as in step 7 above. |
+| **Redirect URL** | Discord doesn't list the console's sign-in address yet. Register it under **OAuth2 > Redirects** in the Developer Portal. |
 
-**Settings** from the panel includes **Logs**, which shows the server's own logs, and **Remote access**, where you can rename the server's Tailscale device to change its address (see [Remote access](#remote)).
+**Settings** from the panel includes **Logs**, which shows the server's logs, and **Remote access**, where you can rename the server's Tailscale device to change its address (see [Remote access](#remote)).
 
-## Set it up from a terminal
+## Set up a Linux server from a terminal
 
-Use this if you don't use the desktop app. Besides the requirements above, you'll need your Discord application's client ID, and your own Discord user ID: in Discord, turn on **Developer Mode** under **Settings > Advanced**, then right-click your name and choose **Copy User ID**.
+Use this if you want to set up a Linux server without the desktop app. Besides the requirements above, you'll need your Discord application's client ID, and your own Discord user ID: in Discord, turn on **Developer Mode** under **Settings > Advanced**, then right-click your name and choose **Copy User ID**.
 
-1. Connect to the VM over SSH.
+1. Connect to the server over SSH.
 2. Run the setup script:
 
 \`\`\`bash
 curl -fsSL https://raw.githubusercontent.com/gcrft123/olisar/main/deploy/bootstrap.sh | bash
 \`\`\`
 
-3. Answer its questions: bot token, client ID, client secret, your Discord user ID, Gemini API key and Tailscale auth key. It installs Docker, starts the newest stable release, and waits for the console's address, which can take about two minutes.
+3. Answer its questions: bot token, client ID, client secret, your Discord user ID, Gemini API key and Tailscale auth key. It installs Docker and Docker Compose if needed, starts the newest stable release, and waits for the console's address, which can take about two minutes.
 4. When it prints the console's address and a Discord OAuth redirect, add the redirect under **Redirects** on your application's **OAuth2** page in the Developer Portal and press **Save Changes**.
 5. Open the address, press **Continue with Discord**, and sign in with the account whose ID you entered.
 6. If the bot isn't in a server yet, the console says **No servers yet**. Press the button to add it to one.
 
-If the script can't read the address, the cause is most often an auth key that's invalid or already used, or Funnel not being on for your tailnet. Run \`sudo docker compose logs -f\` in \`~/olisar\` to see what Tailscale said.
+If \`~/olisar\` already holds something else, set \`OLISAR_DIR\` before \`bash\` (for example, \`curl -fsSL … | OLISAR_DIR="$HOME/olisar-bot" bash\`). If the script can't read the address, the cause is most often an auth key that's invalid or already used, or Funnel not being on for your tailnet. Run \`docker compose logs -f\` in \`~/olisar\` (prefixing with \`sudo\` if your account isn't in the \`docker\` group) to see what Tailscale said.
 
 To manage this server from the desktop app later, connect the app to it as described next.
 
 ## Connect the desktop app to an existing server
 
-Connecting adopts a server that already runs Olisar, without reinstalling anything or changing its persona, memory or settings. Use it after you reinstall the desktop app or switch computers, for a server you set up from a terminal, or when the VM's IP address changes.
+Connecting adopts a server that already runs Olisar, without reinstalling anything or changing its persona, memory or settings. Use it after you reinstall the desktop app or switch computers, for a server you set up from a terminal, or when the server's address changes.
 
-1. On the first step of the setup wizard, press **Connect to existing server**. For a bot that's already set up, use **Reconnect** in the server panel's **More** menu instead.
-2. Enter the **VM public IP address**.
-3. If this app has never connected to the VM, open **Can't connect? Add this app's SSH key to the VM**, add the key shown to the VM's \`~/.ssh/authorized_keys\`, and check **SSH user**.
+1. On the first step of the setup wizard, press **Connect to existing server**. For a bot that's already set up, choose **Reconnect** in the server panel's **More** menu instead.
+2. Enter the server's **Address**, **User** and **Port**.
+3. If this app hasn't connected to the server before, use **How Olisar signs in** (folded away on **Reconnect** until you open it or the server asks for a password) to enter the account's **Password** once or add the app's **SSH key**. You can press **Check connection** to verify access first.
 4. Press **Connect** (or **Reconnect**).
-5. If the server runs more than one bot, choose which one under **Which bot is this?** and press it again.
+5. If the server runs more than one bot, choose which one under **Which bot is this?** and press **Connect** (or **Reconnect**) again.
 
 ## Move a bot to or from a server
 
-To move a bot that's already set up, open **Settings > Bots** and press **Move / change hosting** on its row. Under **Move to**, choose **This computer (local)**, a server another of your bots runs on, or **A new server** (**A different server** for a bot that's already on one) and enter its **Destination VM public IP**. Then press **Move bot** and keep the window open for a few minutes.
+To move a bot that's already set up, open **Settings > Bots** and press **Move / change hosting** on its row. Under **Move to**, choose **This computer**, a server another of your bots runs on, **A cloud server** or **Your own server**. For **A cloud server**, enter **VM public IP address** (and **User and port** if needed). For **Your own server**, fill in **Address**, **User**, **Port** and **How Olisar signs in**. Then press **Move bot** and keep the window open for a few minutes.
 
 The bot's persona, memory, knowledge and uploaded files move with it. The old copy stays where it was as a backup: a bot moved off your computer leaves its old database in the data folder, and a server a bot moved off is stopped but not deleted.
 
@@ -561,35 +609,135 @@ Don't run the same bot on your computer and on a server at once. See [Running mu
 
 ## Several bots on one server
 
-One VM can run all your bots. When you deploy another bot, the **Deploy** step offers the server your other bot runs on, alongside **A new server**. Choose it and there's no VM to create and no SSH key to paste: Olisar lets the new bot into that server itself. The new bot still needs a Tailscale auth key; create a new one, since the first bot's key may have expired or been single-use. **Move / change hosting** offers the same choice.
+One server can run all your bots. When you deploy another bot, the deploy step offers the server your other bot runs on alongside **A new server** (for cloud servers) or **A different server** (for your own server). Choose it and there's nothing to set up and no SSH key to paste: Olisar lets the new bot into that server itself. The new bot still needs its own Tailscale auth key, since the first bot's key may have expired or been single-use. **Move / change hosting** offers the same choice.
 
-Each bot on the VM is its own install, in its own folder (\`~/olisar\` for the first, \`~/olisar-<id>\` for the rest), with its own configuration, data and web address. Stopping, updating or moving one leaves the others alone.
+Each bot on the server is its own install in its own folder (\`~/olisar\` on Linux or macOS, \`%USERPROFILE%\\olisar\` on Windows, and \`olisar-<id>\` for further bots), with its own configuration, data and web address. Stopping, updating or moving one leaves the others alone.
 
 ## Updates
 
 The desktop app keeps each server on the same release as the app. Whenever the app starts on a newer version than a server, which is every launch after the app updates itself, it moves the server onto the newest release on your [update channel](#settings). The server panel says **Updating…**, and so does the drawer at the bottom of the server console's sidebar. The console is unreachable for a short while as the new version starts.
 
-If the new version doesn't pass its health check, the server goes back to the previous one, and the panel says so with a **Report it** link. Your data is kept either way. A stopped server gets the new release but stays stopped, and starts on it the next time you press **Start server**.
+A bot gets up to 7 minutes to pass its health check. If the new version doesn't come up in time, the server goes back to the previous one, and the panel says so with a **Report it** link. Your data is kept either way. A stopped server gets the new release but stays stopped, and starts on it the next time you press **Start server**.
 
 The server follows the app's channel, so on **Beta** it runs the betas too. Switching back to **Stable** never moves it backwards: it stays on its beta until a newer stable release is out.
 
-There's no update button in the panel, and a server's own console can't install updates. Without the desktop app, update from a terminal on the VM, in the bot's folder:
+There's no update button in the panel, and a server's own console can't install updates. Without the desktop app on a Linux server, update from a terminal in the bot's folder:
 
 \`\`\`bash
 cd ~/olisar && ./olisar-update.sh
 \`\`\`
 
-It installs the newest stable release, checks that it comes up healthy, and goes back to the previous release if it doesn't. It never moves the server to an older release. Add \`--tag\` and a release, like \`--tag v2.1.beta-1\`, to install that release instead, and \`--force\` to allow an older one. On a VM with several bots, run it in each bot's folder.
+It installs the newest stable release, checks that it comes up healthy, and goes back to the previous release if it doesn't. It never moves the server to an older release. Add \`--tag\` and a release, like \`--tag v2.1.beta-1\`, to install that release instead, and \`--force\` to allow an older one. On a server with several bots, run it in each bot's folder.
+
+## Remove Olisar from your own server
+
+Move any bot you want to keep to this computer or another server first (see Move a bot to or from a server above). Deleting or resetting a bot under **Settings > Bots** only affects the desktop app; the bot keeps running on the server until you remove it there. On macOS and Windows, removing the startup service removes every Olisar bot in that account. Remove the bot's Tailscale device separately in Tailscale's admin console.
+
+:::warning Removing Olisar deletes the bot's data
+Deleting the Docker volume on Linux (\`--volumes\`) or the bot's folder on macOS and Windows permanently deletes the bot's database, memory, knowledge base and uploaded files. Move the bot first or omit \`--volumes\` on Linux if you want a backup.
+:::
+
+### Linux
+
+Sign in to the server over SSH and run these steps from the bot's folder (\`~/olisar\`, or \`~/olisar-<id>\` for further bots). Prefix \`docker\` with \`sudo\` if the account isn't in the \`docker\` group.
+
+1. Stop and remove the container and its data volume:
+
+\`\`\`bash
+cd ~/olisar && docker compose down --volumes
+\`\`\`
+
+2. Delete the bot's folder:
+
+\`\`\`bash
+rm -rf ~/olisar
+\`\`\`
+
+3. Open \`~/.ssh/authorized_keys\` and remove the line ending in \`olisar-app\`. If you ran several bots on the same server, each bot has its own \`olisar-app\` line.
+4. Optionally, if Olisar added your account to the \`docker\` group and you don't want it there, remove it (replace \`<user>\` with your username):
+
+\`\`\`bash
+sudo gpasswd -d <user> docker
+\`\`\`
+
+### macOS
+
+Open Terminal on the Mac, signed in as the account that runs the bots, and run these steps.
+
+1. Stop and remove the startup service:
+
+\`\`\`bash
+sudo launchctl bootout system/com.olisar.server.$(id -un)
+sudo rm /Library/LaunchDaemons/com.olisar.server.$(id -un).plist
+\`\`\`
+
+2. List the bot folders in that account, then delete the supervisor folder and \`~/olisar\`:
+
+\`\`\`bash
+ls -d ~/olisar ~/olisar-*
+rm -rf ~/.olisar-server ~/olisar
+\`\`\`
+
+3. Delete each \`~/olisar-<id>\` folder listed above, then open \`~/.ssh/authorized_keys\` and remove the line ending in \`olisar-app\` (one per bot if you ran several).
+
+### Windows
+
+Open PowerShell with **Run as administrator**, signed in as the account that runs the bots, and run these steps.
+
+1. Stop and remove the scheduled task, and stop any running Olisar processes from that account:
+
+\`\`\`powershell
+Stop-ScheduledTask -TaskName "Olisar server ($env:USERNAME)"
+Unregister-ScheduledTask -TaskName "Olisar server ($env:USERNAME)" -Confirm:$false
+Get-Process olisar-backend, olisar-funnel -ErrorAction SilentlyContinue | Where-Object Path -like "$env:USERPROFILE\\olisar*" | Stop-Process -Force
+\`\`\`
+
+2. List the bot folders in that account, then delete the supervisor folder and \`%USERPROFILE%\\olisar\`:
+
+\`\`\`powershell
+Get-ChildItem $env:USERPROFILE -Directory -Filter "olisar*"
+Remove-Item -Recurse -Force "$env:USERPROFILE\\.olisar-server", "$env:USERPROFILE\\olisar"
+\`\`\`
+
+3. Delete each \`olisar-<id>\` folder listed above, then remove the line ending in \`olisar-app\` from \`C:\\ProgramData\\ssh\\administrators_authorized_keys\` (for an administrator account) or \`%USERPROFILE%\\.ssh\\authorized_keys\` (otherwise).
 
 ## Troubleshooting
 
-### "Couldn't reach the VM over SSH"
+### "Couldn't reach the server"
 
-Check that the IP address is right and the VM is running. Then check that the VM has this app's SSH key for the \`ubuntu\` user, either from creating the VM or in \`~/.ssh/authorized_keys\`.
+| What you see | Cause | Fix |
+| --- | --- | --- |
+| The name wasn't found | The hostname is misspelled, or a \`.local\` name isn't on this network | Check the spelling, connect to the server's network, or use its IP or Tailscale address |
+| Refused the connection on port | SSH isn't running on the server, or it listens on a different port | Check **Port**, and verify SSH is turned on (**Remote Login** on macOS, **OpenSSH Server** on Windows) |
+| Only works on the machine's own network | Your computer is on a different network, the server is off, or macOS blocked local network access | Check that the server is on and you're on its network. On macOS, allow Olisar under **System Settings > Privacy & Security > Local Network**. Use the server's Tailscale address to reach it from any network |
+| Didn't answer on port | Wrong address, server is off, or a firewall blocks SSH | Check the address, confirm the server is on, and allow SSH on that port in its firewall |
+| Closed the connection before signing in | Something other than SSH is listening on that port | Check **Port** and use the port SSH listens on |
 
-### The VM answered with a different SSH host key
+### The server didn't accept the SSH key or password
 
-Olisar remembers each server's SSH host key from the first connection and refuses to send anything to a server that answers with another one. If you rebuilt or replaced the VM at the same address, open **Settings > Bots**, press **Reset configuration** on the bot, and set it up on the new VM. If you didn't, something may be intercepting the connection.
+| What you see | Cause | Fix |
+| --- | --- | --- |
+| The server didn't accept that password | Wrong **User** or password, or the server blocks password login for \`root\` | Check **User** and the password. For \`root\`, sign in as a regular user with \`sudo\` or switch to **SSH key** |
+| The server doesn't allow signing in with a password | Password authentication is off on the server | Switch **How Olisar signs in** to **SSH key**, run the shown command in a terminal on this computer, and press **Check connection** |
+| Olisar added its SSH key, but the server still doesn't accept it | Public-key login is turned off in SSH, or the home folder is writable by other users | Enable \`PubkeyAuthentication\` in the server's SSH configuration and check that the home folder and \`~/.ssh\` aren't writable by group or others |
+
+### The server answered with a different SSH host key
+
+Olisar remembers each server's SSH host key from the first connection and refuses to send anything to a server that answers with another one.
+
+On a LAN address, this can mean your computer is on a different local network where another machine happens to have that address. Switch back to the server's network, or use the server's Tailscale address instead.
+
+If you rebuilt or replaced the server at the same address, open **Settings > Bots**, press **Reset configuration** on the bot, and set it up again. If you didn't, and you're on the right network, something may be intercepting the connection.
+
+### Docker or \`sudo\` setup failed on Linux
+
+| What you see | Cause | Fix |
+| --- | --- | --- |
+| \`sudo\` asks for a password, the account can't use \`sudo\`, or the machine has no \`sudo\` | Setting up Docker or adding the account to the \`docker\` group needs root | Enter the account's password under **How Olisar signs in**, or run the command shown under **Or run on the server** (or **Run on the server**) as root or from an account with \`sudo\`, then press **Check connection** |
+| The \`docker\` command is Podman | \`podman-docker\` is installed instead of Docker | Run the removal command Olisar shows, then press **Check connection** |
+| Olisar can't install Docker on this distribution | Docker's install script doesn't support this Linux distribution or image-based system | Install Docker yourself (using the command Olisar shows when available), then press **Check connection** |
+| Not enough free space or 32-bit system | A Linux server needs 64-bit Intel, AMD or Arm (not 32-bit Raspberry Pi OS) and at least 2 GB free where Docker stores its data (1 GB with another Olisar bot already installed) | Free up disk space, or use a 64-bit OS |
+| There's no Olisar install on this server for that user | Connecting to an existing server with a different account than the one that deployed it | Check **User** and use the account whose home folder holds \`~/olisar\` |
 `,
   },
   {
@@ -598,7 +746,7 @@ Olisar remembers each server's SSH host key from the first connection and refuse
     body: `
 Remote access gives a bot running on your computer a public web link, so admins can open its console from anywhere and sign in with Discord. It uses Tailscale Funnel, a Tailscale feature that routes traffic from the internet to one device on your private Tailscale network (your *tailnet*). The link is an \`https://<device name>.<tailnet>.ts.net\` address with a valid HTTPS certificate, and you don't need a domain or any open ports on your router.
 
-A bot hosted on a [cloud server](#host-server) always has a web link, set up when you deploy it. This page is about bots running on your own computer.
+A bot hosted on a [server](#host-server) always has a web link, set up when you deploy it. This page is about bots running on your own computer.
 
 ## Requirements
 
@@ -639,7 +787,7 @@ The link is public: anyone who has it can reach the sign-in screen. Getting past
 
 Olisar checks **Manage Server** again on every request, so taking it away in Discord takes effect on the admin's next action. **Settings > Remote access** lists everyone who has signed in to the console, with their role, how many servers they manage, and when they last signed in. See [Hosting & your data](#hosting) for the operator and admin roles.
 
-Some controls only work in the desktop app on the computer running Olisar, and refuse requests that come in over the link: the setup wizard, turning remote access on or off, renaming the device, **Settings > Bots**, and the server panel for cloud-hosted bots. The Tailscale auth key is stored on your computer and only handed to Tailscale; the console never shows it.
+Some controls only work in the desktop app on the computer running Olisar, and refuse requests that come in over the link: the setup wizard, turning remote access on or off, renaming the device, **Settings > Bots**, and the server panel for server-hosted bots. The Tailscale auth key is stored on your computer and only handed to Tailscale; the console never shows it.
 
 ## Turn it off or on
 
@@ -652,7 +800,7 @@ Use the switch in **Settings > Remote access**, or **Disable remote access** and
 3. Confirm. The console moves to the new address, and the old one stops working.
 4. Register the new **Redirect URL** in the Developer Portal, the same way as when you turned it on.
 
-Tell your admins: they sign in again at the new link. For a bot on a cloud server, rename it from the desktop app's server panel, under **Settings > Remote access**.
+Tell your admins: they sign in again at the new link. For a bot on a server, rename it from the desktop app's server panel, under **Settings > Remote access**.
 
 If another device in your tailnet already has the name, Tailscale adds a number (\`support-bot-1\`), and Olisar tells you. If someone renamed the device by hand in Tailscale's admin console, Tailscale keeps that name until **Auto-generate from OS hostname** is turned back on for the device there.
 
@@ -667,7 +815,7 @@ Each bot has its own web link and its own Tailscale device. The first bot's devi
     body: `
 One install of the desktop app can run several bots at the same time. Each bot is a separate Discord application, with its own name, avatar, token, servers, settings and memory. That's different from one bot being in several Discord servers, which [Servers](#servers) covers.
 
-You manage bots from the desktop app on the computer it runs on. A console opened over a [web link](#remote), and the console of a bot hosted on a [cloud server](#host-server), don't show any of the controls on this page.
+You manage bots from the desktop app on the computer it runs on. A console opened over a [web link](#remote), and the console of a bot hosted on a [server](#host-server), don't show any of the controls on this page.
 
 ## How bots run side by side
 
@@ -681,7 +829,7 @@ Every bot on the install is online at once, each in its own process. If one bot 
 | [API keys](#keys) for Gemini, Cloudflare and UEX | The local sign-in address the setup wizard shows |
 | [Tool PIN](#settings) and console sign-ins | |
 | [Web link](#remote) and Tailscale device name | |
-| Where it runs: this computer or a cloud server | |
+| Where it runs: this computer or a server | |
 
 Two bots can use the same Gemini key, but Google's daily limits are counted per Google Cloud project, so they share one allowance. With billing on they share one bill, and each bot's budget counts only what that bot spends. See [Usage & rate limits](#usage).
 
@@ -696,7 +844,7 @@ Each bot needs its own application in the [Discord Developer Portal](https://dis
 On the wizard's sign-in step, register the redirect URL it shows. On this computer it's the same address for every bot. The wizard also suggests a Tailscale device name based on the bot's name, so each bot's web link gets its own address.
 
 :::warning Give each bot its own Discord application
-Don't set up two bots with the same token, and don't run the same bot here and on a cloud server at once. Olisar doesn't check for this, and both copies would connect to Discord at the same time, each with its own memory and settings.
+Don't set up two bots with the same token, and don't run the same bot here and on a server at once. Olisar doesn't check for this, and both copies would connect to Discord at the same time, each with its own memory and settings.
 :::
 
 ## Switch between bots
@@ -719,11 +867,11 @@ When the app starts, it opens on the bot marked **Open on launch**.
 | **Retry** | Takes the place of **Open** for a bot that couldn't start, and starts it again now. |
 | Star (**Open on launch**) | Makes this the bot the app opens on when it starts. A filled star marks the current choice. |
 | Pencil (**Rename**) | Changes the bot's name in Olisar. Its name in Discord stays the same. |
-| **Move / change hosting** | Moves the bot between this computer and a cloud server, or to another server. See [Host on a server](#host-server). Only for a bot that's running and set up. |
+| **Move / change hosting** | Moves the bot between this computer and a server, or to another server. See [Host on a server](#host-server). Only for a bot that's running and set up. |
 | Eraser (**Reset configuration**) | Clears the bot's Discord credentials, API keys, hosting and remote access, and takes it offline, so you can set it up again. Its persona, memory, knowledge and settings stay. |
 | **Delete** | Stops the bot and permanently deletes everything this app stores for it, including its token, settings and memory. |
 
-Reset and Delete both ask you to type the bot's name to confirm, and neither can be undone. You can't delete the bot you're looking at or your only bot. For a bot that runs on a cloud server, Reset and Delete only affect this app: the server keeps running until you stop it there.
+Reset and Delete both ask you to type the bot's name to confirm, and neither can be undone. You can't delete the bot you're looking at or your only bot. For a bot that runs on a server, Reset and Delete only affect this app: the server keeps running until you stop it there.
 
 ## Bot status
 
@@ -735,7 +883,7 @@ The switcher and **Settings > Bots** show where each bot stands. A healthy bot s
 | Connecting… | Started and signing in to Discord |
 | Starting… | Its process is starting up |
 | Not set up | Its setup wizard hasn't been finished |
-| On a server | It runs on a cloud server. Hover its name to see which one. |
+| On a server | It runs on a server. Hover its name to see which one. |
 | Offline | Powered off from the console |
 | Can't connect | Discord refused it, usually because an intent is off or the token was reset. See [Troubleshooting](#troubleshooting). |
 | Couldn't start | Its process failed to start three times in a row |
@@ -777,7 +925,7 @@ Add, open, rename, move, reset and delete the bots this app runs. See [Running m
 
 ## Logs
 
-The bot's recent output, newest line first, for when something isn't behaving. For a bot on a [cloud server](#host-server), the desktop app's server panel shows the server's container logs here. Press **Send with a bug report** to open Feedback with these logs attached.
+The bot's recent output, newest line first, for when something isn't behaving. For a bot on a [server](#host-server), the desktop app's server panel shows the server's logs here. Press **Send with a bug report** to open Feedback with these logs attached.
 
 Logs cover every server the bot is in, which is why only the operator can read them.
 
@@ -803,7 +951,7 @@ After five wrong PINs from one person within an hour, Olisar stops asking for th
 
 ## Remote access
 
-Turn the bot's web link on or off, change its address, and see who has signed in. Turning it on or off and renaming only work in the desktop app on the computer running Olisar. On a bot hosted on a cloud server, the link is always on and is managed from the desktop app's server panel. See [Remote access](#remote).
+Turn the bot's web link on or off, change its address, and see who has signed in. Turning it on or off and renaming only work in the desktop app on the computer running Olisar. On a bot hosted on a server, the link is always on and is managed from the desktop app's server panel. See [Remote access](#remote).
 
 ## Updates
 
@@ -816,7 +964,7 @@ Shows the version you're running and whether a newer one is out. In the desktop 
 | **Stable** | Finished releases, numbered like 2.0 and 2.1 |
 | **Beta** | Early builds of the next release, numbered like 2.1.beta-1, plus each stable release as it ships |
 
-Switching from **Beta** to **Stable** never takes you back to an older version: you stay on your beta until a newer stable release is out. A bot hosted on a cloud server follows the app's channel; see [Host on a server](#host-server).
+Switching from **Beta** to **Stable** never takes you back to an older version: you stay on your beta until a newer stable release is out. A bot hosted on a server follows the app's channel; see [Host on a server](#host-server).
 
 The desktop app also checks for updates shortly after it starts and every six hours after that, and offers them in the menu-bar icon.
 
@@ -842,7 +990,7 @@ Olisar adds the logs when the report is sent, so they don't appear in the form. 
 
 When a reply comes back as the blank fallback ("…my mind just went blank there"), Olisar adds a **Report this** button to the message. Pressing it opens the bot's console in your browser, where you sign in if you haven't, and opens Feedback with the report written: what you asked, where and when, with the bot's logs from that moment attached. Add what you expected and press **Send**.
 
-The button only appears once the bot has a web link, through [remote access](#remote) or a [cloud server](#host-server). Only the person the blank happened to can open the report. An admin lands in the console and a member in the [member portal](#member-portal). Olisar keeps the details of each blank for 7 days, up to five per person, and \`/forget-me\` deletes them.
+The button only appears once the bot has a web link, through [remote access](#remote) or a [server](#host-server). Only the person the blank happened to can open the report. An admin lands in the console and a member in the [member portal](#member-portal). Olisar keeps the details of each blank for 7 days, up to five per person, and \`/forget-me\` deletes them.
 `,
   },
   {
@@ -1269,7 +1417,7 @@ The **Member portal** card at the bottom of the tab turns on a page where member
     body: `
 The member portal is a web page where members of your server sign in with Discord and see what Olisar has stored about them. From there they can delete single remembered facts, choose what Olisar may keep, download everything, or erase it. Each member sees only their own data.
 
-It's off until you turn it on, and you turn it on per server. It also needs remote access: until the console has a public address, through Tailscale Funnel (see [Remote access](#remote)) or because Olisar runs on a cloud server (see [Host on a server](#host-server)), members would have nowhere to open it. Without that, the switch stays disabled and the card links to remote access instead.
+It's off until you turn it on, and you turn it on per server. It also needs remote access: until the console has a public address, through Tailscale Funnel (see [Remote access](#remote)) or because Olisar runs on a server (see [Host on a server](#host-server)), members would have nowhere to open it. Without that, the switch stays disabled and the card links to remote access instead.
 
 ## Open the portal
 
@@ -3162,10 +3310,10 @@ Olisar keeps what it learns about your server in a database on the machine it ru
 
 ## Where it's stored
 
-Each bot has its own database, on the operator's computer or on the VM that hosts it. [Hosting & your data](#hosting) has the folder. There's no Olisar cloud copy. Admins who sign in to the console read and change that database live, but only the operator has the file itself.
+Each bot has its own database, on the operator's computer or on the server that hosts it. [Hosting & your data](#hosting) has the folder. There's no Olisar cloud copy. Admins who sign in to the console read and change that database live, but only the operator has the file itself.
 
 :::warning Backups keep deleted data
-Before each update, Olisar copies the database beside it as \`olisar.db.pre-<version>\` and keeps the last two. Moving a bot between your computer and a VM leaves the old copy behind too. Deleting data with \`/forget-me\`, the member portal or **Clear memory** doesn't reach these copies, so delete them by hand when a deletion has to be complete.
+Before each update, Olisar copies the database beside it as \`olisar.db.pre-<version>\` and keeps the last two. Moving a bot between your computer and a server leaves the old copy behind too. Deleting data with \`/forget-me\`, the member portal or **Clear memory** doesn't reach these copies, so delete them by hand when a deletion has to be complete.
 :::
 
 ## What Olisar stores
@@ -3395,7 +3543,7 @@ After three failed starts in a row, the console says the bot couldn't start and 
 
 ### The server panel says Unreachable
 
-The desktop app can't reach the VM over SSH. Check that the VM is running, then press **Reconnect**. If the VM was set up somewhere else, add this app's SSH key to it from **Can't connect? Add this app's SSH key to the VM**. See [Host on a server](#host-server).
+The desktop app can't reach the server over SSH. On a LAN address, this often means your computer is on another network while the bot is still running on the server; on macOS, also check **System Settings > Privacy & Security > Local Network**. Check that the server is on and reachable, then use **Reconnect** from the panel's **More** menu if its address or sign-in details changed. See [Host on a server](#host-server).
 
 ## Signing in
 
@@ -3436,7 +3584,7 @@ See [Remote access](#remote).
 
 ### Remote access won't turn on
 
-"couldn't join your tailnet" means Tailscale refused the auth key: it's mistyped, expired, revoked or already used. Create a reusable key in Tailscale and try again. An error from Tailscale with a link in it usually means Funnel isn't enabled for your tailnet; follow the link, enable it, and turn remote access on again. For a bot on a VM, the panel says "Tailscale rejected the auth key" and asks for a new one. See [Remote access](#remote).
+"couldn't join your tailnet" means Tailscale refused the auth key: it's mistyped, expired, revoked or already used. Create a reusable key in Tailscale and try again. An error from Tailscale with a link in it usually means Funnel isn't enabled for your tailnet; follow the link, enable it, and turn remote access on again. For a bot on a server, the panel says "Tailscale rejected the auth key" and asks for a new one. See [Remote access](#remote).
 
 ## Installing
 

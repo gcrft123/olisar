@@ -1,6 +1,6 @@
 # Hosting the Olisar backend on a Linux server
 
-Run the same unified backend the desktop app runs (API, Discord bot and console) on an always-on 64-bit Linux machine, so the bot stays online 24/7 with your computer off. This works on a cloud VM, such as an **Oracle Cloud Free Tier** Arm instance (`VM.Standard.A1.Flex`, Ubuntu, `arm64`), or on a 64-bit Linux machine you own, such as a home server. Public console access uses **Tailscale Funnel** (a free `https://…ts.net` address, with no domain, public IP or open router ports).
+Run the same unified backend the desktop app runs (API, Discord bot and console) on an always-on 64-bit Linux machine, so the bot stays online 24/7 with your computer off. This works on a cloud VM, such as an **Oracle Cloud Free Tier** Arm instance (`VM.Standard.A1.Flex`, Ubuntu, `arm64`), or on a 64-bit Linux machine you own, such as a home server. (To host on a Mac or Windows PC you own, use the desktop app's **Your own server** option instead; it runs Olisar directly without Docker or this kit.) Public console access uses **Tailscale Funnel** (a free `https://…ts.net` address, with no domain, public IP or open router ports).
 
 ## Quick start
 
