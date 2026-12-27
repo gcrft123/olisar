@@ -229,7 +229,7 @@ class ChainWalkTests(unittest.IsolatedAsyncioTestCase):
         ), patch("olisar.gemini.client.record_usage", new=AsyncMock()):
             yield client
 
-    async def _walk(self, outcomes: dict[str, object], *, limiter=None, timeout: float | None = None):
+    async def _walk(self, outcomes: dict[str, object], *, limiter=None, timeout: float | None = None, hedge_after: float | None = None):
         """Run the chain. Returns (served_model, attempted_models)."""
         from unittest.mock import MagicMock
 
@@ -238,6 +238,7 @@ class ChainWalkTests(unittest.IsolatedAsyncioTestCase):
             resp = await client._raw_generate(
                 contents=[], config=MagicMock(), model=RANKED_NAMES[0],
                 chain=list(outcomes), thinking_budget=None, timeout=timeout,
+                hedge_after=hedge_after,
             )
         return resp.__served__, attempted
 
@@ -299,6 +300,98 @@ class ChainWalkTests(unittest.IsolatedAsyncioTestCase):
                 )
                 self.assertEqual(served, "gemini-3.6-flash")
                 self.assertEqual(attempted, ["gemini-3.8-flash", "gemini-3.6-flash"])
+
+    async def test_a_model_that_timed_out_isnt_asked_by_the_next_reply(self):
+        """It used to be skipped for 15 seconds, so on most servers the next message waited
+        out the same slow model again."""
+        from unittest.mock import patch
+
+        from olisar.gemini.rate_limiter import RateLimiter
+
+        limiter = RateLimiter()
+        with patch("olisar.gemini.client._LONG_WAIT", 0.05):
+            await self._walk({"stuck": SLOW, "alive": None}, limiter=limiter, timeout=0.05)
+        self.assertGreater(limiter.back_in("stuck"), 60)
+
+    async def test_a_quick_checks_timeout_rests_the_model_only_briefly(self):
+        """Replies use the same models, and 5 seconds is an ordinary wait for one."""
+        from olisar.gemini.rate_limiter import RateLimiter
+
+        limiter = RateLimiter()
+        await self._walk({"stuck": SLOW, "alive": None}, limiter=limiter, timeout=0.05)
+        self.assertTrue(0 < limiter.back_in("stuck") <= 15)
+
+    async def test_a_slow_model_is_overtaken_by_the_next(self):
+        from olisar.gemini.rate_limiter import RateLimiter
+
+        limiter = RateLimiter()
+        served, attempted = await self._walk(
+            {"slow": SLOW, "alive": None, "unneeded": None}, limiter=limiter, hedge_after=0.05,
+        )
+        self.assertEqual(served, "alive")
+        self.assertEqual(attempted, ["slow", "alive"])
+        self.assertGreater(limiter.back_in("slow"), 60)
+
+    async def test_a_slow_model_that_answers_first_is_still_used(self):
+        """And the model asked alongside it, which did nothing wrong, isn't rested."""
+        from olisar.gemini.rate_limiter import RateLimiter
+
+        limiter = RateLimiter()
+        served, attempted = await self._walk(
+            {"slowish": 0.3, "stuck": SLOW}, limiter=limiter, hedge_after=0.2,
+        )
+        self.assertEqual(served, "slowish")
+        self.assertEqual(attempted, ["slowish", "stuck"])
+        self.assertEqual(limiter.state("stuck"), "ok")
+        self.assertEqual(limiter.state("slowish"), "ok")
+
+    async def test_a_slow_model_isnt_raced_against_its_own_alias(self):
+        """gemini-flash-latest is gemini-3.8-flash: asked alongside it, both hung."""
+        served, attempted = await self._walk(
+            {"gemini-3.8-flash": SLOW, "gemini-flash-latest": SLOW, "gemini-3.6-flash": None},
+            hedge_after=0.05,
+        )
+        self.assertEqual(served, "gemini-3.6-flash")
+        self.assertEqual(attempted, ["gemini-3.8-flash", "gemini-3.6-flash"])
+
+    async def test_a_prompt_answer_asks_nobody_else(self):
+        served, attempted = await self._walk({"quick": None, "spare": None}, hedge_after=0.5)
+        self.assertEqual((served, attempted), ("quick", ["quick"]))
+
+    async def test_a_hedge_that_fails_hands_on_to_the_next_model(self):
+        served, attempted = await self._walk(
+            {"slow": SLOW, "busy": _Err(503, "overloaded"), "alive": None}, hedge_after=0.05,
+        )
+        self.assertEqual(served, "alive")
+        self.assertEqual(attempted, ["slow", "busy", "alive"])
+
+    async def test_never_more_than_two_models_at_once(self):
+        with self.assertRaises(TimeoutError):
+            await asyncio.wait_for(self._walk(
+                {"a": SLOW, "b": SLOW, "c": None}, hedge_after=0.05,
+            ), 0.4)
+
+    async def test_the_last_model_in_the_chain_is_waited_for(self):
+        served, _ = await self._walk({"only": 0.15}, hedge_after=0.05)
+        self.assertEqual(served, "only")
+
+    async def test_a_rejection_by_the_second_model_leaves_the_first_to_answer(self):
+        served, _ = await self._walk(
+            {"slow": 0.3, "rejects": _Err(400, "Role 'tool' is not supported.")},
+            hedge_after=0.05,
+        )
+        self.assertEqual(served, "slow")
+
+    async def test_a_wrong_request_still_raises_when_neither_answers(self):
+        with self.assertRaises(_Err) as raised:
+            await self._walk(
+                {
+                    "slow": SLOW, "rejects": _Err(400, "Role 'tool' is not supported."),
+                    "never asked": None,
+                },
+                hedge_after=0.05, timeout=0.3,
+            )
+        self.assertEqual(raised.exception.code, 400)
 
     async def test_a_reply_moves_on_from_a_model_that_doesnt_answer_in_time(self):
         """2026-11-09: Gemini 3.8 Flash took up to 6.5 minutes on each DM reply while 3.6

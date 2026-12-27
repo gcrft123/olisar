@@ -1374,7 +1374,7 @@ The chain, best model first:
 | `gemini-3.1-flash-lite` | Gemini 3.1 Flash-Lite | 15 | 4,000 | 500 |
 | `gemini-2.5-flash-lite` | Gemini 2.5 Flash-Lite | 15 | 4,000 | 1,000 |
 
-The per-minute cap is Olisar's own, set to stay near Google's limits for the key: the free tier's, or Google's Tier 1 limits once billing is on. When a model reaches it, Olisar moves to the next model instead of waiting. Memory search's model has a cap of its own, 100 a minute and 1,000 a day on a free key, and 3,000 a minute with billing on. Google counts every message or passage Olisar indexes as one request, so indexing 50 messages at once uses 50 of them.
+The per-minute cap is Olisar's own, set to stay near Google's limits for the key: the free tier's, or Google's Tier 1 limits once billing is on. When a model reaches it, Olisar moves to the next model instead of waiting. Memory search's model has a cap of its own, 100 a minute and 1,000 a day on a free key, and 3,000 a minute with billing on. Google counts every message or passage Olisar indexes as one request, so indexing 45 messages at once uses 45 of them. On a free key, indexing leaves 10 of the 100 requests a minute for replies. When memory search's model is busy or slow, a reply waits about a second for a slot and up to 5 seconds for Google's answer, then goes ahead without searching memory by meaning, so it can miss an older message or a knowledge base passage that time.
 
 Google doesn't publish free-tier daily limits, so these are the ones it named when it turned a free key away in October 2026: 20 requests a day on each Flash model and 500 on each Flash-Lite model, and 15 a minute on Flash-Lite. The two Gemini 2.5 models couldn't be checked, because Google only serves them to projects that used them before; 2.5 Flash is listed at the current Flash models' 20, and 2.5 Flash-Lite at its last published figure. Google sets the real limits for each project, and once it turns a model away for the day, [Usage](#usage--rate-limits) shows Google's figure instead. With billing on, Google's daily limits are far higher than these.
 
@@ -1429,8 +1429,9 @@ The [test chat](#persona) shows the tier and model under each reply.
 | What happened | What Olisar does |
 | --- | --- |
 | Olisar has sent the model its per-minute cap | Uses the next model until a slot frees up |
-| Google turned a request away for the minute | Skips the model for 2 minutes |
+| Google turned a request away for the minute | Skips the model for 2 minutes. Memory search's model is skipped for as long as Google asks, between 5 seconds and 2 minutes |
 | Google returned a server error or was overloaded | Skips the model for 15 seconds |
+| A model hasn't answered a reply in 15 seconds, or 30 for Gemini Pro | Asks the next model too and uses the first answer. If the slow model loses, or hasn't answered after a minute, it's skipped for 2 minutes. Both requests count toward their models' limits |
 | Google said the model's daily limit is used up | Skips the model until the limits reset at midnight Pacific time, asking again once an hour in case billing was turned on |
 | Google said the model has been retired | Skips the model for an hour |
 
@@ -2017,7 +2018,7 @@ Olisar looks at images people post to it, describes the images members upload so
 
 When a message that addresses Olisar has images in it, Olisar sees them along with the text and can talk about what's in them: read a screenshot's error, identify a ship, rate a build.
 
-- It looks at up to 3 images per message, each up to 5 MB.
+- It looks at up to 3 images per message, each up to 5 MB. Images over 1 MB are shrunk to 2,048 pixels on the longest side before they're sent to Gemini, and long screenshots less than that so their text stays readable. Smaller and animated images are sent as posted.
 - It sees a GIF as a still of its first frame and knows it's only one frame. GIFs from Discord's GIF picker and Tenor or Giphy links work too.
 - It only sees images in the message that addresses it. If a member replies to someone else's picture with "olisar, what's this?", Olisar gets the file name and at most a short description, not the picture. For a proper look, the image has to be in the same message.
 - `/ask` takes text only, so it can't show Olisar an image.
@@ -3396,7 +3397,7 @@ One row per model, in the order Olisar tries them, with what's left of each mode
 | --- | --- |
 | **Replying** | The first model that can take a request |
 | **Standby** | Further down the chain, waiting its turn |
-| **Back in** 0:48 | Resting after a per-minute limit or a brief error from Google. It comes back on its own |
+| **Back in** 0:48 | Resting after a per-minute limit, a slow answer, or a brief error from Google. It comes back on its own |
 | **Used up** | Out for the day, with the time it ran out. Olisar skips it until the reset |
 | **Not on this key** | Google doesn't serve the model to the key's project, as with the Gemini 2.5 models on a newer project. Olisar skips it and asks again the next day |
 

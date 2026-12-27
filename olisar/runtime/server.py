@@ -419,6 +419,7 @@ async def serve_instance(
     from olisar import runtime_config
     from olisar.config import settings
     from olisar.db import engine
+    from olisar.gemini.client import get_gemini
 
     listen_port = sock.getsockname()[1] if sock is not None else port
     # The browser/Discord reach us over loopback regardless of the bind host, so the
@@ -557,5 +558,7 @@ async def serve_instance(
             stopper.cancel()
         await stop_bot(app)
         await tunnel.stop()
+        with contextlib.suppress(Exception):
+            await get_gemini().aclose()
         with contextlib.suppress(Exception):
             await engine.get_engine().dispose()

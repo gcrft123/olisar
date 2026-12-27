@@ -573,6 +573,20 @@ def _lookup_cap(tool: str, routing: Routing | None) -> int:
 # request apiece with about 23 visible tokens, while 3.6 Flash answered in 2 to 5 seconds.
 # Pro on a deep reply answered in 8 to 14 seconds in testing.
 REPLY_ATTEMPT_TIMEOUT = 60.0
+# How long a reply waits on one model before asking the next as well, and taking whichever
+# answers first. Flash-Lite took 6 seconds at worst when measured on 2026-12-26, and Pro
+# thinks for up to 30 on a deep reply.
+REPLY_HEDGE_AFTER = 15.0
+DEEP_HEDGE_AFTER = 30.0
+
+
+def _patience(routing: Routing | None) -> dict:
+    """How long a reply's next request waits on a slow model."""
+    deep = routing is not None and routing.route.pro
+    return {
+        "timeout": REPLY_ATTEMPT_TIMEOUT,
+        "hedge_after": DEEP_HEDGE_AFTER if deep else REPLY_HEDGE_AFTER,
+    }
 
 
 def _model_args(model: str | None, routing: Routing | None) -> dict:
@@ -634,7 +648,7 @@ async def _complete_truncated(
                 tools=tools,
                 force_text=True,
                 source="conversation",
-                timeout=REPLY_ATTEMPT_TIMEOUT,
+                **_patience(routing),
                 **_model_args(model, routing),
             )
         except Exception:
@@ -671,7 +685,7 @@ async def _force_final_answer(
             tools=tools,
             force_text=True,
             source="conversation",
-            timeout=REPLY_ATTEMPT_TIMEOUT,
+            **_patience(routing),
             **_model_args(model, routing),
         )
         text = _response_text(resp)
@@ -701,7 +715,7 @@ async def _force_final_answer(
                 contents=contents,
                 system_instruction=nudged,
                 source="conversation",
-                timeout=REPLY_ATTEMPT_TIMEOUT,
+                **_patience(routing),
                 **args,
             )
             if result.text:
@@ -743,7 +757,7 @@ async def _run_tool_loop(
             system_instruction=system_instruction,
             tools=tools,
             source="conversation",
-            timeout=REPLY_ATTEMPT_TIMEOUT,
+            **_patience(routing),
             **_model_args(model, routing),
         )
         calls = _function_calls(resp)
