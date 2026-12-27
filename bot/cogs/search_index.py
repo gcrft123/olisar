@@ -15,7 +15,9 @@ marked done and skipped.
 
 from __future__ import annotations
 
+import asyncio
 import logging
+from collections import deque
 
 import discord
 from discord.ext import commands, tasks
@@ -26,58 +28,78 @@ from olisar.context import name_map
 from olisar.db.engine import session_scope
 from olisar.db.models import Guild, GuildChannelInfo, Message, SearchMessage
 from olisar.gemini.vision import describe_images
-from olisar.memory.media import description_marker
-from olisar.memory.writer import dm_index_backlog, record_search_message
+from olisar.memory.media import store_image_description
+from olisar.memory.writer import Indexable, dm_index_backlog, record_search_messages
 from olisar.peers import is_member_author
 
 log = logging.getLogger("olisar.search_index")
 
-# Tuned so the per-channel indexed count on the dashboard updates often (every tick =
-# TICK_SECONDS) without the worker doing any more work per minute. The throughput, the
-# Discord history request rate, and the caption rate are all the SAME as the old
-# 3-pages-per-120s pacing — just spread into smaller, more frequent steps:
-#   pages/min  = PAGES_PER_TICK * CHANNELS_PER_TICK * (60 / TICK_SECONDS)  (unchanged)
-TICK_SECONDS = 40       # was 120 — a third, with a third of the work per tick
+# Each tick walks CHANNELS_PER_TICK channels at once, PAGES_PER_TICK pages back in each:
+#   pages/min = PAGES_PER_TICK * CHANNELS_PER_TICK * (60 / TICK_SECONDS) = 60
+# olisar/replay/preflight.py estimates how long a backfill has left from the same numbers.
+TICK_SECONDS = 40
 PAGE = 100              # messages per history request (max Discord allows; keeps calls efficient)
-PAGES_PER_TICK = 1      # history pages per channel per tick (was 3)
+PAGES_PER_TICK = 10     # history pages per channel per tick
 CHANNELS_PER_TICK = 4   # channels advanced per tick
-CAPTIONS_PER_TICK = 2   # historical images described per tick: 3 a minute while a backfill has images left
+# Seconds between one channel's history requests. Discord limits those per channel, and
+# discord.py makes everything else that reads the channel wait once they're used up.
+PAGE_GAP = 1.5
+CAPTIONS_PER_TICK = 2   # historical images described per tick: 3 a minute while there are images left
+# Posts with images put aside for describing, per tick and in all. Describing them is far
+# slower than reading history, so it goes on after a server's text is all searchable.
+IMAGES_PER_TICK = 20
+IMAGES_WAITING = 5_000
 ARCHIVE_LIMIT = 100     # archived threads/posts discovered per parent channel
-DM_INDEX_PER_TICK = 150 # DM messages copied from the message table into the index per tick
+DM_INDEX_PER_TICK = 2_000 # DM messages copied from the message table into the index per tick
 
 
 class SearchIndex(commands.Cog):
     def __init__(self, bot: commands.Bot) -> None:
         self.bot = bot
+        # (channel id, message id) of historical posts whose images are still to describe.
+        self._images: deque[tuple[int, int]] = deque()
         self.tick.start()
 
     def cog_unload(self) -> None:
         self.tick.cancel()
 
-    async def _set_progress(
-        self, channel_id: int, *, oldest: int | None, done: bool
-    ) -> None:
+    async def _finish(self, channel_id: int) -> None:
+        """Mark a channel done without reading it: it's gone, unreadable, or holds no
+        messages of its own."""
         async with session_scope() as session:
             row = await session.get(GuildChannelInfo, channel_id)
-            if row is None:
-                return
-            if oldest is not None:
-                row.last_indexed_message_id = oldest
-            if done:
+            if row is not None:
                 row.backfill_done = True
 
-    async def _prepare_content(self, message: discord.Message, budget: list[int]) -> str:
-        """Searchable text for a historical message: embed-aware, plus a one-time
-        image description while this tick's caption budget lasts (best-effort)."""
-        content = message_text(message)
-        if budget[0] <= 0 or not is_member_author(message.author) or not image_attachments(message):
-            return content
-        images = await download_images(message)
-        caption = await describe_images(images) if images else ""
-        if caption:
-            content = (content + description_marker(caption)).strip()
-            budget[0] -= 1
-        return content
+    async def _describe_waiting(self) -> None:
+        """Describe a few of the historical images the backfill came across and add the
+        descriptions to their messages' searchable text (best-effort). The post is fetched
+        again: its image links expire, and it may have been deleted since."""
+        described = 0
+        for _ in range(min(len(self._images), CAPTIONS_PER_TICK * 2)):
+            channel_id, message_id = self._images.popleft()
+            try:
+                async with session_scope() as session:
+                    kept = await session.scalar(
+                        select(SearchMessage.id).where(SearchMessage.message_id == message_id)
+                    )
+                if kept is None:
+                    continue  # deleted, or its author asked to be forgotten
+                message = await self.bot.get_partial_messageable(channel_id).fetch_message(message_id)
+                images = await download_images(message)
+                caption = await describe_images(images) if images else ""
+                if not caption:
+                    continue
+                async with session_scope() as session:
+                    await store_image_description(session, message_id=message_id, caption=caption)
+            except (discord.NotFound, discord.Forbidden):
+                continue
+            except Exception:
+                log.exception("couldn't describe the images in message %s", message_id)
+                continue
+            described += 1
+            if described >= CAPTIONS_PER_TICK:
+                return
 
     async def _resolve(
         self, guild: discord.Guild, channel_id: int
@@ -130,69 +152,85 @@ class SearchIndex(commands.Cog):
     async def _backfill_channel(
         self, guild: discord.Guild, channel_id: int, last_id: int | None, budget: list[int]
     ) -> int:
+        """Index the next pages of a channel's history. ``budget`` is how many more posts with
+        images this tick may put aside for describing."""
         channel = await self._resolve(guild, channel_id)
-        if channel is None:
-            await self._set_progress(channel_id, oldest=None, done=True)
-            return 0
         # Forums hold no messages of their own — roster their posts (threads) instead.
         if isinstance(channel, discord.ForumChannel):
             await self._discover_threads(guild, channel)
-            await self._set_progress(channel_id, oldest=None, done=True)
-            return 0
         if not isinstance(channel, (discord.TextChannel, discord.Thread)):
-            await self._set_progress(channel_id, oldest=None, done=True)
+            await self._finish(channel_id)
             return 0
         # Discover a text channel's threads once, at the start of its backfill.
         if isinstance(channel, discord.TextChannel) and last_id is None:
             await self._discover_threads(guild, channel)
 
-        before = discord.Object(id=last_id) if last_id else None
-        oldest = last_id
+        cursor = last_id
         total = 0
         added = 0  # exact number of messages indexed this pass (new rows written)
+        done = False
         try:
-            for _ in range(PAGES_PER_TICK):
+            for n in range(PAGES_PER_TICK):
+                if n:
+                    await asyncio.sleep(PAGE_GAP)
+                before = discord.Object(id=cursor) if cursor else None
                 batch = [m async for m in channel.history(limit=PAGE, before=before)]
-                if not batch:
-                    await self._set_progress(channel_id, oldest=oldest, done=True)
-                    await self._log_progress(channel_id, channel.name, added, done=True)
+                done = len(batch) < PAGE  # reached the start of the channel
+                new = await self._store_page(guild, channel, cursor, batch, done)
+                if new is None:
                     return total
-                # Advance the cursor over the whole page (incl. our own messages) so
-                # paging always progresses. Caption outside the DB transaction.
-                page_min = min(m.id for m in batch)
-                oldest = page_min if oldest is None else min(oldest, page_min)
-                prepared: list[tuple[discord.Message, str]] = []
-                for m in batch:
-                    if self.bot.user and m.author.id == self.bot.user.id:
-                        continue  # never index our own messages
-                    prepared.append((m, await self._prepare_content(m, budget)))
-                async with session_scope() as session:
-                    for m, content in prepared:
-                        if await record_search_message(
-                            session,
-                            guild_id=guild.id,
-                            channel_id=channel.id,
-                            channel_name=channel.name,
-                            message_id=m.id,
-                            author_id=m.author.id,
-                            author_name=m.author.display_name,
-                            content=content,
-                        ):
-                            added += 1
+                if batch:
+                    # Over the whole page (incl. our own messages) so paging always progresses.
+                    cursor = min(m.id for m in batch)
+                added += len(new)
                 total += len(batch)
-                before = discord.Object(id=oldest)
-                if len(batch) < PAGE:  # reached the start of the channel
-                    await self._set_progress(channel_id, oldest=oldest, done=True)
-                    await self._log_progress(channel_id, channel.name, added, done=True)
-                    return total
-            # Page budget for this tick spent; persist progress, resume next tick.
-            await self._set_progress(channel_id, oldest=oldest, done=False)
-            await self._log_progress(channel_id, channel.name, added, done=False)
+                self._keep_images(channel_id, [m for m in batch if m.id in new], budget)
+                if done:
+                    break
+            await self._log_progress(channel_id, channel.name, added, done=done)
         except discord.Forbidden:
-            await self._set_progress(channel_id, oldest=None, done=True)  # unreadable
+            await self._finish(channel_id)  # unreadable
         except Exception:
             log.exception("search backfill failed for channel %s", channel_id)
         return total
+
+    async def _store_page(
+        self, guild: discord.Guild, channel, cursor: int | None, batch: list, done: bool
+    ) -> set[int] | None:
+        """Index a page and move the channel's place in its history past it, in one
+        transaction. Returns the ids added, or None, having done nothing, if the channel's
+        place was changed while the page was being fetched: indexing was turned off, or a
+        re-index sent it back to the start."""
+        async with session_scope() as session:
+            row = await session.get(GuildChannelInfo, channel.id)
+            if row is None or not row.index_enabled or row.last_indexed_message_id != cursor:
+                return None
+            new = await record_search_messages(
+                session,
+                guild.id,
+                [
+                    Indexable(
+                        channel.id, channel.name, m.id, m.author.id, m.author.display_name,
+                        message_text(m),
+                    )
+                    for m in batch
+                    # never index our own messages
+                    if not (self.bot.user and m.author.id == self.bot.user.id)
+                ],
+            )
+            if batch:
+                row.last_indexed_message_id = min(m.id for m in batch)
+            if done:
+                row.backfill_done = True
+        return new
+
+    def _keep_images(self, channel_id: int, messages: list, budget: list[int]) -> None:
+        for m in messages:
+            if budget[0] <= 0 or len(self._images) >= IMAGES_WAITING:
+                return
+            if is_member_author(m.author) and image_attachments(m):
+                self._images.append((channel_id, m.id))
+                budget[0] -= 1
 
     async def _log_progress(self, channel_id: int, name: str, added: int, *, done: bool) -> None:
         """Log the exact indexed count for a channel: how many were added this pass and
@@ -212,13 +250,16 @@ class SearchIndex(commands.Cog):
         """Index DM conversations into the search corpus from the message table (guild 0).
         Discord can't page DM history, but every DM is already stored in ``message``, so
         the DM index is built from there — oldest-first, bounded per tick. The backlog
-        query leaves out what record_search_message would skip, so a page of messages
+        query leaves out what record_search_messages would skip, so a page of messages
         it will never index can't hold back the ones after it."""
         try:
             async with session_scope() as session:
                 todo = (
-                    await session.scalars(
+                    await session.execute(
                         dm_index_backlog()
+                        .with_only_columns(
+                            Message.channel_id, Message.message_id, Message.author_id, Message.content
+                        )
                         .order_by(Message.created_at.asc())
                         .limit(DM_INDEX_PER_TICK)
                     )
@@ -226,21 +267,19 @@ class SearchIndex(commands.Cog):
                 if not todo:
                     return
                 names = await name_map(session, {m.author_id for m in todo})
-                added = 0
-                for m in todo:
-                    if await record_search_message(
-                        session,
-                        guild_id=0,
-                        channel_id=m.channel_id,
-                        channel_name="Direct messages",
-                        message_id=m.message_id,
-                        author_id=m.author_id,
-                        author_name=names.get(m.author_id, str(m.author_id)),
-                        content=m.content,
-                    ):
-                        added += 1
+                added = await record_search_messages(
+                    session,
+                    0,
+                    [
+                        Indexable(
+                            m.channel_id, "Direct messages", m.message_id, m.author_id,
+                            names.get(m.author_id, str(m.author_id)), m.content,
+                        )
+                        for m in todo
+                    ],
+                )
             if added:
-                log.info("search-index: DMs +%d this pass", added)
+                log.info("search-index: DMs +%d this pass", len(added))
         except Exception:
             log.exception("DM search backfill failed")
 
@@ -272,15 +311,15 @@ class SearchIndex(commands.Cog):
         except Exception:
             log.exception("search backfill scan failed")
             return
-        budget = [CAPTIONS_PER_TICK]  # shared across channels this tick
-        for guild_id, channel_id, last_id in targets:
-            guild = self.bot.get_guild(guild_id)
-            if guild is None:
-                continue
-            await self._backfill_channel(guild, channel_id, last_id, budget)
+        budget = [IMAGES_PER_TICK]  # shared across channels this tick
+        guilds = [(self.bot.get_guild(guild_id), cid, last_id) for guild_id, cid, last_id in targets]
+        await asyncio.gather(
+            *(self._backfill_channel(g, cid, last_id, budget) for g, cid, last_id in guilds if g)
+        )
         # DMs can't be paged from Discord, but they're already in the message table —
         # copy any not-yet-indexed DM messages (guild 0) into the search index.
         await self._backfill_dm_index()
+        await self._describe_waiting()
 
     @tick.before_loop
     async def _before(self) -> None:

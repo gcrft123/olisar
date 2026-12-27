@@ -42,10 +42,9 @@ from olisar.replay.llm import chain_for
 from olisar.replay.scope import aware, build_scope
 from olisar.replay.stats import MIN_DAYS, MIN_MESSAGES, iso
 
-# The search backfill's pace (bot/cogs/search_index.py): 4 channels a tick, a 100-message
-# page each, every 40 seconds.
-INDEX_PER_MINUTE = 4 * 100 * 60 / 40
-INDEX_PER_CHANNEL_MINUTE = 100 * 60 / 40
+# The search backfill's pace (bot/cogs/search_index.py): 4 channels a tick, ten 100-message
+# pages each, every 40 seconds.
+INDEX_PER_MINUTE = 4 * 10 * 100 * 60 / 40
 # A replay may take at most this share of what's left of today's allowance on a chain.
 ALLOWANCE_SHARE = 0.5
 LENGTH_LOOKUPS = 4000   # messages looked at to estimate a message's length
