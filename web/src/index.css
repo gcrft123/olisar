@@ -1835,19 +1835,19 @@ input[type='number']::-webkit-inner-spin-button { -webkit-appearance: none; marg
    tighter: a filled mark carries more ink than text, so even padding reads as a wider gap on
    its side. */
 .onb .invite-row .btn-discord { width: auto; height: 34px; padding: 0 16px 0 14px; gap: 8px; font-size: 13px; }
-.onb .deploy-seg {
+.deploy-seg {
   display: inline-flex; gap: 4px; padding: 4px; margin-bottom: 14px;
   background: var(--bg-inset); border: 1px solid var(--border); border-radius: var(--radius-sm);
 }
-.onb .deploy-seg button {
+.deploy-seg button {
   height: 28px; padding: 0 12px; border: 0; background: transparent; color: var(--text-2);
   font: inherit; font-size: 12.5px; font-weight: 550; border-radius: var(--radius-xs); cursor: pointer;
 }
-.onb .deploy-seg button.on { background: var(--panel); color: var(--text); }
-/* The three hosting choices side by side, equal height; stacked again once the column is too
-   narrow for three (a 1024px window, a phone). */
-.onb .mode-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
-@container onb (max-width: 440px) { .onb .mode-grid { grid-template-columns: minmax(0, 1fr); } }
+.deploy-seg button.on { background: var(--panel); color: var(--text); }
+/* The four hosting choices, two by two and all one height: this machine on top, a server
+   below. One column once two would be too narrow to read (a phone). */
+.onb .mode-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: 1fr; gap: 10px; }
+@container onb (max-width: 400px) { .onb .mode-grid { grid-template-columns: minmax(0, 1fr); grid-auto-rows: auto; } }
 .onb .mode-card {
   border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 13px 14px; cursor: pointer;
   background: var(--bg-inset);
@@ -1873,11 +1873,38 @@ input[type='number']::-webkit-inner-spin-button { -webkit-appearance: none; marg
 .onb .tunnel-help-note { margin-top: 8px; }
 /* What the key's tier means for members' messages, under its check line. */
 .onb .key-note { color: var(--text-2); font-size: 12px; line-height: 1.5; margin: -8px 0 16px; }
-/* Collapsible "add this key to the VM" fallback on the connect and reconnect screens. */
+/* The parts of reaching a server that are folded away (serveraccess.tsx Fold). */
 .onb .disclosure { margin: 4px 0 16px; }
 .onb .disclosure > summary { display: flex; align-items: center; gap: 8px; cursor: pointer; list-style: none; color: var(--text-2); font-size: 12.5px; font-weight: 550; }
 .onb .disclosure-body .desc { color: var(--text-2); font-size: 12px; line-height: 1.5; margin: 0 0 12px; }
 .pubkey-err { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+
+/* ── Reaching a server (serveraccess.tsx) ── */
+/* The user takes the room; a port is five digits at most. */
+.srv-login { display: grid; grid-template-columns: minmax(0, 1fr) 96px; gap: 10px; margin-bottom: 17px; }
+.srv-login .field { margin-bottom: 0; }
+.disclosure-body > .srv-login:last-child { margin-bottom: 0; }
+.srv-access .srv-password .desc { color: var(--text-2); font-size: 12px; line-height: 1.5; margin: 8px 0 0; }
+.srv-access .disclosure-title { white-space: nowrap; }  /* on a phone the hint wraps, not the title */
+.srv-key-only { display: flex; margin: -4px 0 0 -14px; }  /* the ghost button's label lines up with the box */
+/* The button, what it's doing beside it, and what it found under both. The result's wrapper is
+   the live region, and it's laid out as its contents so its first line can sit on the button's. */
+.srv-check { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: 12px; }
+.srv-result { display: contents; }
+.srv-check .check-line { margin: 0; }
+.srv-check .check-line svg { flex: none; }
+.srv-found, .srv-problem { grid-column: 1 / -1; margin-top: 12px; }
+.srv-found p { margin: 0; font-size: 13px; line-height: 1.5; color: var(--text); overflow-wrap: anywhere; }
+.srv-found p + p { margin-top: 4px; color: var(--text-2); }
+.srv-problem .err-block { margin: 0; }
+.srv-problem .err, .srv-ask { margin: 0; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.srv-problem .codeblock { margin: 10px 0 0; }
+/* Where the cloud form has no button, an empty result takes no room. */
+.srv-access:has(> .srv-check > button) { margin-bottom: var(--srv-after, 26px); }
+.srv-access:not(:has(> .srv-check > button)) > .srv-check:has(.srv-problem) { margin: -4px 0 var(--srv-after, 20px); }
+.srv-access:not(:has(> .srv-check > button)) > .wiz-appear + .srv-check:has(.srv-problem) { margin-top: 4px; }
+button[aria-disabled="true"] { opacity: .55; cursor: not-allowed; }
+
 /* A wrong value: the field takes the danger colour, focus ring included, until it's edited.
    A refused Continue shakes it (onboarding.tsx shake). */
 input[aria-invalid="true"] { border-color: color-mix(in srgb, var(--danger) 75%, var(--border-strong)); }
@@ -1930,7 +1957,7 @@ input[aria-invalid="true"]:focus { border-color: var(--danger); box-shadow: 0 0 
 @keyframes wiz-fade { from { opacity: 0; } }
 /* Something arriving within a step: a check's answer, a warning, an error, the deploy
    notice. Each is keyed to replay, so a refused Continue shows its reason arriving again. */
-.onb .wiz-appear { animation: wiz-appear .2s var(--ease-out) both; }
+.onb .wiz-appear, .move-dialog .wiz-appear { animation: wiz-appear .2s var(--ease-out) both; }
 @keyframes wiz-appear { from { opacity: 0; transform: translateY(3px); } }
 /* A thing Discord or Tailscale just confirmed ("Added", "Live at …"). */
 .onb .wiz-pop { animation: wiz-pop .24s var(--ease-out) both; }
@@ -1938,7 +1965,7 @@ input[aria-invalid="true"]:focus { border-color: var(--danger); box-shadow: 0 0 
 @media (prefers-reduced-motion: reduce) {
   /* Nothing travels. What arrived still fades in, and the bar still fills, by colour rather
      than by sweep. */
-  .onb .enter, .onb .enter.back, .onb .wiz-appear, .onb .wiz-pop { animation-name: wiz-fade; }
+  .onb .enter, .onb .enter.back, .onb .wiz-appear, .move-dialog .wiz-appear, .onb .wiz-pop { animation-name: wiz-fade; }
   .onb .steps { transition: none; }
   .onb .steps i::after { transform: none; opacity: 0; transition: opacity var(--dur-slow) var(--ease-out); }
   .onb .steps i.on::after { opacity: 1; }
@@ -2274,6 +2301,9 @@ input[aria-invalid="true"]:focus { border-color: var(--danger); box-shadow: 0 0 
 .codeblock .head { display: flex; align-items: center; gap: 10px; padding: 10px 12px 10px 15px; border-bottom: 1px solid var(--border); }
 .codeblock .file { font-family: var(--mono); font-size: 12.5px; color: var(--text-2); }
 .codeblock pre { margin: 0; padding: 14px 16px; overflow-x: auto; font-family: var(--mono); font-size: 12.5px; line-height: 1.7; }
+/* Standing in for something that isn't ready (a command missing the server's address). */
+.codeblock.off pre code { color: var(--text-3); }
+.codeblock.off .cb-copy { visibility: hidden; }
 /* `.codeblock pre code` (not `.codeblock code`) so it outranks `.doc code`, whose
    inline-chip fill/border would otherwise leak onto the preview box inside `.doc`. */
 .codeblock pre code { font-family: inherit; font-size: inherit; line-height: inherit; color: var(--text); white-space: pre; display: block; background: none; border: none; padding: 0; border-radius: 0; }
@@ -3139,8 +3169,16 @@ input[aria-invalid="true"]:focus { border-color: var(--danger); box-shadow: 0 0 
 .confirm-title { font-size: 16px; font-weight: 600; letter-spacing: -0.01em; }
 .confirm-msg { color: var(--text-2); font-size: 13px; line-height: 1.55; margin-top: 5px; }
 .confirm-input { margin-top: 14px; }
-/* Move-bot modal body: stacks the callout, hosting target, IP field, and key disclosure. */
-.move-body { margin-top: 16px; display: flex; flex-direction: column; gap: 14px; }
+/* Moving a bot. It hangs from a fixed line rather than centring, so a check's result grows it
+   downward instead of moving the field being typed in. Past the window's height the fields
+   scroll under the title, with the buttons still in view; the 6px either side is room for a
+   focus ring inside the scroller. */
+.modal-backdrop:has(> .move-dialog) { align-items: flex-start; padding-top: max(24px, calc(var(--vh) * 0.08)); }
+.move-dialog { display: flex; flex-direction: column; width: min(500px, calc(var(--vw) * 0.92)); max-height: calc(var(--vh) * 0.92 - 24px); }
+.move-dialog .confirm-head, .move-dialog .confirm-foot { flex: none; }
+.move-body { margin: 16px -6px 0; padding: 0 6px 4px; scroll-padding-block: 4px; min-height: 0; overflow-y: auto; }
+.move-body { --srv-after: 0px; }  /* the buttons bring their own space */
+.move-body > .callout:not(:first-child), .move-body .srv-problem { margin-top: 14px; }
 .confirm-foot { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; flex-wrap: wrap; }
 /* The "Type <phrase> to confirm." line for a high-friction confirm. The phrase is shown,
    never copyable — retyping it by hand is the whole mechanism. */

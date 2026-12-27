@@ -175,6 +175,25 @@ function DocsDrawer({ section, onClose }: { section: string | null; onClose: () 
   )
 }
 
+/** Follows what's above it when that grows or goes (a check's result, the redirect once it's
+ *  listed), on a transform rather than a height tween. `at` is what's on screen: a new one puts
+ *  it somewhere else altogether, so it doesn't travel. */
+export function Glide({ className, at, off, children }: { className?: string; at?: string; off?: boolean; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null)
+  const last = useRef<{ top: number; at?: string } | null>(null)
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const top = el.offsetTop, was = last.current
+    last.current = { top, at }
+    if (!was || was.at !== at || Math.abs(was.top - top) < 1 || off) return
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    const ease = getComputedStyle(document.documentElement).getPropertyValue('--ease-out').trim() || 'ease-out'
+    el.animate([{ transform: `translateY(${was.top - top}px)` }, { transform: 'none' }], { duration: 300, easing: ease })
+  })
+  return <div className={className} ref={ref}>{children}</div>
+}
+
 /** Sets `inert` on an element (React 18 has no prop for it). */
 export function useInert(ref: { current: HTMLElement | null }, on: boolean) {
   useLayoutEffect(() => { if (ref.current) ref.current.inert = on })

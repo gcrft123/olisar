@@ -1,6 +1,8 @@
 // Typed-ish fetch wrapper. Cookies (the session) are sent with credentials.
 // In dev VITE_API_BASE points at the FastAPI origin; in prod it's same-origin.
 
+import type { ServerTarget } from './serveraccess'
+
 const BASE: string = (import.meta as any).env?.VITE_API_BASE ?? ''
 
 /** An API address for something the browser loads itself (an <img>), which goes without
@@ -318,16 +320,23 @@ export const api = {
     req('/api/setup/gemini', { method: 'POST', body: JSON.stringify({ key }), timeoutMs: 15000 }),
   saveSetupKeys: (b: any) => req('/api/setup/keys', { method: 'POST', body: JSON.stringify(b) }),
   saveSetup: (b: any) => req('/api/setup/save', { method: 'POST', body: JSON.stringify(b) }),
-  // Server hosting: the app drives the operator's cloud VM over SSH (no local bot). The
+  // Server hosting: the app drives the operator's server over SSH (no local bot). The
   // SSH-backed reads carry a timeout so a wedged/unreachable backend surfaces as an error
   // instead of hanging (deploy has none — it legitimately runs for minutes).
   serverPubkey: () => req('/api/server/pubkey', { timeoutMs: 12000 }),
-  serverDeploy: (b: { host: string; user?: string; env: string }) =>
+  // Whether a deploy would work from here, and what it would change (ServerCheck in
+  // serveraccess.tsx). Given a password, it also adds the app's key to the server. The backend
+  // allows itself 60s.
+  serverCheck: (b: ServerTarget) =>
+    req('/api/server/check', { method: 'POST', body: JSON.stringify(b), timeoutMs: 75000 }),
+  // A server that turns it away answers as serverCheck does: { ok: false, error,
+  // needs_password, fix, stage }.
+  serverDeploy: (b: ServerTarget & { env: string }) =>
     req('/api/server/deploy', { method: 'POST', body: JSON.stringify(b) }),
-  // On a VM that runs several bots, answers { ok: false, choose: [{ dir, name }] } until
-  // called again with the `app_dir` the operator picked.
-  serverConnect: (b: { host: string; user?: string; app_dir?: string }) =>
-    req('/api/server/connect', { method: 'POST', body: JSON.stringify(b), timeoutMs: 45000 }),
+  // On a server that runs several bots, answers { ok: false, choose: [{ dir, name }] } until
+  // called again with the `app_dir` the operator picked. Turned away as serverDeploy is.
+  serverConnect: (b: ServerTarget & { app_dir?: string }) =>
+    req('/api/server/connect', { method: 'POST', body: JSON.stringify(b), timeoutMs: 180000 }),
   serverPower: (action: 'up' | 'stop') =>
     // Boots the pinned digest — no pull, so this is quick now.
     req('/api/server/power', { method: 'POST', body: JSON.stringify({ action }), timeoutMs: 120000 }),
@@ -375,15 +384,18 @@ export const api = {
   // Reset a bot's deployment config (Discord creds, hosting, API keys) — keeps its learned
   // data + SSH key. Returns { ok, active, hosting_mode }; an active bot reloads into setup.
   resetBot: (id: string) => req(`/api/bots/${encodeURIComponent(id)}/reset`, { method: 'POST' }),
-  // Move a bot between hosts (local ↔ cloud VM), carrying its data + keeping the old copy as a
+  // Move a bot between hosts (local ↔ server), carrying its data + keeping the old copy as a
   // backup. Long-running (SSH deploy + data transfer), so no client timeout. Any bot.
-  moveBot: (id: string, b: { target: 'local' | 'server'; host?: string; user?: string }) =>
+  moveBot: (id: string, b: { target: 'local' | 'server' } & Partial<ServerTarget>) =>
     req(`/api/bots/${encodeURIComponent(id)}/move`, { method: 'POST', body: JSON.stringify(b) }),
+  // serverCheck, run by the bot that's moving: each bot has its own key.
+  botCheckServer: (id: string, b: ServerTarget) =>
+    req(`/api/bots/${encodeURIComponent(id)}/check-server`, { method: 'POST', body: JSON.stringify(b), timeoutMs: 75000 }),
   deleteBot: (id: string) => req(`/api/bots/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   // A bot's own SSH public key, for a bot that isn't the one on screen (serverPubkey is).
   botPubkey: (id: string) => req(`/api/bots/${encodeURIComponent(id)}/pubkey`, { timeoutMs: 40000 }),
-  // Put a bot on the VM another bot already runs on: that bot lets this one's SSH key in and
-  // hands back { ok, host, user, admin_allowlist } to deploy with.
+  // Put a bot on the server another bot already runs on: that bot lets this one's SSH key in
+  // and hands back { ok, host, user, port, admin_allowlist } to deploy with.
   shareServer: (fromId: string, toId?: string) =>
     req('/api/bots/share-server', { method: 'POST', body: JSON.stringify({ from_id: fromId, to_id: toId }), timeoutMs: 200000 }),
   enableTunnel: (b: { auth_key?: string; hostname?: string } = {}) =>

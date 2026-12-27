@@ -6,10 +6,11 @@ import { BotMenu, intentList, sharedServers, useBots } from './bots'
 import { createBrain, type Brain } from './brain'
 import { SHAPE, type Mood } from './form'
 import { Icon } from './icons'
-import { Pane, useArrived, useForm, useInert, useShell } from './onboarding'
+import { Glide, Pane, useArrived, useForm, useInert, useShell } from './onboarding'
 import { RoleChip } from './pages'
 import { toast, type Tone } from './overlays'
-import { CopyText, DisclosureChev, Linkified, PubkeyBox, RedirectRow, usePubkey } from './setup'
+import { onEnter, serverAt, ServerAccess, useServerAccess } from './serveraccess'
+import { CopyText, Linkified, RedirectRow } from './setup'
 import { FeedbackButton } from './settings'
 import { reportBody } from './feedback'
 import { Badge, Field, Select, Text, usePoll, type BadgeGlyph, type BadgeTone } from './ui'
@@ -33,7 +34,12 @@ type Status = {
   /** Discord bot inside the container. Absent on an image that doesn't report it, which reads as up. */
   bot_running?: boolean | null
   host?: string
-  /** The app is updating the VM (see remote.autoupdate). */
+  user?: string
+  port?: number
+  /** The address only works on the server's own network, so out of reach may just mean that
+   *  this computer is somewhere else. */
+  private?: boolean
+  /** The app is updating the server (see remote.autoupdate). */
   auto_updating?: boolean
   error?: string
 }
@@ -49,7 +55,7 @@ type UpdateResult = {
   at?: string
 }
 
-/** What the VM's last update attempt should say. Tone drives how it's delivered: a success
+/** What the server's last update attempt should say. Tone drives how it's delivered: a success
  *  expires on its own, a rollback or failure is something the operator has to act on, so it
  *  sticks until dismissed. */
 function noteFor(r: UpdateResult | null | undefined): { text: string; tone: Tone } | null {
@@ -91,9 +97,9 @@ function upFor(ms: number): string {
 }
 
 /** Shown (loopback-gated, no Discord login) when the app is in server-hosting mode: the bot
- *  runs on the operator's cloud VM, and this is the local control panel that starts/stops it
+ *  runs on the operator's server, and this is the local control panel that starts/stops it
  *  over SSH (`docker compose up -d` / `stop`) and links to its console. A reconnect flow
- *  re-adopts the VM after a reinstall / reset / IP change.
+ *  re-adopts the server after a reinstall / reset / IP change.
  *
  *  It has two screens in the first-run frame. The stats screen is the panel: status rows,
  *  whatever needs doing, and the buttons. Once the server runs healthy and Discord lists its
@@ -105,9 +111,9 @@ function upFor(ms: number): string {
  *
  *  Opening the panel only *reads* status. It used to fire an image pull from a mount effect,
  *  which locked every button — including "Open console" — for minutes. Updates start in the
- *  backend the moment it notices this app is ahead of the VM (which is what a relaunch after a
+ *  backend the moment it notices this app is ahead of the server (which is what a relaunch after a
  *  self-update looks like), and the panel reports one it finds in flight. There's no update
- *  button: the VM moves when the app does. */
+ *  button: the server moves when the app does. */
 export function ServerControlPanel() {
   const form = useForm()
   const shell = useShell()
@@ -126,17 +132,12 @@ export function ServerControlPanel() {
 
   // Reconnect sub-flow
   const [reconnect, setReconnect] = useState(false)
-  const [rcHost, setRcHost] = useState('')
-  const [rcUser, setRcUser] = useState('ubuntu')
+  const access = useServerAccess()
   const [rcBusy, setRcBusy] = useState(false)
-  const [rcErr, setRcErr] = useState('')
-  const [showKey, setShowKey] = useState(false)  // the collapsible "add this key" fallback
-  // A VM running several bots: which install is this one.
+  // A server running several bots: which install is this one.
   const [rcInstalls, setRcInstalls] = useState<{ dir: string; name: string }[]>([])
   const [rcDir, setRcDir] = useState('')
-  // The app's SSH key is only a fallback here (a VM the app set up already trusts it), so
-  // fetch it lazily when the operator expands the disclosure — never blocks the panel.
-  const pk = usePubkey(reconnect && showKey)
+  useEffect(() => { setRcInstalls([]); setRcDir('') }, [access.v.host, access.v.port])
 
   // A deploy or a connect that lands here takes over the wizard's half, and the panel slides
   // in as the next screen. Otherwise only a switch to Reconnect and back plays, from the side
@@ -159,7 +160,7 @@ export function ServerControlPanel() {
     setReconnect(on)
   }
 
-  // What Discord says about the server's bot, which the VM can't: its console's sign-in
+  // What Discord says about the server's bot, which the server can't: its console's sign-in
   // address has to be registered with the bot's Discord app (setup couldn't show it, since it
   // only exists once the server is up), and a bot whose intents are off is refused while the
   // container still reads as healthy. Read every 5 seconds until both are fine, then once a
@@ -200,9 +201,12 @@ export function ServerControlPanel() {
   // Whether the last reading had an automatic update in flight. Read by `refresh` below as
   // well as the effect that announces one landing, so it's declared before both.
   const wasAuto = useRef(false)
+  // Where the server is, as last read: a reading that fails before it gets there leaves it out,
+  // and Reconnect starts from it.
+  const where = useRef<Pick<Status, 'host' | 'user' | 'port' | 'private'>>({})
 
   async function refresh(): Promise<Status> {
-    // Degrade gracefully: a failed status read (VM down, container restarting, timeout)
+    // Degrade gracefully: a failed status read (server down, container restarting, timeout)
     // resolves to "Unreachable" with the real error — never a stuck "Checking…".
     let next: Status
     try {
@@ -219,11 +223,14 @@ export function ServerControlPanel() {
         error: e?.message || 'status check failed',
       }
     }
+    const { host, user, port, private: priv } = next
+    if (host) where.current = { host, user, port, private: priv }
+    else next = { ...next, ...where.current }
     setSt(next)
     return next
   }
 
-  /** What the VM's last update attempt has to say, whatever started it, or null. */
+  /** What the server's last update attempt has to say, whatever started it, or null. */
   async function lastUpdateNote() {
     try {
       return noteFor(await api.serverLastUpdate())
@@ -265,7 +272,7 @@ export function ServerControlPanel() {
     }
   }, [])
 
-  // An update the app started (a launch onto a newer build than the VM) finishes while the
+  // An update the app started (a launch onto a newer build than the server) finishes while the
   // panel is open. Nothing else would say how it went, so say it here — including the
   // success, since the operator is watching this one happen.
   useEffect(() => {
@@ -326,24 +333,28 @@ export function ServerControlPanel() {
   }
 
   function openReconnect() {
-    setRcErr(''); setShowKey(false); setRcHost(st?.host || '')
+    access.load({ host: st?.host || '', user: st?.user || '', port: st?.port || 22 })
     setRcInstalls([]); setRcDir('')
     showReconnect(true)
   }
+  function leaveReconnect() {
+    access.done()
+    showReconnect(false)
+  }
   async function doReconnect() {
-    setRcErr('')
-    if (!rcHost.trim()) return setRcErr('Enter the VM’s public IP address.')
+    const to = access.target()
+    if (!to) return
     setRcBusy(true)
     try {
-      // Another bot here runs on that VM: have it let this bot's key in first.
-      const via = sharedServers(bots.bots, bots.activeId).find((x) => x.host === rcHost.trim())
+      // Another bot here runs on that server: have it let this bot's key in first.
+      const via = sharedServers(bots.bots, bots.activeId).find((x) => x.host === to.host && x.port === to.port)
       if (via) await api.shareServer(via.from.id).catch(() => null)
-      const r = await api.serverConnect({ host: rcHost.trim(), user: rcUser.trim() || 'ubuntu', app_dir: rcDir || undefined })
-      if (r?.ok) { showReconnect(false); await refresh() }
+      const r = await api.serverConnect({ ...to, app_dir: rcDir || undefined })
+      if (r?.ok) { leaveReconnect(); await refresh() }
       else if (r?.choose?.length) { setRcInstalls(r.choose); setRcDir(r.choose[0].dir) }
-      else setRcErr(r?.error || 'Couldn’t connect to that VM.')
+      else access.fail(r || {})
     } catch (e: any) {
-      setRcErr(e?.message || 'Couldn’t reach the server.')
+      access.fail({ error: e?.message })
     } finally {
       setRcBusy(false)
     }
@@ -371,7 +382,10 @@ export function ServerControlPanel() {
     : starting ? 'starting'
     : poweredDown ? 'powered_down'
     : 'running'
-  const { label: stateLabel, chip } = PHASES[phase]
+  // A server at home, seen from somewhere else, is most likely fine.
+  const away = phase === 'unreachable' && !!st?.private
+  const { label: stateLabel } = PHASES[phase]
+  const chip = away ? { ...PHASES[phase].chip, tone: 'warning' as const } : PHASES[phase].chip
   // The chip pops each time the reading changes ("Checking…" to "Running"), but not on first
   // paint, where nothing has changed yet.
   const chipSeen = useRef(stateLabel)
@@ -456,15 +470,13 @@ export function ServerControlPanel() {
     <div key="reconnect" className={'wiz-screen' + enter}>
       <h1>Reconnect to your server</h1>
       <p className="step-sub">
-        Enter the VM's IP and Olisar re-verifies it over SSH. Nothing is reinstalled.
+        Enter its address and Olisar checks it over SSH. Nothing is reinstalled.
       </p>
       <div className="callout tip" style={{ marginBottom: 16 }}>
         <span className="ic"><Icon.check size={17} weight="Bold" /></span>
         <div className="callout-body">Its persona, memory, knowledge, and settings are kept.</div>
       </div>
-      <Field label="VM public IP address" desc="The VM running Olisar.">
-        <Text value={rcHost} onChange={(v) => { setRcHost(v); setRcInstalls([]); setRcDir('') }} placeholder="e.g. 203.0.113.9" mono />
-      </Field>
+      <ServerAccess s={access} verb="Reconnecting" busy={rcBusy} report="Reconnecting to my Olisar server failed." folded />
       {rcInstalls.length > 0 && (
         <div className="wiz-appear">
           <Field label="Which bot is this?" desc="This server runs more than one.">
@@ -472,30 +484,10 @@ export function ServerControlPanel() {
           </Field>
         </div>
       )}
-      <details className="disclosure" onToggle={(e) => setShowKey((e.currentTarget as HTMLDetailsElement).open)}>
-        <summary><DisclosureChev /><span className="disclosure-title">Can’t connect? Add this app’s SSH key to the VM</span></summary>
-        <div className="disclosure-body">
-          <p className="desc">
-            Paste this into the VM’s <code>~/.ssh/authorized_keys</code>, then Reconnect. A VM this app already set up trusts it automatically.
-          </p>
-          <PubkeyBox state={pk} />
-          <Field label="SSH user" desc="The VM's login user. Ubuntu images use ubuntu.">
-            <Text value={rcUser} onChange={setRcUser} placeholder="ubuntu" mono />
-          </Field>
-        </div>
-      </details>
-      {rcErr && (
-        <div className="err-block wiz-appear">
-          <div className="err">{rcErr}</div>
-          <FeedbackButton className="" prefill={{ category: 'Bug report', logs: true, message: reportBody('Reconnecting to my Olisar server failed.', rcErr) }}>
-            Report a problem
-          </FeedbackButton>
-        </div>
-      )}
-      <div className="onb-actions">
-        <button className="primary" disabled={rcBusy} onClick={doReconnect}>{rcBusy ? 'Reconnecting…' : 'Reconnect'}</button>
-        <button className="ghost" disabled={rcBusy} onClick={() => showReconnect(false)}>Cancel</button>
-      </div>
+      <Glide className="onb-actions">
+        <button className="primary" disabled={rcBusy || access.checking} onClick={doReconnect}>{rcBusy ? 'Reconnecting…' : 'Reconnect'}</button>
+        <button className="ghost" disabled={rcBusy} onClick={leaveReconnect}>Cancel</button>
+      </Glide>
     </div>
   ) : (
     // The status rows: the facts an operator checks, ruled like a settings section. What the
@@ -508,24 +500,24 @@ export function ServerControlPanel() {
           <span key={stateLabel} className={chipMoved.current ? 'wiz-pop' : ''}><Badge {...chip}>{stateLabel}</Badge></span>
         </span>
       </div>
-      <p className="step-sub" data-fade>Olisar runs on your cloud VM, always on.</p>
+      <p className="step-sub" data-fade>Olisar runs on your server, always on.</p>
       <dl className="srv-rows" data-fade>
         <div>
           <dt>Console</dt>
           <dd>
             {st?.url
               ? <><a className="mono" href={st.url} target="_blank" rel="noreferrer">{st.url.replace(/^https:\/\//, '')}</a><CopyText text={st.url} /></>
-              : <span className="srv-none">{loading ? '…' : consoleDown ? 'Can’t be reached' : 'No address yet'}</span>}
+              : <span className="srv-none">{loading ? '…' : consoleDown ? 'Can’t be reached' : phase === 'unreachable' ? 'Unknown' : 'No address yet'}</span>}
           </dd>
         </div>
-        <div><dt>Server</dt><dd className="mono">{st?.host || '…'}</dd></div>
-        <div><dt>Version</dt><dd className="mono">{st?.version ? displayVersion(st.version) : '…'}</dd></div>
-        {uptime !== null && <div><dt>Uptime</dt><dd>{uptime}</dd></div>}
+        <div><dt>Server</dt><dd className="mono">{st?.host ? serverAt(st.host, st.port) : '…'}</dd></div>
+        <div><dt>Version</dt>{st?.version ? <dd className="mono">{displayVersion(st.version)}</dd> : <dd className="srv-none">{phase === 'unreachable' ? 'Unknown' : '…'}</dd>}</div>
+        {uptime !== null && <div><dt>Uptime</dt><dd className={phase === 'unreachable' ? 'srv-none' : undefined}>{uptime}</dd></div>}
       </dl>
 
       {updating && (
         <p className="srv-hint wiz-appear" data-fade>
-          Updating the VM to match this app. If the new version doesn’t come up, the previous
+          Updating the server to match this app. If the new version doesn’t come up, the previous
           one is restored automatically. This can take a few minutes…
         </p>
       )}
@@ -533,7 +525,11 @@ export function ServerControlPanel() {
         <p className="srv-hint danger wiz-appear" data-fade>Olisar is running but failing its healthcheck. Check the logs under Settings.</p>
       )}
       {!loading && !updating && !reachable && (
-        <p className="srv-hint danger wiz-appear" data-fade>Couldn’t reach your server{st?.error ? `: ${st.error}.` : '. Check that the VM is running.'} Still retrying, or use <b>Reconnect</b>.</p>
+        <p className={`srv-hint ${away ? 'warning' : 'danger'} wiz-appear`} data-fade>
+          {st?.error?.replace(/([^.!?])$/, '$1.')
+            || (away ? 'Your server can only be reached from its own network. If this computer is on another one, the bot may still be running.' : 'Couldn’t reach your server. Check that it’s running.')}
+          {' '}Still retrying, or use <b>Reconnect</b>.
+        </p>
       )}
       {!updating && updateNote && <UpdateNote note={updateNote} version={st?.version} />}
       {err && <p className="srv-hint danger wiz-appear" data-fade>{err}</p>}
@@ -570,7 +566,8 @@ export function ServerControlPanel() {
       )}
       {dc?.redirect && signinMissing.current && <SigninRedirect dc={dc} brain={brain} />}
 
-      <GapClose brain={brain}>
+      {/* Not while the final screen is taking over: the buttons are travelling to the corner. */}
+      <Glide className="onb-actions" off={brain?.target === 1}>
         {phase === 'powered_down' && (
           <button className="primary" data-fade disabled={actionsLocked} onClick={turnOn}>
             {busy === 'on' ? 'Working…' : 'Turn on'}
@@ -579,7 +576,7 @@ export function ServerControlPanel() {
         <button className={phase === 'powered_down' ? undefined : 'primary'} data-morph="console" disabled={!st?.url || updating} onClick={openConsole}>Open console ↗</button>
         {powerButton}
         <MoreMenu disabled={actionsLocked} btnRef={reconnectBtn} onReconnect={openReconnect} />
-      </GapClose>
+      </Glide>
     </div>
   )
 
@@ -587,7 +584,7 @@ export function ServerControlPanel() {
     <>
       <Pane resetKey={String(reconnect)}>
         <BotMenu variant="chip" onManage={() => shell.openSettings('bots')} />
-        <div ref={screen}>{stats}</div>
+        <div ref={screen} onKeyDown={reconnect ? onEnter(() => { if (!rcBusy && !access.checking) void doReconnect() }) : undefined}>{stats}</div>
       </Pane>
       {shell.over && createPortal(
         <>
@@ -712,25 +709,6 @@ function MoreMenu({ disabled, onReconnect, btnRef }: {
       )}
     </div>
   )
-}
-
-// The buttons close the gap when something above them goes (the redirect, a hint), on a
-// transform rather than a height tween. Not while the final screen is taking over: the
-// buttons are travelling to the corner then.
-function GapClose({ brain, children }: { brain: Brain | null; children: ReactNode }) {
-  const ref = useRef<HTMLDivElement>(null)
-  const last = useRef<number | null>(null)
-  useLayoutEffect(() => {
-    const el = ref.current
-    if (!el) return
-    const top = el.offsetTop, was = last.current
-    last.current = top
-    if (was == null || Math.abs(was - top) < 1 || brain?.target === 1) return
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
-    const ease = getComputedStyle(document.documentElement).getPropertyValue('--ease-out').trim() || 'ease-out'
-    el.animate([{ transform: `translateY(${was - top}px)` }, { transform: 'none' }], { duration: 300, easing: ease })
-  })
-  return <div className="onb-actions" ref={ref}>{children}</div>
 }
 
 // ── The final screen's corner ─────────────────────────────────────────────────
