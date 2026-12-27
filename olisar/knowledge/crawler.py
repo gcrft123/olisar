@@ -198,27 +198,25 @@ class _Pace:
         self._spacing = min(float(crawl_delay), MAX_CRAWL_DELAY) if crawl_delay else SPACING_SECONDS
         self._next = 0.0
         self._busy_waits = 0
-        self._last_busy = 0.0
 
-    async def turn(self) -> float:
-        """Wait until the next request may go out. Returns the time it does."""
+    async def turn(self) -> int:
+        """Wait until the next request may go out. Returns how many times the site had been
+        busy by then, for ``back_off``."""
         clock = asyncio.get_running_loop().time
         while (wait := self._next - clock()) > 0:
             await asyncio.sleep(wait)
-        now = clock()
-        self._next = now + self._spacing
-        return now
+        self._next = clock() + self._spacing
+        return self._busy_waits
 
-    def back_off(self, sent: float, seconds: float) -> bool:
-        """The site refused a request ``sent`` then because it's busy: hold every request for
-        ``seconds``, and read one page at a time from here on. False once it has said so too
-        often to be worth asking again. Requests that were out together and are refused
-        together count as one time."""
-        if sent > self._last_busy:
+    def back_off(self, turn: int, seconds: float) -> bool:
+        """The site refused the request that went out on ``turn`` because it's busy: hold every
+        request for ``seconds``, and read one page at a time from here on. False once it has
+        said so too often to be worth asking again. Requests that were out together and are
+        refused together count as one time."""
+        if turn == self._busy_waits:  # nothing sent since the last wait has been refused yet
             if self._busy_waits == MAX_BUSY_WAITS:
                 return False
             self._busy_waits += 1
-            self._last_busy = asyncio.get_running_loop().time()
         self.width = 1
         self._spacing = max(self._spacing, DELAY_SECONDS)
         hold = asyncio.get_running_loop().time() + max(seconds, self._spacing)
@@ -317,12 +315,12 @@ async def crawl(
 
         async def fetch(url: str, prior: Page | None) -> _Response:
             while True:
-                sent = await pace.turn()
+                turn = await pace.turn()
                 resp = await fetcher.get(
                     url, limit=MAX_PAGE_BYTES, html_only=True,
                     headers=prior.validators() if prior else None,
                 )
-                if resp.status not in (429, 503) or not pace.back_off(sent, resp.retry_after):
+                if resp.status not in (429, 503) or not pace.back_off(turn, resp.retry_after):
                     return resp
 
         async def read(url: str, depth: int) -> tuple[Page | None, list[str], int]:
