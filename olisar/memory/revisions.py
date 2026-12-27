@@ -27,13 +27,17 @@ log = logging.getLogger("olisar.revisions")
 async def apply_edit(session: AsyncSession, *, message_id: int, content: str) -> None:
     """Overwrite the stored content of a message everywhere it's kept. ``content``
     is the already-rendered new text (see bot.content.message_text). An empty
-    string is ignored, so partial gateway payloads can't blank a row."""
+    string is ignored, so partial gateway payloads can't blank a row. A copy that already
+    says this (Discord sends an edit for a pin or an embed resolving too) isn't written."""
     content = (content or "").strip()
     if not content:
         return
     for model in (Message, SearchMessage, ChannelContextItem):
         await session.execute(
-            update(model).where(model.message_id == message_id).values(content=content)
+            update(model)
+            .where(model.message_id == message_id, model.content.is_distinct_from(content))
+            .values(content=content)
+            .execution_options(synchronize_session=False)
         )
 
 
@@ -48,8 +52,7 @@ async def apply_delete(session: AsyncSession, *, message_ids: list[int]) -> None
             select(Message.id).where(Message.message_id.in_(message_ids))
         )
     ).all()
-    for mid in local_ids:
-        await delete_embedding(session, "message_embedding", mid)
+    await delete_embedding(session, "message_embedding", *local_ids)
 
     for model in (Message, SearchMessage, ChannelContextItem):
         await session.execute(
