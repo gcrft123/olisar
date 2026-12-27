@@ -388,8 +388,8 @@ async def put_config(body: ConfigIn, gctx: GuildContext = Depends(require_guild_
 async def clear_memory(gctx: GuildContext = Depends(require_guild_admin)) -> dict:
     """Erase everything Olisar has *learned* about this server — conversation memory,
     summaries, the search index, remembered facts, the glossary, resource/feed snapshots,
-    its read on each person, and the knowledge base — while keeping its persona, behaviour,
-    channel roles, and command replies. Irreversible; per-user opt-outs survive. (Replaces
+    its read on each person, memory replays, and the knowledge base — while keeping its
+    persona, behaviour, channel roles, and command replies. Irreversible; per-user opt-outs survive. (Replaces
     the old /self-destruct command; now driven from Settings → Bot behind a typed-phrase
     confirmation.)
 
