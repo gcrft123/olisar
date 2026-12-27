@@ -201,6 +201,31 @@ async def upsert_embedding(
     )
 
 
+async def store_embeddings(
+    session: AsyncSession, table: str, items: Sequence[tuple[int, str, Sequence[float]]]
+) -> None:
+    """Store a batch of ``(rowid, content, vector)`` and mark each parent row embedded, for a
+    parent table with ``content`` and ``embedded`` columns. ``content`` is the text that was
+    embedded: a row that has gone since, or whose id now belongs to other text (SQLite hands
+    a deleted row's id out again), is skipped and stays marked as it was."""
+    assert table in VECTOR_TABLES, f"unknown vector table {table!r}"
+    if not items:
+        return
+    parent = VECTOR_TABLES[table]
+    rows = [{"id": rowid, "content": content} for rowid, content, _ in items]
+    current = f"FROM {parent} WHERE id = :id AND content = :content"
+    await session.execute(
+        text(f"DELETE FROM {table} WHERE rowid = (SELECT id {current})"), rows
+    )
+    await session.execute(
+        text(f"INSERT INTO {table}(rowid, guild_id, embedding) SELECT id, guild_id, :emb {current}"),
+        [{**row, "emb": serialize(vector)} for row, (_, _, vector) in zip(rows, items)],
+    )
+    await session.execute(
+        text(f"UPDATE {parent} SET embedded = 1 WHERE id = :id AND content = :content"), rows
+    )
+
+
 async def delete_embedding(session: AsyncSession, table: str, *rowids: int) -> None:
     """Delete the embeddings of ``rowids``. vec0 answers ``rowid = ?`` from its rowid
     index but reads ``rowid IN (...)`` as a scan of the whole table (110 ms at 500k

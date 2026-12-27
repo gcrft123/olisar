@@ -22,6 +22,7 @@ from google.genai import types
 
 from olisar.config import settings
 from olisar.gemini.client import get_gemini
+from olisar.gemini.models import rpm_for
 from olisar.gemini.quota import read_refusal
 from olisar.gemini import spend
 from olisar.gemini.rate_limiter import (
@@ -33,6 +34,11 @@ from olisar.gemini.rate_limiter import (
 )
 
 BATCH_SIZE = 50  # texts per request
+# The part of the per-minute limit background embedding may fill. Recall embeds every message
+# Olisar answers, and waits its turn behind whatever filled the minute. Half also keeps
+# knowledge-base passages, the longest texts embedded (about 450 tokens each), inside the
+# tokens a minute Google allows an embedding key: 30,000 free, 1,000,000 with billing on.
+BACKGROUND_SHARE = 0.5
 
 
 def _normalize(values: list[float]) -> list[float]:
@@ -40,7 +46,15 @@ def _normalize(values: list[float]) -> list[float]:
     return [v / norm for v in values]
 
 
-async def _embed(texts: list[str], task_type: str) -> list[list[float]]:
+def background_batch_size() -> int:
+    """Texts to put in one background request: a fifth of what a minute allows it, so a free
+    key's small allowance is used as it frees up rather than waited for whole."""
+    limiter = get_rate_limiter()
+    minute = rpm_for(settings.gemini_embed_model, limiter.paid) * BACKGROUND_SHARE
+    return max(1, min(BATCH_SIZE, int(minute / 5)))
+
+
+async def _embed(texts: list[str], task_type: str, *, share: float = 1.0) -> list[list[float]]:
     if not texts:
         return []
     model = settings.gemini_embed_model
@@ -53,7 +67,7 @@ async def _embed(texts: list[str], task_type: str) -> list[list[float]]:
     out: list[list[float]] = []
     for start in range(0, len(texts), BATCH_SIZE):
         batch = texts[start : start + BATCH_SIZE]
-        await get_rate_limiter().acquire(model, n=len(batch))
+        await get_rate_limiter().acquire(model, n=len(batch), share=share)
         try:
             resp = await client.aio.models.embed_content(
                 model=model,
@@ -87,9 +101,10 @@ async def _embed(texts: list[str], task_type: str) -> list[list[float]]:
     return out
 
 
-async def embed_documents(texts: list[str]) -> list[list[float]]:
-    """Embed stored content (messages, summaries, chunks) for retrieval."""
-    return await _embed(texts, "RETRIEVAL_DOCUMENT")
+async def embed_documents(texts: list[str], *, share: float = 1.0) -> list[list[float]]:
+    """Embed stored content (messages, summaries, chunks) for retrieval. ``share`` as for
+    ``RateLimiter.acquire``."""
+    return await _embed(texts, "RETRIEVAL_DOCUMENT", share=share)
 
 
 # The last few query vectors, by text. Recall embeds every incoming message, and model
@@ -100,7 +115,12 @@ _QUERY_CACHE_SIZE = 64
 
 
 async def embed_query(text: str) -> list[float]:
-    """Embed a single query string; returns one normalized vector."""
+    """Embed a single query string; returns one normalized vector. Text embedded recently
+    ("thanks", "lol") is answered from the last time, without a request."""
+    cached = _QUERY_CACHE.get(text)
+    if cached:
+        _QUERY_CACHE.move_to_end(text)
+        return cached
     result = await _embed([text], "RETRIEVAL_QUERY")
     vector = result[0] if result else []
     if vector:

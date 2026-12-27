@@ -326,14 +326,18 @@ class RateLimiter:
         self._cooldown_until[model] = time.monotonic() + seconds
         log.info("model %s parked for %.0fs after %s", model, seconds, reason)
 
-    async def acquire(self, model: str, n: int = 1) -> None:
+    async def acquire(self, model: str, n: int = 1, *, share: float = 1.0) -> None:
         """Block until `model` has ``n`` free slots, and take them. For single-model callers
         that can't fall back (embeddings, grounded search). Raises RateLimitExceeded rather
         than waiting for the daily reset, which can be most of a day away.
 
         ``n`` is for an embedding batch: Google counts each text in it as a request against
-        the per-minute and daily limits, so a batch of 50 takes 50 slots, not one."""
-        limit = rpm_for(model, self.paid)
+        the per-minute and daily limits, so a batch of 50 takes 50 slots, not one.
+
+        ``share`` is for work that can wait: it only goes ahead while the last minute's
+        calls, its own included, fit in that part of the limit, which keeps the rest free
+        for a reply."""
+        limit = max(1, int(rpm_for(model, self.paid) * share))
         n = max(1, min(n, limit))  # a batch bigger than a minute's slots waits for an empty minute
         while True:
             if self.spent_at(model) is not None and not self.claim_probe(model):
