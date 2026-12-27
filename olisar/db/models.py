@@ -361,13 +361,17 @@ class Message(Base):
             "ix_message_unmined", "channel_id", "fact_mined", "author_is_bot", "created_at",
             sqlite_where=text("fact_mined = 0 AND author_is_bot = 0"),
         ),
+        # One member's messages in one server, for the member portal's counts: every column
+        # those read is in the key, so the rows themselves are never fetched. Also serves
+        # every author_id-only lookup.
+        Index("ix_message_author_guild", "author_id", "guild_id", "created_at", "channel_id"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)  # local PK (= vec rowid)
     guild_id: Mapped[int] = mapped_column(BigInteger, index=True)
     channel_id: Mapped[int] = mapped_column(BigInteger)
     message_id: Mapped[int] = mapped_column(BigInteger, unique=True, index=True)  # Discord id
-    author_id: Mapped[int] = mapped_column(BigInteger, index=True)
+    author_id: Mapped[int] = mapped_column(BigInteger)
     author_is_bot: Mapped[bool] = mapped_column(Boolean, default=False)
     # Display name as it read when the message was sent. Humans are named from their
     # profile and only fall back to this; its real job is bots, which have no profile.
@@ -572,13 +576,28 @@ class SearchMessage(Base):
     """
 
     __tablename__ = "search_message"
+    __table_args__ = (
+        # Per-channel counts (the Knowledge page) and a replay's totals read this index and
+        # never the rows, which is most of their cost on a big server. created_at comes
+        # before author_id so one channel's rows are also in time order. Serves every
+        # guild_id-only lookup too.
+        Index(
+            "ix_search_message_guild_channel", "guild_id", "channel_id", "created_at", "author_id"
+        ),
+        # One member's rows in one server, newest or oldest first (impressions, the export),
+        # and their per-channel counts on the member portal, which group by the stored name.
+        # Serves every author_id-only lookup too.
+        Index(
+            "ix_search_message_author_guild", "author_id", "guild_id", "created_at", "channel_name"
+        ),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)  # = fts rowid
-    guild_id: Mapped[int] = mapped_column(BigInteger, index=True)
+    guild_id: Mapped[int] = mapped_column(BigInteger)
     channel_id: Mapped[int] = mapped_column(BigInteger, index=True)
     channel_name: Mapped[str] = mapped_column(String(128), default="")
     message_id: Mapped[int] = mapped_column(BigInteger, unique=True, index=True)  # Discord id
-    author_id: Mapped[int] = mapped_column(BigInteger, index=True)
+    author_id: Mapped[int] = mapped_column(BigInteger)
     author_name: Mapped[str] = mapped_column(String(128), default="")
     content: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(

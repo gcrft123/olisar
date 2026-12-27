@@ -82,6 +82,9 @@ def _add_missing_columns(sync_conn) -> None:
 # removes an index from a database that already has it.
 _SUPERSEDED_INDEXES = (
     "ix_message_channel_id",  # channel_id leads ix_message_channel_created
+    "ix_message_author_id",  # author_id leads ix_message_author_guild
+    "ix_search_message_guild_id",  # guild_id leads ix_search_message_guild_channel
+    "ix_search_message_author_id",  # author_id leads ix_search_message_author_guild
 )
 
 
