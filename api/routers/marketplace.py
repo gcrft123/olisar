@@ -55,6 +55,8 @@ _TIMEOUT = 15.0
 # Registry lookups in flight at once when a page asks about every extension it lists.
 _LOOKUPS_AT_ONCE = 6
 _NS_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+# A publisher handle someone picks: the registry's HANDLE_RE (registry/src/index.ts).
+_HANDLE_RE = re.compile(r"^[a-z0-9_-]{2,64}$")
 _VER_RE = re.compile(r"^[A-Za-z0-9._-]{1,32}$")
 
 
@@ -428,8 +430,8 @@ async def register(body: MarketplaceRegisterIn, admin: AdminUser = Depends(requi
     the public key, handle, nonce and signature are sent."""
     _operator(admin)
     handle = (body.handle or "").strip().lower()
-    if not _NS_RE.match(handle):
-        raise HTTPException(status_code=400, detail="handle must be 2-64 chars: a-z, 0-9, _ or -")
+    if not _HANDLE_RE.match(handle):
+        raise HTTPException(status_code=400, detail="a handle is 2 to 64 characters: a-z, 0-9, _ or -")
     async with session_scope() as session:
         ident = await signing.ensure_identity(session)
         r = await _register_publisher(ident, handle)

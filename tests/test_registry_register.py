@@ -137,6 +137,20 @@ class RegisterTests(_DB):
         (body,) = registry.bodies(REGISTER)
         self.assert_signed_proof(body, registry.nonces[0], "acme", ident.public_key)
 
+    async def test_a_handle_the_registry_would_refuse_is_never_sent(self) -> None:
+        for handle in ("a", " a ", "", "a" * 65, "has space", "dot.ted"):
+            with self.subTest(handle=handle):
+                registry = _FakeRegistry()
+                with self.wired(registry), self.assertRaises(HTTPException) as caught:
+                    await marketplace.register(MarketplaceRegisterIn(handle=handle), self.admin)
+                self.assertEqual(caught.exception.status_code, 400)
+                self.assertIn("2 to 64 characters", caught.exception.detail)
+                self.assertEqual(registry.calls, [])
+        for handle in ("ab", "a" * 64):
+            with self.subTest(handle=handle), self.wired(_FakeRegistry()):
+                out = await marketplace.register(MarketplaceRegisterIn(handle=handle), self.admin)
+                self.assertEqual(out["handle"], handle)
+
     async def test_no_register_call_when_the_challenge_fails(self) -> None:
         registry = _FakeRegistry(challenge_status=404)
         with self.wired(registry):

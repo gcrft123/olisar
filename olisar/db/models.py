@@ -1302,7 +1302,8 @@ class ReplayRun(Base):
     step found in ``state``, so a restart, a spent daily allowance or a failed request
     carries on from where it stopped rather than starting over. One runs at a time per
     server. ``report`` is the finished replay; it quotes members, so it's scrubbed when one
-    of them is forgotten and redacted again each time it's served (olisar/replay/store.py).
+    of them is forgotten, redacted again each time it's served (olisar/replay/store.py), and
+    deleted when the server's memory is cleared (olisar/memory/purge.py ``wipe_brain``).
     """
 
     __tablename__ = "replay_run"

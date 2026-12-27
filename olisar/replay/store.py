@@ -10,6 +10,8 @@ A report quotes members, so it's handled like the rest of their data:
   message.
 * Scrubbed on ``/forget-me`` (``scrub_user``, called from olisar/memory/purge.py), along
   with the run's working state, which holds what the models were shown.
+* Deleted with the rest of the server's memory (``wipe_brain``, same file). A run being made
+  at that moment finds its row gone at its next write (``RunGone``) and stops there.
 """
 
 from __future__ import annotations
@@ -67,24 +69,35 @@ async def due_runs(session: AsyncSession, now: datetime) -> list[tuple[int, int]
     return out
 
 
-async def save(run_id: int, **fields) -> None:
-    """Write fields on a run in a short transaction of its own, touching ``updated_at``."""
+class RunGone(Exception):
+    """The run was deleted while it was being made: its server's memory was cleared."""
+
+
+async def save(run_id: int, started_at: datetime, **fields) -> None:
+    """Write fields on a run in a short transaction of its own, touching ``updated_at``.
+
+    Raises RunGone if the run has been deleted. ``started_at`` is part of finding it because
+    SQLite gives a deleted newest row's id to the next one: by id alone, a run that outlived
+    its server's memory would write what it had read into whichever replay started next."""
     fields.setdefault("updated_at", utcnow())
     async with session_scope() as session:
-        await session.execute(update(ReplayRun).where(ReplayRun.id == run_id).values(**fields))
-
-
-async def add_spend(run_id: int, *, requests: int, input_tokens: int, output_tokens: int, cost_usd: float) -> None:
-    async with session_scope() as session:
-        await session.execute(
-            update(ReplayRun).where(ReplayRun.id == run_id).values(
-                requests=ReplayRun.requests + requests,
-                input_tokens=ReplayRun.input_tokens + input_tokens,
-                output_tokens=ReplayRun.output_tokens + output_tokens,
-                cost_usd=ReplayRun.cost_usd + cost_usd,
-                updated_at=utcnow(),
-            )
+        done = await session.execute(
+            update(ReplayRun).where(ReplayRun.id == run_id, ReplayRun.started_at == started_at).values(**fields)
         )
+    if done.rowcount == 0:
+        raise RunGone(run_id)
+
+
+async def add_spend(
+    run_id: int, started_at: datetime, *, requests: int, input_tokens: int, output_tokens: int, cost_usd: float,
+) -> None:
+    await save(
+        run_id, started_at,
+        requests=ReplayRun.requests + requests,
+        input_tokens=ReplayRun.input_tokens + input_tokens,
+        output_tokens=ReplayRun.output_tokens + output_tokens,
+        cost_usd=ReplayRun.cost_usd + cost_usd,
+    )
 
 
 def stalled(run: ReplayRun, now: datetime) -> bool:

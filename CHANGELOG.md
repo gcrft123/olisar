@@ -206,7 +206,7 @@ When a bot moved to another host, its Tailscale device stayed behind. The new ho
 
 [77e705f] — Troubleshooting lists numbered checks for each problem, starting with the most likely cause.
 
-[77e705f] — Privacy & data now covers memory replays: what they store, that making one sends indexed messages to Google Gemini, that `/forget-me` takes a member out of them, and that Clear memory leaves finished ones in place.
+[77e705f] — Privacy & data now covers memory replays: what they store, that making one sends indexed messages to Google Gemini, that `/forget-me` takes a member out of them, and that Clear memory deletes them.
 
 [f1d7c46] — Moving a bot takes its Tailscale device along with its data, so its console address and Discord redirect URL stay the same.
 
@@ -277,6 +277,20 @@ When a bot moved to another host, its Tailscale device stayed behind. The new ho
 [b7cc668] — Links to the setup guides in the console's Docs tab now open on the docs site instead of doing nothing.
 
 [fd709c5] — On the docs site, subheadings in the setup guides no longer appear at the same size as main headings, and a warning no longer shows as raw text.
+
+[20eba02] — Clear memory deletes the server's memory replays, which can name and quote members. One being made at the time stops and saves nothing.
+
+[69e8c5d] — The dialog for turning off the PIN on settings changes says that members with Manage Server and the operator could then make them, not anyone who can use Olisar.
+
+[1455313] — The Report this extension button on an installed extension shows only for the operator, the one person whose report the API accepts.
+
+[e326819] — The note on editing a built-in extension says that your edits stay until a release ships a newer version of it.
+
+[4700688] — A one-character publisher handle is refused with the length it needs before anything is sent to the marketplace.
+
+[44c13d9] — The setup wizard and the server install script say "console" where they said "dashboard".
+
+[e1b7ee3] — The line `/privacy` adds about the member portal has a label on the Command replies page instead of `privacy_portal`.
 
 ## [2.1] — 2026-11-11
 

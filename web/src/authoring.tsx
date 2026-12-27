@@ -86,7 +86,7 @@ export default function ExtensionEditor(props: {
         setName(p.name || '')
         setManifest(p.manifest)
         setStatus(p.kind === 'builtin'
-          ? { kind: 'info', msg: 'Built-in extension. Editing it stops it updating with new releases.' }
+          ? { kind: 'info', msg: 'Built-in extension. Your edits stay until a release ships a newer version of it, which replaces them.' }
           : null)
       } catch (e: any) { if (alive) setStatus({ kind: 'err', msg: e.message }) }
     })()

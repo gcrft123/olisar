@@ -601,6 +601,7 @@ const MSG_LABELS: Record<string, string> = {
   forget_me: '/forget-me', forget_me_optout: '/forget-me (opt-out line)',
   dm_indexing: '/dm-indexing',
   proactive: '/olisar proactive', privacy: '/privacy',
+  privacy_portal: '/privacy (member portal line)',
   rate_limit: 'When rate-limited', budget_spent: 'When the budget is spent',
   blank_fallback: 'When it draws a blank',
   access_denied: 'When access is denied',
@@ -1130,7 +1131,7 @@ function PinActionsCard({ initial }: { initial: string[] }) {
   const write = async (key: string, v: boolean) => {
     if (!v && !(await confirmDialog({
       title: `Let ${botName()} change its settings without the PIN?`,
-      message: `Anyone who can use ${botName()} on this server could rewrite its persona, behavior and knowledge from Discord.`,
+      message: `Anyone with Manage Server on this server, and the operator, could rewrite its persona, behavior and knowledge from Discord.`,
       confirmLabel: 'Turn off',
       tone: 'danger',
     }))) return
@@ -1349,7 +1350,7 @@ function ClearMemoryCard({ serverName }: { serverName?: string }) {
       message: (
         <>
           This erases everything {botName()} has learned about this server: conversation memory, summaries, the
-          search index, remembered facts, the glossary, its read on each member, and the knowledge base. Its persona, behavior, channel modes, and command replies are kept.{' '}
+          search index, remembered facts, the glossary, its read on each member, memory replays, and the knowledge base. Its persona, behavior, channel modes, and command replies are kept.{' '}
           <strong style={{ color: 'var(--danger)' }}>This can't be undone.</strong>
         </>
       ),
@@ -1381,7 +1382,7 @@ function ClearMemoryCard({ serverName }: { serverName?: string }) {
       <Field
         plain
         label="Clear memory"
-        desc={`Erases everything on this page and everything ${botName()} remembers about this server — the glossary, the search index, and its read on each member. Persona, behavior, channel modes and command replies are kept. This can't be undone.`}
+        desc={`Erases everything on this page and everything ${botName()} remembers about this server — the glossary, the search index, memory replays, and its read on each member. Persona, behavior, channel modes and command replies are kept. This can't be undone.`}
       >
         <button className="danger" onClick={clearMemory} disabled={busy}>
           {busy ? <><span className="spinner" /> Clearing…</> : 'Clear memory'}
@@ -1960,7 +1961,7 @@ function ExtensionDetail(props: { e: any; isOperator?: boolean; onToggle: (k: st
       if (!info.registered) {
         const handle = (await promptDialog({
           title: 'Choose a publisher handle',
-          message: 'Your marketplace namespace (a-z 0-9 _ -).',
+          message: 'Your marketplace namespace: 2 to 64 characters, a-z 0-9 _ -.',
           prompt: { placeholder: 'handle' },
           confirmLabel: 'Register',
         }))?.trim()
@@ -2090,7 +2091,7 @@ function ExtensionDetail(props: { e: any; isOperator?: boolean; onToggle: (k: st
             {props.isOperator && e.has_code && (
               <button className="ghost icon-btn" onClick={() => props.onEdit(e.key)} data-tip="Edit code" aria-label="Edit extension code"><Icon.edit size={16} /></button>
             )}
-            {marketplace && ref && (
+            {props.isOperator && marketplace && ref && (
               <button className="danger icon-btn sm" data-tip="Report this extension" onClick={() => setReporting(true)} aria-label="Report"><Icon.flag size={15} /></button>
             )}
             <Toggle value={e.enabled} onChange={(v) => props.onToggle(e.key, v)} ariaLabel={`Enable ${e.name}`} />
@@ -2750,7 +2751,7 @@ function Marketplace(props: { onBack: () => void; onInstalled: (key: string) => 
   const changeHandle = async () => {
     const h = (await promptDialog({
       title: 'Change publisher handle',
-      message: 'Your new namespace in the marketplace (a-z 0-9 _ -). Verification carries over.',
+      message: 'Your new namespace in the marketplace: 2 to 64 characters, a-z 0-9 _ -. Verification carries over.',
       prompt: { defaultValue: pubInfo?.handle || '', placeholder: 'handle' },
       confirmLabel: 'Change handle',
     }))?.trim()

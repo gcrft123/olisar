@@ -1569,7 +1569,7 @@ The portal is off by default and configured per server. Before you can turn it o
 2. In the **Member portal** card, turn on **Open the portal**. It saves as soon as you flip it.
 3. To let members read the profile Olisar wrote about them, also turn on **Show each member their impression** and confirm.
 
-Once the portal is open, \`/privacy\` adds a link to it at the end of its message, which is how most members find it. You can reword that line under \`privacy_portal\` on [Command replies](#replies).
+Once the portal is open, \`/privacy\` adds a link to it at the end of its message, which is how most members find it. You can reword that line under **/privacy (member portal line)** on [Command replies](#replies).
 
 Members sign in at the same web address as the console. Anyone with **Manage Server** on any server Olisar is in gets the console instead of the portal. A member in more than one server with the portal open can switch between servers at the top of the page.
 
@@ -1639,7 +1639,7 @@ Most slash-command confirmations are self-explanatory. The table below covers au
 | **When it draws a blank** | A reply failed or came back empty, including with no Gemini key. Adds a **Report this** button when remote access is on ([Console settings](#settings)). | None |
 | **When access is denied** | Someone blocked by [Access control](#access) runs \`/ask\` or \`/catchup\`. Shown privately; regular chat gets no reply. | None |
 | **When a tool needs the PIN** | Olisar asks for the tool PIN before changing its settings. Never pings anyone, and can't be rewritten from Discord chat. | \`{tool}\`, \`{details}\`, \`{seconds}\` |
-| **privacy_portal** | Added to the end of \`/privacy\` when the [member portal](#member-portal) is open. | \`{url}\` |
+| **/privacy (member portal line)** | Added to the end of \`/privacy\` when the [member portal](#member-portal) is open. | \`{url}\` |
 
 In **When a tool needs the PIN**, \`{tool}\` is the tool name (such as \`change_setting\`), \`{details}\` describes what the edit will do, and \`{seconds}\` is how long the prompt waits. If your custom text leaves out \`{details}\`, Olisar adds it on a new line so whoever types the PIN can see what they're approving.
 
@@ -1860,7 +1860,8 @@ Each row names the admin who made the change. Changes requested from Discord sho
 | The search index | Access rules and extensions |
 | Every member's impression and remembered facts | Members' opt-outs |
 | The glossary | DMs, and every other server's data |
-| The knowledge base | Usage stats, and memory replays already made |
+| The knowledge base | Usage stats |
+| Memory replays, including one being made | |
 
 After clearing memory, Olisar indexes new messages as they arrive, but doesn't read back through older history until you press **Re-index all**. The Activity log records one line with the counts of what was erased.
 
@@ -3207,6 +3208,8 @@ Updates must be signed by the same signing key as the installed version. If the 
 
 ## Report a bad extension
 
+Only the operator can report an extension.
+
 1. Press the flag button (**Report this extension**) on the extension's marketplace listing or its panel.
 2. Describe what happened under **What went wrong?**.
 3. Optionally press **Add attachments** (up to 8 files, 3 MB each) or **Add bot logs**.
@@ -3629,7 +3632,7 @@ Members run these slash commands in any server Olisar is in. Slash commands don'
 ## Admin controls
 
 - On [Channels](tab:channels), each channel's mode controls whether Olisar keeps conversation memory there, and **not indexed** keeps it out of the search index and erases what's already indexed. See [Channels](#channels).
-- **Clear memory**, at the bottom of [Knowledge](tab:knowledge), permanently erases everything Olisar learned about one server. It removes conversation memory, summaries, the search index, remembered facts, the glossary, member profiles and impressions, and the knowledge base, while keeping settings, opt-outs, DMs, and any memory replays already made. There's no undo.
+- **Clear memory**, at the bottom of [Knowledge](tab:knowledge), permanently erases everything Olisar learned about one server. It removes conversation memory, summaries, the search index, remembered facts, the glossary, member profiles and impressions, the knowledge base, and memory replays, while keeping settings, opt-outs, and DMs. There's no undo.
 - When Olisar leaves a server, that server's data stays in the database, and neither \`/forget-me\` nor the console can reach it anymore. Run **Clear memory** before removing Olisar if you want that server's data deleted.
 `,
   },

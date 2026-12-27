@@ -13,11 +13,14 @@ How a run stops partway:
   until the first of the month, Pacific.
 * Anything else: failed, with the reason. Try again in the console queues it again.
 * The bot shuts down: the run stays "running" and is picked up when the bot is back.
+* The server's memory is cleared (``store.RunGone``): the run was deleted, and nothing it
+  read is written back.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import time
 from dataclasses import dataclass, field
@@ -48,6 +51,8 @@ class NothingToReplay(Exception):
 @dataclass
 class Context:
     run_id: int
+    started_at: datetime   # with run_id, which run this is (store.save)
+    step: str
     guild_id: int
     roster: Roster
     now: datetime
@@ -65,17 +70,20 @@ class Context:
     def report(self) -> dict:
         return self.state.setdefault("report", {})
 
+    async def save(self, **fields) -> None:
+        await store.save(self.run_id, self.started_at, **fields)
+
     async def tell(self, force: bool = False, **fields) -> None:
         """Update what the remembering screen shows; written at most every PROGRESS_EVERY."""
         self.progress.update(fields)
         if force or time.monotonic() - self._wrote >= PROGRESS_EVERY:
             self._wrote = time.monotonic()
-            await store.save(self.run_id, progress=dict(self.progress))
+            await self.save(progress=dict(self.progress))
 
     async def keep(self) -> None:
         """Persist the state: everything found so far survives a stop from here on."""
         self.report["people"] = self.people.seen
-        await store.save(self.run_id, state=self.state, progress=dict(self.progress))
+        await self.save(state=self.state, progress=dict(self.progress))
 
     async def tallied(self) -> stats.Tally:
         if self.tally is None:
@@ -203,11 +211,13 @@ def first_of_next_month(now: datetime) -> datetime:
     return datetime(year, month, 1, tzinfo=PACIFIC).astimezone(timezone.utc)
 
 
-async def _load(run_id: int, roster: Roster, client, now: datetime) -> Context | None:
+async def _load(run_id: int, roster: Roster, client, now: datetime, guild_id: int | None) -> Context | None:
     async with session_scope() as session:
         run = await session.get(ReplayRun, run_id)
         if run is None or run.status not in ("queued", "running", "paused"):
             return None
+        if guild_id is not None and run.guild_id != guild_id:
+            return None   # deleted since it was found due, and its id is another server's run now
         guild_model = await session.scalar(select(GuildConfig.default_model).where(GuildConfig.guild_id == run.guild_id))
         # Bots that have since left aren't in the roster; the message table remembers them.
         gone_bots = set((await session.scalars(
@@ -215,14 +225,15 @@ async def _load(run_id: int, roster: Roster, client, now: datetime) -> Context |
         )).all())
         scope = await build_scope(session, run.guild_id, now=now, bots=roster.bot_ids() | {int(b) for b in gone_bots})
         state, progress, guild_id = dict(run.state or {}), dict(run.progress or {}), run.guild_id
+        started_at, step = run.started_at, run.step if run.step in STEPS else STEPS[0]
     names = await stats.profile_names(guild_id, sorted(scope_authors_hint(state)))
     people = stats.People(roster, scope.hidden, fallback=names, seen=dict((state.get("report") or {}).get("people") or {}))
-    ctx = Context(run_id=run_id, guild_id=guild_id, roster=roster, now=now, state=state, progress=progress,
+    ctx = Context(run_id=run_id, started_at=started_at, step=step, guild_id=guild_id, roster=roster, now=now, state=state, progress=progress,
                   scope=scope, people=people, guild_model=guild_model)
 
     async def spent(s: Spend) -> None:
-        await store.add_spend(run_id, requests=s.requests, input_tokens=s.input_tokens, output_tokens=s.output_tokens, cost_usd=s.cost_usd)
-        await store.save(run_id, state=ctx.state)
+        await store.add_spend(run_id, started_at, requests=s.requests, input_tokens=s.input_tokens, output_tokens=s.output_tokens, cost_usd=s.cost_usd)
+        await ctx.save(state=ctx.state)
 
     ctx.asker = Asker(state, guild_model=guild_model, save=spent, client=client)
     return ctx
@@ -233,43 +244,51 @@ def scope_authors_hint(state: dict) -> set[int]:
     return {int(k) for k in ((state.get("report") or {}).get("people") or {}) if str(k).isdigit()}
 
 
-async def advance(run_id: int, roster: Roster, *, client=None) -> str:
-    """Carry a run on from the step it's at. Returns the status it ends in."""
-    now = utcnow()
-    ctx = await _load(run_id, roster, client, now)
+async def advance(run_id: int, roster: Roster, *, client=None, guild_id: int | None = None) -> str:
+    """Carry a run on from the step it's at. Returns the status it ends in, or "gone" if
+    there's no such run (of ``guild_id``, when given) or it was deleted while this ran."""
+    ctx = await _load(run_id, roster, client, utcnow(), guild_id)
     if ctx is None:
         return "gone"
-    async with session_scope() as session:
-        run = await session.get(ReplayRun, run_id)
-        start_step = run.step if run.step in STEPS else STEPS[0]
-        run.status, run.error, run.paused_until, run.pause_reason = "running", "", None, ""
-        run.updated_at = now
-    log.info("replay %s: guild %s from %s", run_id, ctx.guild_id, start_step)
     try:
-        for step in STEPS[STEPS.index(start_step):]:
-            await store.save(run_id, step=step)
+        return await _advance(ctx)
+    except store.RunGone:
+        log.info("replay %s: deleted while it was being made", run_id)
+        return "gone"
+
+
+async def _advance(ctx: Context) -> str:
+    run_id = ctx.run_id
+    await ctx.save(status="running", error="", paused_until=None, pause_reason="")
+    log.info("replay %s: guild %s from %s", run_id, ctx.guild_id, ctx.step)
+    try:
+        for step in STEPS[STEPS.index(ctx.step):]:
+            await ctx.save(step=step)
             await ctx.tell(force=True, phase=PHASE[step], **({"chapters": chapters(ctx.report)} if PHASE[step] == 3 else {}))
             await STEP_FN[step](ctx)
             await ctx.keep()
+    except store.RunGone:
+        raise
     except BudgetSpent:
         until = first_of_next_month(utcnow())
-        await store.save(run_id, status="paused", paused_until=until, pause_reason="budget", state=ctx.state)
+        await ctx.save(status="paused", paused_until=until, pause_reason="budget", state=ctx.state)
         log.info("replay %s: paused on the monthly budget until %s", run_id, until)
         return "paused"
     except RateLimitExceeded:
         until = next_reset()
-        await store.save(run_id, status="paused", paused_until=until, pause_reason="quota", state=ctx.state)
+        await ctx.save(status="paused", paused_until=until, pause_reason="quota", state=ctx.state)
         log.info("replay %s: paused on today's allowance until %s", run_id, until)
         return "paused"
     except asyncio.CancelledError:
-        await store.save(run_id, state=ctx.state)
+        with contextlib.suppress(store.RunGone):
+            await ctx.save(state=ctx.state)
         raise
     except NothingToReplay as exc:
-        await store.save(run_id, status="failed", error=str(exc), state=ctx.state)
+        await ctx.save(status="failed", error=str(exc), state=ctx.state)
         return "failed"
     except Exception as exc:  # noqa: BLE001 — any failure leaves the run for Try again
         log.exception("replay %s failed at %s", run_id, ctx.progress.get("phase"))
-        await store.save(run_id, status="failed", error=f"{type(exc).__name__}: {exc}"[:500], state=ctx.state)
+        await ctx.save(status="failed", error=f"{type(exc).__name__}: {exc}"[:500], state=ctx.state)
         return "failed"
     report = ctx.report
     report["people"] = ctx.people.seen
@@ -279,7 +298,7 @@ async def advance(run_id: int, roster: Roster, *, client=None) -> str:
         hidden = await hidden_users(session, ctx.guild_id, utcnow())
     report = store.redact(report, {str(u) for u in hidden}, resolve=False)
     await ctx.tell(force=True, phase=4, chapters=chapters(report))
-    await store.save(run_id, status="done", finished_at=utcnow(), report=report, state={"calls": {}}, step="done")
+    await ctx.save(status="done", finished_at=utcnow(), report=report, state={"calls": {}}, step="done")
     log.info("replay %s: done", run_id)
     return "done"
 

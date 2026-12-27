@@ -137,7 +137,7 @@ if [ -n "$URL" ]; then
   say "Olisar is live."
   cat <<EOF
 
-  Dashboard / public URL:   $URL
+  Console / public URL:     $URL
   Discord OAuth redirect:   ${URL%/}/auth/callback
 
 Next steps:
