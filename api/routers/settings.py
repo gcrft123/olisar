@@ -208,6 +208,7 @@ async def get_remote(request: Request, _: AdminUser = Depends(require_admin)) ->
     status = {
         "available": mgr is not None,
         "running": bool(mgr and mgr.running),
+        "starting": bool(mgr and mgr.starting),
         "helper": bool(funnel_helper_path()),
         # In a headless server deployment the funnel is env-managed (always on); the
         # console uses this to hide the on/off toggle it can't drive here.
