@@ -186,6 +186,9 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG='${{ github.ref_name }}'
+          # On a re-run, patch files from the first one would build that .dmg's app, not this one's.
+          gh release view "$TAG" --json assets --jq '.assets[].name | select(contains(".delta."))' |
+            while read -r name; do gh release delete-asset "$TAG" "$name" --yes; done
           gh release upload "$TAG" desktop/out/*.dmg --clobber
 
       # The files an installed Mac app patches itself with, so an update downloads what changed

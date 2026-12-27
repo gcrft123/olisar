@@ -11,6 +11,10 @@
 # one release to the next: nothing in those layers names the release or the time it was built.
 # `COPY --link` keeps them the same when the base image under them moves, too.
 
+# The base of every Python stage. They have to match: one compiles the standard library another
+# runs, and Python doesn't check those .pyc files against their source.
+ARG PYTHON_IMAGE=python:3.13-slim
+
 # 1) Build the dashboard (served same-origin by FastAPI at "/").
 FROM node:20-slim AS web
 WORKDIR /web
@@ -36,13 +40,13 @@ RUN CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags="-s -w" -o /out/ap
 #    sqlite-vec / cryptography / lxml ship prebuilt aarch64 wheels).
 #    First, the lock without this project's own version in it: a release bumps that and
 #    nothing else, and it used to rebuild (and make every server pull) every package.
-FROM python:3.13-slim AS lock
+FROM ${PYTHON_IMAGE} AS lock
 WORKDIR /lock
 COPY pyproject.toml uv.lock ./
 RUN sed -i '0,/^version = .*/s//version = "0"/' pyproject.toml \
     && sed -i '/^name = "discord-olisar"$/{n;s/.*/version = "0"/}' uv.lock
 
-FROM python:3.13-slim AS deps
+FROM ${PYTHON_IMAGE} AS deps
 RUN apt-get update && apt-get install -y --no-install-recommends build-essential \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
@@ -66,7 +70,7 @@ RUN cd /usr/local/lib/python3.13 \
     && find /stdlib -exec touch -h -d @0 {} +
 
 # 4) Runtime image.
-FROM python:3.13-slim
+FROM ${PYTHON_IMAGE}
 RUN useradd -m -u 10001 olisar
 WORKDIR /app
 COPY --link --from=deps /venv/ /
