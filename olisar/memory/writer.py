@@ -10,6 +10,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 from sqlalchemy import Select, and_, delete, func, or_, select, update
+from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from olisar.db.models import (
@@ -228,6 +229,36 @@ async def upsert_profile(
         profile.joined_at = joined_at
     profile.last_seen = utcnow()
     return profile
+
+
+async def upsert_roster(session: AsyncSession, guild_id: int, members: list[dict]) -> None:
+    """``upsert_profile`` for many members of a server at once. Each has ``user_id``,
+    ``display_name``, ``avatar``, ``roles`` and ``joined_at``."""
+    if not members:
+        return
+    # As in upsert_profile: a profile created now starts opted out for someone who asked.
+    opted_out = set((await session.scalars(
+        select(MemoryOptOut.user_id).where(MemoryOptOut.user_id.in_([m["user_id"] for m in members]))
+    )).all())
+    now = utcnow()
+    row = insert(UserProfile)
+    new = row.excluded
+    await session.execute(
+        row.on_conflict_do_update(
+            index_elements=["user_id", "guild_id"],
+            set_={
+                "display_name": func.coalesce(func.nullif(new.display_name, ""), UserProfile.display_name),
+                "avatar": func.coalesce(func.nullif(new.avatar, ""), UserProfile.avatar),
+                "roles": new.roles,
+                "joined_at": func.coalesce(new.joined_at, UserProfile.joined_at),
+                "last_seen": new.last_seen,
+            },
+        ),
+        [
+            {**m, "guild_id": guild_id, "memory_opt_out": m["user_id"] in opted_out, "last_seen": now}
+            for m in members
+        ],
+    )
 
 
 async def _ensure_dm_channel(session: AsyncSession, channel_id: int) -> None:

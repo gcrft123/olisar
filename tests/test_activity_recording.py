@@ -111,14 +111,10 @@ class RosterTests(_Db):
             _member(303, "MEE6", bot=True, joined=joined, guild=guild),
         ]
 
-        async def fetch_members(limit=None):
-            for p in people:
-                yield p
-
-        guild.fetch_members = fetch_members
+        guild.chunked, guild.members = True, people
         cog = members_cog.Members(SimpleNamespace(guilds=[guild]))
         with patch.object(members_cog, "session_scope", self.scope):
-            await cog.on_ready()
+            await cog.on_provisioned()
 
         profiles = {p.user_id: p for p in await self.rows(UserProfile)}
         self.assertEqual(set(profiles), {ADA, 302})  # no profile, and no count, for a bot
