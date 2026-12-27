@@ -30,6 +30,10 @@ if TYPE_CHECKING:
 log = logging.getLogger("olisar.sandbox.runner")
 
 _pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="ext-sandbox")
+# A slash command holds its thread while it waits for someone to fill in a modal or click a
+# button, for up to COMMAND_WALL_SECONDS. Those runs get threads of their own, so a few people
+# with a modal open can't keep every tool, button and event handler waiting.
+_command_pool = ThreadPoolExecutor(max_workers=16, thread_name_prefix="ext-command")
 
 
 async def _invoke(
@@ -62,7 +66,8 @@ async def _invoke(
 
         return engine.invoke(compiled_js, kind, name, payload, perform, **limits)
 
-    return await loop.run_in_executor(_pool, job)
+    pool = _command_pool if wall_seconds >= engine.COMMAND_WALL_SECONDS else _pool
+    return await loop.run_in_executor(pool, job)
 
 
 async def extract_manifest(compiled_js: str) -> dict:
