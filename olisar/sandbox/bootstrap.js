@@ -136,6 +136,11 @@
     if (ok) p.res(JSON.parse(payload)); else p.rej(new Error(payload));
   };
 
+  // Where the run stands: 2 finished, 1 has requests queued, 0 neither. The host takes this
+  // function and __settle before the author's code runs. Called, they're held to the CPU
+  // limit; a read of a global from Python isn't, and the author can put a getter on one.
+  g.__state = function () { return g.__DONE ? 2 : g.__QUEUED ? 1 : 0; };
+
   // Manifest extraction (authoring/compile): the spec minus handler functions.
   g.__collectManifest = function () {
     var s = g.__SPEC;

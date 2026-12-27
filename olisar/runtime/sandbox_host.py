@@ -25,7 +25,7 @@ import struct
 import sys
 import threading
 import time
-from typing import Any, BinaryIO
+from typing import Any, BinaryIO, Callable, NamedTuple
 
 # The C extension itself: the quickjs package around it imports concurrent.futures and
 # logging, which take longer to load than everything else here.
@@ -92,6 +92,16 @@ class _Watchdog:
 _watchdog = _Watchdog()
 
 
+class _Sandbox(NamedTuple):
+    """A context with the bootstrap loaded and none of an author's code yet. The bridge
+    functions are taken now because ``Context.get`` ignores the time limit and holds the GIL:
+    once the author's code has run, a global could have a getter that never returns."""
+
+    ctx: Context
+    state: Callable[[], int]
+    settle: Callable[[Any, bool, str], None]
+
+
 class _Budget:
     """One run's CPU allowance, spent across every turn of the pump.
 
@@ -124,18 +134,19 @@ def _manifest(ctx: Context, budget: _Budget, js: str) -> dict:
         raise RuntimeError(f"manifest was not valid JSON: {exc}") from exc
 
 
-def _settle(ctx: Context, budget: _Budget, rid: Any, ok: bool, text: str) -> None:
+def _settle(box: _Sandbox, budget: _Budget, rid: Any, ok: bool, text: str) -> None:
     if ok:
         # Passed as an argument, so a large result isn't parsed as source first.
-        budget.call(budget.call(ctx.get, "__settle"), rid, True, text)
+        budget.call(box.settle, rid, True, text)
     else:
         # An error's text can hold a lone surrogate, which only survives as an escape.
-        budget.call(ctx.eval, f"__settle({json.dumps(rid)}, false, {json.dumps(text)})")
+        budget.call(box.ctx.eval, f"__settle({json.dumps(rid)}, false, {json.dumps(text)})")
 
 
 def _invoke(
-    ctx: Context, budget: _Budget, job: dict, inp: BinaryIO, out: BinaryIO,
+    box: _Sandbox, budget: _Budget, job: dict, inp: BinaryIO, out: BinaryIO,
 ) -> Any:
+    ctx = box.ctx
     kind, name = job["kind"], job["name"]
     try:
         budget.call(ctx.eval, job["js"])
@@ -149,10 +160,10 @@ def _invoke(
     idle_spins = 0
     while True:
         try:
-            if budget.call(ctx.get, "__DONE"):
+            if budget.call(box.state) == 2:
                 break
             ran = bool(budget.call(ctx.execute_pending_job))
-            queued = budget.call(ctx.get, "__QUEUED")
+            queued = budget.call(box.state) == 1
         except Exception as exc:
             raise RuntimeError(f"sandbox aborted (likely CPU limit): {exc}") from exc
 
@@ -165,7 +176,7 @@ def _invoke(
             if reply is None:
                 raise _ParentGone
             for rid, ok, text in reply["results"]:
-                _settle(ctx, budget, rid, ok, text)
+                _settle(box, budget, rid, ok, text)
 
         if not ran and not outbox:
             idle_spins += 1
@@ -174,25 +185,25 @@ def _invoke(
         else:
             idle_spins = 0
 
-    err = budget.call(ctx.get, "__ERROR")
+    err = budget.call(ctx.eval, "__ERROR")
     if err:
         raise RuntimeError(str(err))
-    raw = budget.call(ctx.get, "__RESULT")
+    raw = budget.call(ctx.eval, "__RESULT")
     return None if raw is None else json.loads(raw)
 
 
-def _fresh_context(bootstrap: str) -> Context:
+def _fresh_sandbox(bootstrap: str) -> _Sandbox:
     ctx = Context()
     ctx.eval(bootstrap)
-    return ctx
+    return _Sandbox(ctx, ctx.get("__state"), ctx.get("__settle"))
 
 
-def _run(ctx: Context, job: dict, inp: BinaryIO, out: BinaryIO) -> Any:
-    ctx.set_memory_limit(int(job["memory"]))
-    budget = _Budget(ctx, float(job["cpu"]))
+def _run(box: _Sandbox, job: dict, inp: BinaryIO, out: BinaryIO) -> Any:
+    box.ctx.set_memory_limit(int(job["memory"]))
+    budget = _Budget(box.ctx, float(job["cpu"]))
     if job.get("op") == "manifest":
-        return _manifest(ctx, budget, job["js"])
-    return _invoke(ctx, budget, job, inp, out)
+        return _manifest(box.ctx, budget, job["js"])
+    return _invoke(box, budget, job, inp, out)
 
 
 def main() -> None:
@@ -203,7 +214,7 @@ def main() -> None:
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     with open(_BOOTSTRAP, encoding="utf-8") as f:
         bootstrap = f.read()
-    ctx = _fresh_context(bootstrap)
+    box = _fresh_sandbox(bootstrap)
     threading.Thread(target=_watchdog.run, name="sandbox-watchdog", daemon=True).start()
     write_frame(out, {"op": "ready"})
     while True:
@@ -211,7 +222,7 @@ def main() -> None:
         if job is None:
             return
         try:
-            reply = {"op": "done", "result": _run(ctx, job, inp, out)}
+            reply = {"op": "done", "result": _run(box, job, inp, out)}
         except _ParentGone:
             return
         except Exception as exc:  # noqa: BLE001 - every failure reaches the parent as a SandboxError
@@ -226,4 +237,6 @@ def main() -> None:
             write_frame(out, {"op": "error", "message": f"couldn't return the result: {exc}"})
         # A fresh, hermetic context per run: nothing one extension leaves behind reaches the
         # next. Made now, while the parent has its answer, so the next run doesn't wait for it.
-        ctx = _fresh_context(bootstrap)
+        # The old one goes first, so its memory isn't held alongside.
+        box = None
+        box = _fresh_sandbox(bootstrap)
