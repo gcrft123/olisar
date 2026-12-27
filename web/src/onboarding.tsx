@@ -1,10 +1,13 @@
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { Suspense, createContext, lazy, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createForm, type Form } from './form'
 import { Icon } from './icons'
 import { fromToasts, restoreFocus } from './overlays'
-import { Docs } from './pages'
 import { SettingsModal, useFeedbackHost, type SectionId } from './settings'
 import type { FeedbackPrefill } from './feedback'
+import { PageBoundary, Spinner } from './ui'
+
+// Not a lazyPage: its reload would lose what's been typed into the wizard beside the docs.
+const Docs = lazy(() => import('./docspage'))
 
 // ── The first-run shell ─────────────────────────────────────────────────────────────
 // Setup, the server panel and sign-in share one frame: a thin rail on the far left (the logo,
@@ -170,7 +173,11 @@ function DocsDrawer({ section, onClose }: { section: string | null; onClose: () 
   }, [open, onClose])
   return (
     <aside id="onb-docs" ref={el} className={'docs-panel' + (open ? ' open' : '')} aria-label="Docs">
-      {ever && <Docs embedded start={section || undefined} />}
+      {ever && (
+        <PageBoundary page="Docs">
+          <Suspense fallback={<Spinner />}><Docs embedded start={section || undefined} /></Suspense>
+        </PageBoundary>
+      )}
     </aside>
   )
 }

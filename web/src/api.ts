@@ -54,8 +54,11 @@ function botHeaders(): Record<string, string> {
 // link it to the timeout controller so either source can cancel the same fetch. The abort reason
 // is what tells them apart afterwards — a timeout is the backend's fault and gets a message; a
 // cancel is the operator's own doing and must not be reported as a failure.
-async function req(path: string, opts: RequestInit & { timeoutMs?: number } = {}): Promise<any> {
-  const { timeoutMs, signal: callerSignal, ...init } = opts
+//
+// `quiet` leaves a 401 to the caller. The console asks who's signed in as it loads, and "no
+// one" there isn't a session being revoked.
+async function req(path: string, opts: RequestInit & { timeoutMs?: number; quiet?: boolean } = {}): Promise<any> {
+  const { timeoutMs, quiet, signal: callerSignal, ...init } = opts
   const headers: Record<string, string> = { 'Content-Type': 'application/json', ...botHeaders() }
   if (currentGuild) headers['X-Guild-Id'] = currentGuild
   // Sent on every member call rather than only the mutating ones: the server ignores it on
@@ -98,7 +101,7 @@ async function req(path: string, opts: RequestInit & { timeoutMs?: number } = {}
     window.location.reload()
     return new Promise(() => {})  // the page is going away; don't report the refused save
   }
-  if (res.status === 401) { onUnauthorized?.(); throw new Unauthorized('not authenticated') }
+  if (res.status === 401) { if (!quiet) onUnauthorized?.(); throw new Unauthorized('not authenticated') }
   if (!res.ok) {
     const body = await res.text().catch(() => '')
     let msg = body || res.statusText
@@ -136,8 +139,8 @@ export const api = {
   desktopClaim: (nonce: string) =>
     req('/auth/desktop/claim', { method: 'POST', body: JSON.stringify({ nonce }) }),
 
-  me: () => req('/api/me'),
-  guilds: () => req('/api/guilds'),
+  me: (quiet = false) => req('/api/me', { quiet }),
+  guilds: (quiet = false) => req('/api/guilds', { quiet }),
   pendingGuilds: () => req('/api/guilds/pending'),
   approveGuild: (id: string) => req(`/api/guilds/${id}/approve`, { method: 'POST' }),
   leaveGuild: (id: string) => req(`/api/guilds/${id}/leave`, { method: 'POST' }),
