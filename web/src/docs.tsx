@@ -3208,6 +3208,8 @@ Updates must be signed by the same signing key as the installed version. If the 
 
 ## Report a bad extension
 
+Only the operator can report an extension.
+
 1. Press the flag button (**Report this extension**) on the extension's marketplace listing or its panel.
 2. Describe what happened under **What went wrong?**.
 3. Optionally press **Add attachments** (up to 8 files, 3 MB each) or **Add bot logs**.

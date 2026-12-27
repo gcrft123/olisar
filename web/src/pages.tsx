@@ -2090,7 +2090,7 @@ function ExtensionDetail(props: { e: any; isOperator?: boolean; onToggle: (k: st
             {props.isOperator && e.has_code && (
               <button className="ghost icon-btn" onClick={() => props.onEdit(e.key)} data-tip="Edit code" aria-label="Edit extension code"><Icon.edit size={16} /></button>
             )}
-            {marketplace && ref && (
+            {props.isOperator && marketplace && ref && (
               <button className="danger icon-btn sm" data-tip="Report this extension" onClick={() => setReporting(true)} aria-label="Report"><Icon.flag size={15} /></button>
             )}
             <Toggle value={e.enabled} onChange={(v) => props.onToggle(e.key, v)} ariaLabel={`Enable ${e.name}`} />
