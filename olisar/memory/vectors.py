@@ -305,11 +305,13 @@ async def create_fts_tables(conn: AsyncConnection) -> None:
     the search_message table exists."""
     for stmt in _FTS_DDL:
         await conn.exec_driver_sql(stmt)
-    # One-time catch-up: index rows inserted before the triggers existed.
+    # One-time catch-up: index rows inserted before the triggers existed. What's indexed is
+    # read from the index's own docsize table: the FTS table keeps no content, so selecting
+    # its rowids reads search_message's and every row looks indexed already.
     await conn.exec_driver_sql(
         "INSERT INTO search_message_fts(rowid, content) "
         "SELECT id, content FROM search_message "
-        "WHERE id NOT IN (SELECT rowid FROM search_message_fts)"
+        "WHERE id NOT IN (SELECT id FROM search_message_fts_docsize)"
     )
 
 
@@ -428,13 +430,16 @@ async def knn(
 
 async def _is_big(session: AsyncSession, guild_id: int) -> bool:
     """Whether a guild has more message vectors than an exact scan is quick for, going by
-    how many chunks of codes it fills."""
+    how many chunks of codes it fills. One that's been searched by code already is."""
+    if guild_id in _reach.get(session.get_bind().engine, {}):
+        return True
     if not await _has_codes(session):
         return False
-    chunks = await session.scalar(
-        text(f"SELECT count(*) FROM {CODE_TABLE}_chunks WHERE partition00 = :g"), {"g": guild_id}
+    nth = await session.scalar(
+        text(f"SELECT 1 FROM {CODE_TABLE}_chunks WHERE partition00 = :g LIMIT 1 OFFSET :full"),
+        {"g": guild_id, "full": EXACT_UP_TO // _CODE_CHUNK},
     )
-    return (chunks or 0) * _CODE_CHUNK > EXACT_UP_TO
+    return nth is not None
 
 
 # How far from a query the scan of a guild's codes last had to look, by engine and guild.
