@@ -2,6 +2,36 @@
 
 Some replies Olisar meant as two messages went out as one, with an emoji pressed against the next word: "forgot you were the expert on yellow dustballs 💀could swear nyx had that same ugly tint lately". Nothing was dropping a break. Gemini reads the parts of a turn run together, so each reply Olisar had sent in pieces came back to it in the history as one glued line, and it wrote new replies the same way. Members' lines in the history were glued the same way, speaker into speaker.
 
+Olisar ran in two places: the computer with the desktop app on it, which has to stay on, or a cloud VM. A home server, a spare Mac or an old PC was left out, though it's already on all day and costs nothing extra. The server setup assumed what a cloud provider hands out: a public IP, port 22, a login that needs no password for `sudo`, and Ubuntu. Machines people own have a `.local` name or a LAN address, a password on `sudo`, another distribution, Docker switched off, or no Linux at all. Setup now signs in with a password or a key, looks at the machine before it changes anything, and says what deploying will do to it.
+
+Linux servers keep using Docker. On a Mac or a Windows PC, Docker means a virtual machine that only starts once someone signs in, so there the bot runs from the same build the desktop app uses, started by the system. That way it comes back after a power cut with nobody at the keyboard.
+
+Trying this on a slow machine showed that a server got three minutes to start a new release before the update was called a failure and undone. A first start there takes longer than that.
+
+### New
+
+[77cf58e] — A bot can run on a Linux machine you own, reached by a LAN address, a `.local` name, a domain or a Tailscale address, on any SSH port.
+
+[d127215] — A bot can run on a Mac or a Windows PC you own, with no Docker. It starts with the computer, restarts if it quits, and keeps the computer awake while it's on.
+
+[77cf58e] — Olisar can sign in to a server with the account's password, which it uses once to add its SSH key and set the server up, and doesn't save.
+
+[77cf58e] — Check connection says whether a deploy would work on a server and what it would install or change there. When something needs an administrator, it shows the command to run.
+
+[01d97b7] — Your own server is a choice in the setup wizard, in Move / change hosting, and when connecting to a server that already runs Olisar.
+
+[5f6d870] — The deploy step explains how to turn on SSH on a Mac or a Windows PC, and gives the command that adds Olisar's key to either.
+
+[2ada31e] — Each release carries builds for Mac and Windows servers.
+
+### Changed
+
+[77cf58e] — Setting up a Linux server installs Docker Compose when only that is missing and starts Docker when it's off, where before both stopped the deploy.
+
+[b327bce] — A release gets up to seven minutes to start on a server before it counts as failed, instead of three. One that keeps crashing is still caught early.
+
+[238befb] — The docs cover hosting on a machine you own: what it needs, what Olisar changes on it, and how to remove it.
+
 ### Fixed
 
 [9e328c5] — Olisar's earlier replies reach the model with a break between their messages, and members' lines with a line break between them.
@@ -9,6 +39,8 @@ Some replies Olisar meant as two messages went out as one, with an emoji pressed
 [5bab206] — A reply with an emoji run straight into a word is sent as two messages, split at the emoji.
 
 [7aa31c8] — A welcome message no longer prints a new member's username inside mention brackets, as in "welcome to rni <@xachilles1x>". Text an extension gets from the model shows a mention the model made up from a name as the plain name.
+
+[d127215] — Moving a bot from a server on an older release to this computer no longer fails with a database error.
 
 ## [2.1] — 2026-11-11
 
