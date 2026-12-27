@@ -235,6 +235,36 @@ class BatchedPurgeTests(unittest.IsolatedAsyncioTestCase):
                     self.assertGreaterEqual(others, 2)
                     await s.execute(text("DELETE FROM search_message"))
 
+    async def test_a_message_that_reuses_a_deleted_ones_row_id_is_kept(self):
+        await self._seed(HOME, MEMBER, 10)
+        async with session_scope() as s:
+            newest = await s.scalar(select(func.max(SearchMessage.message_id)))
+        commit, commits = AsyncSession.commit, []
+
+        async def commit_then_the_newest_is_replaced(session):
+            await commit(session)
+            commits.append(1)
+            if len(commits) != 2:  # after the first batch
+                return
+            with contextlib.closing(sqlite3.connect(self.path, timeout=0)) as bot:
+                freed = bot.execute(
+                    "SELECT id FROM search_message WHERE message_id = ?", (newest,)).fetchone()
+                bot.execute("DELETE FROM search_message WHERE message_id = ?", (newest,))
+                added = bot.execute(
+                    "INSERT INTO search_message (guild_id, channel_id, channel_name,"
+                    " message_id, author_id, author_name, content, created_at)"
+                    " VALUES (?, 50, '', ?, ?, '', 'new', '2026-01-01')",
+                    (HOME, newest + 1, MEMBER)).lastrowid
+                bot.commit()
+            self.assertEqual(freed, (added,))
+
+        with patch.object(AsyncSession, "commit", commit_then_the_newest_is_replaced):
+            async with session_scope() as s:
+                await clear_search_index(s, HOME)
+        self.assertGreater(len(commits), 3)
+        async with session_scope() as s:
+            self.assertEqual(list(await s.scalars(select(SearchMessage.message_id))), [newest + 1])
+
     async def test_the_wal_is_capped_and_truncated_after_a_big_purge(self):
         async with get_engine().connect() as conn:
             limit = (await conn.exec_driver_sql("PRAGMA journal_size_limit")).scalar()

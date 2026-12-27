@@ -25,7 +25,7 @@ from olisar.db.models import (
     snowflake_time,
     utcnow,
 )
-from olisar.memory.purge import purge_existing
+from olisar.memory.purge import purge_search_rows
 
 
 def _paused(pause_until) -> bool:
@@ -78,8 +78,8 @@ async def delete_channel_index(session: AsyncSession, guild_id: int, channel_id:
         .values(backfill_done=True, last_indexed_message_id=None)
     )
     await session.commit()
-    return await purge_existing(
-        session, SearchMessage, SearchMessage.guild_id == guild_id, SearchMessage.channel_id.in_(ids)
+    return await purge_search_rows(
+        session, SearchMessage.guild_id == guild_id, SearchMessage.channel_id.in_(ids)
     )
 
 
@@ -95,7 +95,7 @@ async def clear_search_index(session: AsyncSession, guild_id: int) -> int:
         .values(backfill_done=True, last_indexed_message_id=None)
     )
     await session.commit()
-    return await purge_existing(session, SearchMessage, SearchMessage.guild_id == guild_id)
+    return await purge_search_rows(session, SearchMessage.guild_id == guild_id)
 
 
 async def rearm_search_index(session: AsyncSession, guild_id: int) -> int:
@@ -116,7 +116,7 @@ async def rearm_search_index(session: AsyncSession, guild_id: int) -> int:
     # DMs are their own category: clearing their rows makes the DM backfill pass rebuild
     # them from the message table, since Discord can't page DM history.
     await session.commit()
-    await purge_existing(session, SearchMessage, SearchMessage.guild_id == 0)
+    await purge_search_rows(session, SearchMessage.guild_id == 0)
     return result.rowcount or 0
 
 
