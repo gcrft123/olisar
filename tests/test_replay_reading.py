@@ -14,6 +14,7 @@ connection can't write and outlives a cancelled run's thread.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import random
 import re
 import sqlite3
@@ -22,6 +23,7 @@ import time
 import unittest
 from collections import Counter
 from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
 
 from sqlalchemy import text
 
@@ -113,7 +115,10 @@ class ReadingTests(_Indexed):
         async def tell(p: dict) -> None:
             told.append(p)
 
-        tally = await stats.gather(self.scope, tell)
+        # Pages far smaller than a channel, so what's counted has to carry across them.
+        with patch.object(stats, "PAGE", 7):
+            tally = await stats.gather(self.scope, tell)
+        self.assertEqual(vars(tally), vars(await stats.gather(self.scope)))
         self.assertEqual(tally.messages, len(self.mine))
         self.assertEqual(tally.channels, Counter(r.channel_id for r in self.mine))
         self.assertEqual(tally.hourly, Counter(r.created_at.strftime("%Y-%m-%d %H") for r in self.mine))
@@ -129,6 +134,27 @@ class ReadingTests(_Indexed):
             self.assertEqual(sum(tally.by_channel[ch].values()), tally.channels[ch])
         self.assertEqual([t["read"] for t in told][-1], len(self.mine))
         self.assertEqual(len(told), 3)
+
+    async def test_the_sample_is_the_same_read_either_way(self) -> None:
+        """Front to back where the server is most of the database, through its index where
+        other servers are: the same messages, in the order they were stored."""
+        total = len(self.mine)
+        for size in (10_000, 100, 30):
+            step = max(1, total // size)
+            stored = sorted((r for r in self.mine if r.id % step == 0), key=lambda r: r.id)[:size]
+            wanted = [(r.author_id, r.channel_id, r.content) for r in stored]
+            for others, plan in ((20, "SCAN"), (0, "SEARCH")):
+                with (
+                    patch.object(pick, "SAMPLE", size), patch.object(pick, "OTHERS", others),
+                    contextlib.closing(sqlite3.connect(self.path)) as con,
+                ):
+                    seen: list[str] = []
+                    con.set_trace_callback(seen.append)
+                    got = pick._sample(con, self.scope, total)
+                    con.set_trace_callback(None)
+                    how = con.execute("EXPLAIN QUERY PLAN " + seen[-1]).fetchall()
+                self.assertIn(plan, how[0][3])
+                self.assertEqual([tuple(r[:3]) for r in got], wanted, (size, plan))
 
     async def test_an_empty_scope_reads_nothing(self) -> None:
         for scope in (Scope(guild_id=HOME, channels={}), Scope(guild_id=5, channels={10: "x"})):

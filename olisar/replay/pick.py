@@ -48,6 +48,9 @@ from olisar.replay.words import blocked, is_filler, line_problem, saying, strip_
 log = logging.getLogger("olisar.replay")
 
 SAMPLE = 60000          # messages read for discovery; counts come from the whole index
+# How many times a server's own messages the whole index can be before the sample is read
+# through the server's index instead of front to back.
+OTHERS = 20
 SHORTLIST = 12
 PER_DETECTOR = 4
 TEXT = 200
@@ -285,11 +288,15 @@ async def _names(ctx) -> set[str]:
 def _sample(con, scope: Scope, total: int) -> list:
     """An even spread of messages, oldest stored first. The order matters: it settles which of
     two equally common words is proposed. NOT INDEXED reads the table front to back, which is
-    that order, and quicker than following an index to a sixth of the rows."""
+    that order, and quicker than following an index to a sixth of the rows. In a database
+    that's mostly other servers' messages it would read all of those too, so there the
+    server's own are found through its index and sorted."""
     where, values = scope.raw()
+    stored = con.execute("SELECT max(id) FROM search_message").fetchone()[0] or 0
+    how, order = ("NOT INDEXED", "") if stored <= OTHERS * total else ("", "ORDER BY +id")
     return con.execute(
-        "SELECT author_id, channel_id, content, created_at FROM search_message NOT INDEXED "
-        f"WHERE {where} AND id % ? = 0 LIMIT ?", (*values, max(1, total // SAMPLE), SAMPLE),
+        f"SELECT author_id, channel_id, content, created_at FROM search_message {how} "
+        f"WHERE {where} AND id % ? = 0 {order} LIMIT ?", (*values, max(1, total // SAMPLE), SAMPLE),
     ).fetchall()
 
 

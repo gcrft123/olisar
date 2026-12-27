@@ -115,6 +115,10 @@ def message(row, scope: Scope, people: People, *, who: str | None = None) -> dic
     }
 
 
+# Rows of the index read at a time.
+PAGE = 20_000
+
+
 @dataclass
 class Tally:
     """What the gather pass counts, channel by channel."""
@@ -140,18 +144,22 @@ def _sizes(con, scope: Scope) -> list[tuple[int, int]]:
 def _channel(con, scope: Scope, channel_id: int) -> tuple[str, str, Counter, list[tuple[int, int, str]]]:
     """One channel: its first and last times, messages by hour, and each person's count and
     first time. Read in order straight off the (guild, channel, time, author) index, so the
-    messages themselves are never opened and nothing is sorted."""
+    messages themselves are never opened and nothing is sorted, and a page at a time, so a
+    channel with millions of them doesn't fill the memory."""
     where, values = scope.raw(channel_id)
-    rows = con.execute(
+    cursor = con.execute(
         f"SELECT created_at, author_id FROM search_message WHERE {where} ORDER BY created_at", values
-    ).fetchall()
-    if not rows:
-        return "", "", Counter(), []
-    counts = Counter(author for _, author in rows)
-    first = {author: at for at, author in reversed(rows)}
-    # An hour is the first 13 characters of a stored time: "2026-06-01 21".
-    hours = Counter(at[:13] for at, _ in rows)
-    return rows[0][0], rows[-1][0], hours, [(uid, counts[uid], first[uid]) for uid in sorted(counts)]
+    )
+    lo = hi = ""
+    counts, hours = Counter(), Counter()
+    first: dict[int, str] = {}
+    while rows := cursor.fetchmany(PAGE):
+        lo, hi = lo or rows[0][0], rows[-1][0]
+        counts.update(author for _, author in rows)
+        # An hour is the first 13 characters of a stored time: "2026-06-01 21".
+        hours.update(at[:13] for at, _ in rows)
+        first = {author: at for at, author in reversed(rows)} | first
+    return lo, hi, hours, [(uid, counts[uid], first[uid]) for uid in sorted(counts)]
 
 
 async def gather(scope: Scope, on_progress: Progress | None = None) -> Tally:
