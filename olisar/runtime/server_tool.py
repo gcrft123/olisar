@@ -15,7 +15,8 @@ An install is a folder in the account's home, with the same names and rules as o
   server.json       {"port", "tag", "previous"}: the release it's on, and the one before
   app/<tag>/        unpacked releases, those two only
   data/             the bot's data directory
-  logs/             olisar.log (rotating), and console.log, what the latest run printed
+  logs/             olisar.log (rotating), console.log, what the latest run printed,
+                    and console-before.log, what the one before it did
   off               there when the operator stopped it
   restart           a random string: a running bot exits when it changes, to be started again
   run.json          {"pid", "tag", "port", "started_at", "restart"}, by the running bot
@@ -53,7 +54,6 @@ FIRST_PORT = 8790
 HEALTH_TIMEOUT = 420   # seconds a release gets to pass its health check, as olisar-update.sh gives it
 UP_TIMEOUT = 60        # for the supervisor to start a bot (it waits 10 s between starts of one)
 STOP_TIMEOUT = 30      # for a bot to exit by itself
-CRASH_TIMEOUT = 20     # for one that crashes at each start to have printed all of why
 SERVICE_DOWN = "Olisar's service isn't running on that computer, so the bot can't start. Restart the computer, or set the server up again."
 STOPPED = "was stopped"
 
@@ -327,8 +327,19 @@ class Install:
         }
 
     def _console(self, lines: int) -> list[str]:
-        """The end of what the latest run printed. Windows keeps its errors in a second file."""
-        return _tail(self.logs / "console.log", lines) + _tail(self.logs / "console-error.log", lines)
+        """The end of what the latest run printed. Windows keeps its errors in a second file.
+
+        A bot that keeps crashing may be in the middle of a new try, which has printed little or
+        nothing yet, so of that one and the one before it, this is whichever printed more."""
+        def printed(when: str) -> list[Path]:
+            return [self.logs / f"console{when}.log", self.logs / f"console-error{when}.log"]
+
+        def size(files: list[Path]) -> int:
+            return sum(f.stat().st_size for f in files if f.exists())
+
+        latest, before = printed(""), printed("-before")
+        files = before if not self.off.exists() and size(before) > size(latest) else latest
+        return [line for f in files for line in _tail(f, lines)]
 
     def read_logs(self, which: str, lines: int) -> dict:
         found = _tail(self.logs / "olisar.log.1", 20000) + _tail(self.logs / "olisar.log", 20000)
@@ -454,20 +465,7 @@ class Install:
         return self._report(tag, False, status, message, why=why, log=log, rolled_back=True)
 
     def _last_log(self) -> str:
-        """The log of a release that failed. The supervisor empties the console at each new try,
-        so this waits for the latest one to have printed something and gone quiet."""
-        if self.running():
-            return self.status()["logs"]
-        deadline, fullest, before = time.monotonic() + CRASH_TIMEOUT, [], None
-        while time.monotonic() < deadline:
-            printed = self._console(20)
-            fullest = max(fullest, printed, key=lambda lines: len("".join(lines)))
-            if printed and printed == before:
-                fullest = printed
-                break
-            before = printed
-            time.sleep(1)
-        return "\n".join(_tail(self.logs / "olisar.log", 40) + fullest)
+        return self.status()["logs"]
 
     def _report(
         self, tag: str, ok: bool, status: str, message: str, *, why: str = "", log: str = "",

@@ -17,6 +17,9 @@ function Start-Bot($dir) {
   $exe = "$dir\app\$tag\backend\olisar-backend.exe"
   if (-not $tag -or -not [IO.File]::Exists($exe)) { return }
   $null = [IO.Directory]::CreateDirectory("$dir\logs")
+  foreach ($name in 'console', 'console-error') {  # why the last run ended
+    try { [IO.File]::Copy("$dir\logs\$name.log", "$dir\logs\$name-before.log", $true) } catch { }
+  }
   # Two files, because Start-Process won't send both to one.
   $process = Start-Process -FilePath $exe -ArgumentList "--server-run `"$dir`"" -WorkingDirectory $base `
     -WindowStyle Hidden -RedirectStandardOutput "$dir\logs\console.log" `

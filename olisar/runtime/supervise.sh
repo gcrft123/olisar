@@ -23,6 +23,7 @@ keep() {  # keep <folder>: run its bot, again each time it exits, for as long as
     exe="$1/app/$tag/backend/olisar-backend"
     if [ -n "$tag" ] && [ -x "$exe" ]; then
       mkdir -p "$1/logs"
+      cp "$1/logs/console.log" "$1/logs/console-before.log" 2>/dev/null  # why the last run ended
       "$exe" --server-run "$1" </dev/null >"$1/logs/console.log" 2>&1 &
       child=$!
       wait "$child"
