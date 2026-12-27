@@ -335,6 +335,7 @@ class _Native:
 
     async def load_import(self, conn, app_dir: str) -> None:
         await self._done(conn, app_dir, "import", timeout=600)
+        await self.power(conn, app_dir, "up")
 
     # ── releases ─────────────────────────────────────────────────────────────────
 

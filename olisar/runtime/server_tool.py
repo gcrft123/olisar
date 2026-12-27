@@ -378,7 +378,8 @@ class Install:
         return activity.collect(port=self.run_info().get("port"))
 
     def import_data(self) -> dict:
-        """Put the database and documents in ``import/`` in place of the bot's, and start it."""
+        """Put the database and documents in ``import/`` in place of the bot's, which is left
+        stopped: the app that sent them may have given up on the move by now."""
         new = self.dir / "import"
         if not (new / "olisar.db").is_file():
             return {"ok": False, "error": "The bot's data didn't reach the server."}
@@ -393,7 +394,7 @@ class Install:
         if (new / "kb_uploads").is_dir():
             shutil.copytree(new / "kb_uploads", kb, dirs_exist_ok=True)
         shutil.rmtree(new, ignore_errors=True)
-        return self.power("up")
+        return {"ok": True}
 
     def apply(self, tag: str, *, start: bool = False) -> dict:
         """Move the bot onto ``tag``, which is already unpacked in ``app/``, and go back to the

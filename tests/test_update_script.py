@@ -15,6 +15,7 @@ never silently started.
 
 from __future__ import annotations
 
+import concurrent.futures
 import json
 import os
 import shutil
@@ -75,6 +76,7 @@ case "$1" in
   pull)
     # What the console could read while the pull ran.
     [ -f "$STATE_DIR/data/updating.json" ] && cp "$STATE_DIR/data/updating.json" "$STATE_DIR/updating_during_pull.json"
+    [ -f "$STATE_DIR/pull_is_slow" ] && { touch "$STATE_DIR/pulling"; sleep 2; touch "$STATE_DIR/pulled"; }
     [ -f "$STATE_DIR/pull_fails" ] && { echo "manifest unknown" >&2; exit 1; }
     exit 0 ;;
   inspect)
@@ -524,6 +526,20 @@ class UpdateScriptTests(unittest.TestCase):
                 self.run_script("--tag", TAG)
                 self.assertIsNotNone(self.marked_during_pull())
                 self.assertFalse(self.marker_left())
+
+    def test_told_to_end_it_waits_for_docker_and_goes_no_further(self) -> None:
+        """How the app stops an install whose deploy it lost the connection to. The stop comes
+        once this is gone, so nothing Docker was still doing may outlast it."""
+        (self.stub_dir / "pull_is_slow").touch()
+        with concurrent.futures.ThreadPoolExecutor() as pool:
+            run = pool.submit(self.run_script, "--start", "--tag", TAG)
+            deadline = time.monotonic() + 20
+            while not (self.stub_dir / "pulling").exists() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            subprocess.run(["pkill", "-f", str(self.app / "olisar-update[.]sh")], check=True)
+            self.assertEqual(run.result(30).returncode, 143)
+        self.assertTrue((self.stub_dir / "pulled").exists())
+        self.assertNotIn("compose up", (self.stub_dir / "calls.log").read_text())
 
     def test_a_stopped_server_has_no_console_to_tell(self) -> None:
         self.write_compose(OLD_DIGEST)

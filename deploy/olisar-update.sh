@@ -73,6 +73,9 @@ cd "$DIR" || { echo "no such directory: $DIR" >&2; exit 1; }
 if command -v flock >/dev/null 2>&1; then
   exec 9>"${TMPDIR:-/tmp}/olisar-update.lock" && flock -w 1800 9 || true
 fi
+# Told to end, it lets a running docker command finish first, and keeps the lock until then.
+# Without this it would be gone at once, with a `sudo docker compose up` still at work.
+trap 'exit 143' TERM
 
 TAG=""; DIGEST=""; PREV_DIGEST=""; PREV_VERSIONS=""; FAIL_LOG=""; ROLLED_BACK=false; UPDATED=false
 

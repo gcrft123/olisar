@@ -339,7 +339,7 @@ class ServerToolTests(unittest.TestCase):
         self.assertEqual(docs_of(self.bot.data / "olisar.db"), [f"{kb}/a b.pdf", f"{kb}/c.pdf"])
         self.assertEqual([p.name for p in kb.iterdir()], ["a b.pdf"])
         self.assertFalse(new.exists() or (self.bot.data / "olisar.db-wal").exists())
-        self.assertTrue(self.bot.running())
+        self.assertFalse(self.bot.running(), "only the app, once it has the answer, starts it")
 
     def test_logs_leave_out_the_sign_in_link(self) -> None:
         self.bot.logs.mkdir()

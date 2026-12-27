@@ -117,6 +117,8 @@ class ConnectErrorTests(unittest.TestCase):
     def test_a_changed_host_key_at_home_may_be_another_network(self) -> None:
         self.assertIn("local network", str(machine.host_key_changed(self.HOME)))
         self.assertNotIn("local network", str(machine.host_key_changed(self.CLOUD)))
+        self.assertIn("set the server up again", str(machine.host_key_changed(self.CLOUD)))
+        self.assertIn("set it up on this computer again, then move it", str(machine.host_key_changed(self.CLOUD, hosted=False)))
 
 
 # A cloud VM as Oracle hands it over, and a home server that's been running Docker for years.

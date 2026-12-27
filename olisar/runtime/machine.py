@@ -139,7 +139,9 @@ class HostKeyChanged(ConnectFailed):
     """A server presented a different SSH host key than the first time the app connected."""
 
 
-def host_key_changed(server: Target) -> HostKeyChanged:
+def host_key_changed(server: Target, *, hosted: bool = True) -> HostKeyChanged:
+    """``hosted``: this bot runs there. One that doesn't has its data here, and setting it up on
+    the server would start it there without any."""
     elsewhere = (
         " This address only works on a local network, so you may just be on a different one, "
         "where another machine has it." if server.private else ""
@@ -147,7 +149,8 @@ def host_key_changed(server: Target) -> HostKeyChanged:
     return HostKeyChanged(
         f"{server.host} answered with a different SSH host key than the one Olisar saved the first "
         f"time it connected, so nothing was sent to it.{elsewhere} If you rebuilt or replaced the "
-        "server, reset this bot's hosting and set the server up again. If you didn't, "
+        "server, reset this bot under Settings → Bots, "
+        f"{'then set the server up again' if hosted else 'set it up on this computer again, then move it'}. If you didn't, "
         "something may be intercepting the connection."
     )
 

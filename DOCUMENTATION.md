@@ -1158,7 +1158,7 @@ Olisar remembers each server's SSH host key from the first connection and refuse
 
 On a LAN address, this can mean your computer is on a different local network where another machine happens to have that address. Switch back to the server's network, or use the server's Tailscale address instead.
 
-If you rebuilt or replaced the server at the same address, open **Settings > Bots**, press **Reset configuration** on the bot, and set it up again. If you didn't, and you're on the right network, something may be intercepting the connection.
+If you rebuilt or replaced the server at the same address, open **Settings > Bots**, press **Reset configuration** on the bot, and set it up on the server again. A bot that runs on this computer keeps its data here, so set that one up on this computer first, then move it to the server. If you didn't rebuild it, and you're on the right network, something may be intercepting the connection.
 
 #### Docker or `sudo` setup failed on Linux
 
