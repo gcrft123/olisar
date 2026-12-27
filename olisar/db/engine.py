@@ -87,8 +87,11 @@ def get_engine() -> AsyncEngine:
     path = current_db_path()
     engine = _engines.get(path)
     if engine is None:
+        # A reply can have several sessions open at once, one per lookup, and the default of 15
+        # connections in all was a handful of replies' worth. Past it a session waits up to 30
+        # seconds for one. They're opened as needed, and all but five close after use.
         engine = create_async_engine(
-            f"sqlite+aiosqlite:///{path}", echo=False, future=True
+            f"sqlite+aiosqlite:///{path}", echo=False, future=True, max_overflow=45
         )
         _register_connection_setup(engine)
         _engines[path] = engine

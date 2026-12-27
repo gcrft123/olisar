@@ -60,6 +60,7 @@ from olisar.tools import (
     DiscordActions,
     ToolContext,
     ack_declarations,
+    commit_tool_writes,
     execute_tool,
     presence_declarations,
     sandbox_tools,
@@ -754,6 +755,9 @@ async def _run_together(batch: list[tuple[str, dict]], ctx: ToolContext) -> list
         async with session_scope() as session:
             return await execute_tool(name, args, replace(ctx, session=session))
 
+    # The reply's own session gives its connection back first. Holding one while waiting for
+    # others is how a few replies at once could each keep the pool's last from the rest.
+    await commit_tool_writes("the last tool", ctx)
     # Every one is let finish before a failure is raised, so none is left running behind a
     # reply that has already given up.
     done = await asyncio.gather(*(run(*call) for call in batch), return_exceptions=True)

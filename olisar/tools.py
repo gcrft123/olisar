@@ -845,6 +845,9 @@ async def _dispatch(name: str, args: dict, ctx: ToolContext) -> str:
             try:
                 if not await _grounding_allowed(ctx.session, ctx.cfg_guild, running):
                     return "Web search is unavailable right now (this server's search limit) — answer from what you know."
+                # The check above took a connection from the pool. Give it back for the
+                # seconds Google takes: a few replies searching at once would hold them all.
+                await commit_tool_writes(name, ctx)
                 try:
                     text, sources = await get_gemini().search(args.get("query", ""))
                 except GroundingUnavailable:
@@ -855,7 +858,7 @@ async def _dispatch(name: str, args: dict, ctx: ToolContext) -> str:
                 await _count_search(ctx.session, ctx.cfg_guild)
                 # Before it stops counting as running: until this commits, a search in
                 # another session can't see it.
-                await _commit_tool_writes(name, ctx)
+                await commit_tool_writes(name, ctx)
             finally:
                 _searching[ctx.cfg_guild] -= 1
             log.info(
@@ -1078,8 +1081,9 @@ async def _recover_session(ctx: ToolContext) -> None:
         log.exception("couldn't roll back after a failed tool")
 
 
-async def _commit_tool_writes(name: str, ctx: ToolContext) -> None:
-    """Commit what a tool wrote as soon as it's done.
+async def commit_tool_writes(name: str, ctx: ToolContext) -> None:
+    """Commit what a tool wrote as soon as it's done, which also gives the session's
+    connection back to the pool until it's next used.
 
     SQLite has one writer at a time, and a reply's session holds that lock from its first
     write until it commits. Left open, it stays held through every model call after the
@@ -1172,7 +1176,7 @@ async def execute_tool(name: str, args: dict, ctx: ToolContext) -> str:
     ctx.tools_run.append(name)
     writes = ctx.settings_writes
     result = await _dispatch(name, args, ctx)
-    await _commit_tool_writes(name, ctx)
+    await commit_tool_writes(name, ctx)
     log.info("tool result: %s -> %s", name, _summarize(result))
     if name in ACTION_TOOLS and not _went_through(name, result, ctx.settings_writes > writes):
         ctx.failed.append(name)

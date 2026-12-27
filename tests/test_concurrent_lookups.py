@@ -115,6 +115,26 @@ class ConcurrentLookups(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.ctx.tools_run, ["web_search"] * 3)
         self.assertEqual(await self._used(), 3)
 
+    async def test_no_connection_is_held_while_google_searches(self):
+        """The reply's session and each search's used to keep theirs, so eight replies with
+        three searches each ran the pool dry and waited 30 seconds for it."""
+        held = []
+
+        async def search(query):
+            await asyncio.sleep(0.05)
+            held.append(engine.get_engine().pool.checkedout())
+            return "found", []
+
+        with patch.object(tools, "get_gemini", lambda: SimpleNamespace(search=search)):
+            async with session_scope() as s:
+                await s.get(GuildConfig, GUILD)
+                self.assertEqual(engine.get_engine().pool.checkedout(), 1)
+                ctx = tools.ToolContext(session=s, cfg_guild=GUILD, channel_id=1, user_id=2,
+                                        display_name="Ann", in_guild=True)
+                calls = [types.FunctionCall(name="web_search", args={"query": q}) for q in "abc"]
+                await pipeline._run_calls(calls, ctx)
+        self.assertEqual(held[0], 0)
+
     async def test_the_cap_on_calls_per_reply_still_holds(self):
         out = await self._reply(*[("web_search", {"query": q}) for q in "abcde"])
         self.assertEqual(self.search.ran, pipeline.LOOKUP_CALL_CAP)
