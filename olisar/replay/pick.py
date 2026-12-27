@@ -31,17 +31,19 @@ from __future__ import annotations
 import logging
 import math
 import re
+import sqlite3
 from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta
+from itertools import zip_longest
 
-from sqlalchemy import bindparam, func, select, text
-from sqlalchemy.exc import OperationalError
+from sqlalchemy import select
 
 from olisar.db.engine import session_scope
 from olisar.db.models import ChannelSummary, GuildChannelInfo, GuildConfig, GuildFact, GuildRole, Persona, SearchMessage
 from olisar.replay import stats
-from olisar.replay.scope import aware
-from olisar.replay.words import blocked, is_filler, line_problem, says, strip_markup, tokens
+from olisar.replay.reading import reading, when
+from olisar.replay.scope import Scope, aware
+from olisar.replay.words import blocked, is_filler, line_problem, saying, strip_markup, tokens
 
 log = logging.getLogger("olisar.replay")
 
@@ -193,32 +195,58 @@ def _fts(phrase: str) -> str:
     return '"' + phrase.replace('"', '""') + '"'
 
 
-async def uses(ctx, phrase: str, *, skip_window: tuple | None, literal: bool = False) -> list:
-    """Every use of a phrase in scope, oldest first: (row id, message id, channel, author, at).
-    Only a message's own words count, not a filename or link that happens to contain the
-    phrase; ``literal`` takes every match (an emoji's id, which only ever is markup)."""
-    sql = text(
-        "SELECT m.id, m.message_id, m.channel_id, m.author_id, m.created_at, m.content FROM search_message_fts f "
-        "JOIN search_message m ON m.id = f.rowid WHERE search_message_fts MATCH :q AND m.guild_id = :g "
-        "AND m.channel_id IN :chs AND m.author_id NOT IN :skip ORDER BY m.created_at LIMIT 50000"
-    ).bindparams(bindparam("chs", expanding=True), bindparam("skip", expanding=True))
-    async with session_scope() as session:
-        try:
-            rows = (await session.execute(sql, {
-                "q": _fts(phrase), "g": ctx.scope.guild_id, "chs": list(ctx.scope.channels), "skip": list(ctx.scope.skip),
-            })).all()
-        except OperationalError as exc:
-            if "fts5" in str(exc) or "syntax" in str(exc):
-                return []   # a phrase the index can't parse is no candidate
-            raise
-    # Raw SQL hands back the stored text; every time here is UTC.
-    wanted = tokens(phrase)
-    rows = [(r[0], r[1], r[2], r[3], aware(r[4] if isinstance(r[4], datetime) else datetime.fromisoformat(r[4])))
-            for r in rows if literal or says(r[5], wanted)]
-    if skip_window:
-        lo, hi = skip_window
-        rows = [r for r in rows if not (lo <= r[4] < hi)]
+def _uses(con, scope: Scope, phrase: str, skip_window: tuple | None, literal: bool) -> list:
+    where, values = scope.raw()
+    try:
+        rows = con.execute(
+            "SELECT m.id, m.message_id, m.channel_id, m.author_id, m.created_at, m.content "
+            "FROM search_message_fts f JOIN search_message m ON m.id = f.rowid "
+            f"WHERE search_message_fts MATCH ? AND {where} ORDER BY m.created_at LIMIT 50000",
+            (_fts(phrase), *values),
+        ).fetchall()
+    except sqlite3.OperationalError as exc:
+        if "fts5" in str(exc) or "syntax" in str(exc):
+            return []   # a phrase the index can't parse is no candidate
+        raise
+    if not literal:
+        said = saying(phrase)
+        rows = [r for r in rows if said(r[5])]
+    return _outside([r[:5] for r in rows], skip_window)
+
+
+def _outside(rows: list, skip_window: tuple | None) -> list:
+    """The rows not in a span of time. Stored times sort as text, so they compare as it."""
+    if not skip_window:
+        return rows
+    lo, hi = (stats._naive(at).isoformat(" ") for at in skip_window)
+    return [r for r in rows if not (lo <= r[4] < hi)]
+
+
+def _thread_rows(con, scope: Scope, ids: list[int], skip_window: tuple | None) -> list:
+    rows: list = []
+    for channel_id in ids:
+        where, values = scope.raw(channel_id)
+        rows += con.execute(
+            "SELECT id, message_id, channel_id, author_id, created_at FROM search_message "
+            f"WHERE {where}", values,
+        ).fetchall()
+    return _outside(sorted(rows, key=lambda r: r[4]), skip_window)
+
+
+def _found(con, scope: Scope, p: dict, skip_window: tuple | None) -> list:
+    """Everywhere a proposal came up, oldest first: (row id, message id, channel, author, the
+    stored time). Only a message's own words count, not a filename or link that happens to
+    contain the phrase; an emoji's id only ever is markup, so for those every match does."""
+    rows = _uses(con, scope, p["phrase"], skip_window, p["detector"] == "emoji")
+    if p.get("threads"):
+        # An event's own threads are its uses too, alongside every mention of it.
+        seen = {r[0] for r in rows}
+        rows = sorted(rows + [r for r in _thread_rows(con, scope, p["threads"], skip_window) if r[0] not in seen], key=lambda r: r[4])
     return rows
+
+
+def _timed(rows: list) -> list:
+    return [(*r[:4], when(r[4])) for r in rows]
 
 
 async def rows_by_id(ids: list[int]) -> dict[int, SearchMessage]:
@@ -229,7 +257,7 @@ async def rows_by_id(ids: list[int]) -> dict[int, SearchMessage]:
 
 async def around(ctx, row: SearchMessage, before: int, after: int) -> tuple[list, list]:
     """The messages either side of one, in its channel and in scope."""
-    base = (*ctx.scope.where(), SearchMessage.channel_id == row.channel_id)
+    base = ctx.scope.where(row.channel_id)
     async with session_scope() as session:
         prev = (await session.scalars(select(SearchMessage).where(*base, SearchMessage.created_at < row.created_at)
                                       .order_by(SearchMessage.created_at.desc()).limit(before))).all() if before else []
@@ -254,14 +282,25 @@ async def _names(ctx) -> set[str]:
     return {n.strip("#@ ") for n in out if n.strip("#@ ")}
 
 
-async def _sample(ctx, total: int) -> list:
-    step = max(1, total // SAMPLE)
-    async with session_scope() as session:
-        rows = (await session.execute(
-            select(SearchMessage.author_id, SearchMessage.channel_id, SearchMessage.content, SearchMessage.created_at)
-            .where(*ctx.scope.where(), (SearchMessage.id % step) == 0).limit(SAMPLE)
-        )).all()
-    return rows
+def _sample(con, scope: Scope, total: int) -> list:
+    """An even spread of messages, oldest stored first. The order matters: it settles which of
+    two equally common words is proposed. NOT INDEXED reads the table front to back, which is
+    that order, and quicker than following an index to a sixth of the rows."""
+    where, values = scope.raw()
+    return con.execute(
+        "SELECT author_id, channel_id, content, created_at FROM search_message NOT INDEXED "
+        f"WHERE {where} AND id % ? = 0 LIMIT ?", (*values, max(1, total // SAMPLE), SAMPLE),
+    ).fetchall()
+
+
+def _local(at, tz: int, seen: dict) -> datetime:
+    """A stored time in the server's own hours, to the hour."""
+    if isinstance(at, datetime):
+        at = stats._naive(at).isoformat(" ")
+    local = seen.get(at[:13])
+    if local is None:
+        local = seen[at[:13]] = when(at[:13] + ":00") + timedelta(hours=tz)
+    return local
 
 
 _EMOJI = re.compile(r"<a?:([A-Za-z0-9_~]+):(\d+)>")
@@ -270,16 +309,22 @@ _THE = re.compile(r"(?<![\w'])the ([^\W\d_][\w'’]{2,}(?: [^\W\d_][\w'’]{2,})
 _CAPS = re.compile(r"(?<=[a-z,;] )((?:[A-Z][a-z'’]{2,}(?: |$)){1,3})")
 
 
+def _bigrams(toks: list[str]) -> list[str]:
+    return [a + " " + b for a, b in zip(toks, toks[1:])]
+
+
 def _proposals_from_sample(sample: list, names: set[str], tz: int) -> tuple[dict, list[str]]:
     """What the sample turns up, by detector. Returns {fts phrase: proposal} and the
     server-words shortlist the motifs request screens for ordinary English."""
+    split: list[tuple[str, list[str], list[str]]] = []
     grams: Counter = Counter()
     for _, _, content, _ in sample:
-        toks = tokens(strip_markup(content))
-        for i, w in enumerate(toks):
-            grams[w] += 1
-            if i + 1 < len(toks):
-                grams[w + " " + toks[i + 1]] += 1
+        said = strip_markup(content)
+        toks = tokens(said)
+        pairs = _bigrams(toks)
+        split.append((said, toks, pairs))
+        grams.update(toks)
+        grams.update(pairs)
     keep = {g for g, n in grams.items() if n >= 6 and not is_filler(g) and g not in names and not blocked(g)}
     people: dict[str, set] = defaultdict(set)
     days: dict[str, Counter] = defaultdict(Counter)
@@ -287,30 +332,38 @@ def _proposals_from_sample(sample: list, names: set[str], tz: int) -> tuple[dict
     emoji: dict[str, tuple[str, set]] = {}
     stickers: dict[str, set] = defaultdict(set)
     named: dict[str, set] = defaultdict(set)
-    for author, _, content, at in sample:
-        said = strip_markup(content)
-        toks = tokens(said)
-        seen = set()
-        for i, w in enumerate(toks):
-            for g in (w, w + " " + toks[i + 1] if i + 1 < len(toks) else None):
-                if g and g in keep and g not in seen:
-                    seen.add(g)
-                    people[g].add(author)
-                    local = aware(at) + timedelta(hours=tz)
-                    days[g][local.weekday()] += 1
-                    weeks[g].add(local.isocalendar()[:2])
-        for name, eid in _EMOJI.findall(content or ""):
-            emoji.setdefault(eid, (name, set()))[1].add(author)
-        for st in _STICKER.findall(content or ""):
-            stickers[st.strip().lower()].add(author)
-        for m in _THE.findall(said.lower()):
-            phrase = m.replace("’", "'")
-            if not is_filler(phrase) and phrase not in names:
-                named[phrase].add(author)
-        for m in _CAPS.findall(said):
-            phrase = m.strip().lower().replace("’", "'")
-            if not is_filler(phrase) and phrase not in names:
-                named[phrase].add(author)
+    hours: dict[str, datetime] = {}
+    calendar: dict[datetime, tuple[int, tuple]] = {}
+    for (author, _, content, at), (said, toks, pairs) in zip(sample, split):
+        # Each word, then the pair it starts, once a message, in the order they were said.
+        found = dict.fromkeys(g for both in zip_longest(toks, pairs) for g in both if g in keep)
+        if found:
+            local = _local(at, tz, hours)
+            if local not in calendar:
+                calendar[local] = local.weekday(), tuple(local.isocalendar()[:2])
+            weekday, week = calendar[local]
+            for g in found:
+                people[g].add(author)
+                days[g][weekday] += 1
+                weeks[g].add(week)
+        content = content or ""
+        if "<" in content:
+            for name, eid in _EMOJI.findall(content):
+                emoji.setdefault(eid, (name, set()))[1].add(author)
+        if "[sticker: " in content:
+            for st in _STICKER.findall(content):
+                stickers[st.strip().lower()].add(author)
+        low = said.lower()
+        if "the " in low:
+            for m in _THE.findall(low):
+                phrase = m.replace("’", "'")
+                if not is_filler(phrase) and phrase not in names:
+                    named[phrase].add(author)
+        if low != said:   # it has a capital somewhere
+            for m in _CAPS.findall(said):
+                phrase = m.strip().lower().replace("’", "'")
+                if not is_filler(phrase) and phrase not in names:
+                    named[phrase].add(author)
 
     out: dict[str, dict] = {}
     words = sorted(people, key=lambda g: -len(people[g]))[:80]
@@ -334,37 +387,29 @@ def _proposals_from_sample(sample: list, names: set[str], tz: int) -> tuple[dict
     return out, words[:60]
 
 
-async def _rituals_by_channel(ctx, tz: int, names: set[str], sample: list) -> dict[str, dict]:
+def _rituals_by_channel(tally: stats.Tally, tz: int, names: set[str], sample: list) -> dict[str, dict]:
     """Channels whose activity pulses on one weekday, named by their commonest phrase then."""
-    tally = await ctx.tallied()
     out: dict[str, dict] = {}
+    hours: dict[str, datetime] = {}
     for channel_id, n in sorted(tally.channels.items(), key=lambda kv: -kv[1])[:20]:
         if n < 60:
             continue
-        async with session_scope() as session:
-            rows = (await session.execute(
-                select(func.strftime("%w %Y-%W", SearchMessage.created_at, f"{tz:+d} hours"), func.count())
-                .where(*ctx.scope.where(), SearchMessage.channel_id == channel_id)
-                .group_by(func.strftime("%w %Y-%W", SearchMessage.created_at, f"{tz:+d} hours"))
-            )).all()
         by_day: Counter = Counter()
         weeks: dict[int, set] = defaultdict(set)
-        for key, count in rows:
-            wd, wk = key.split(" ")
-            by_day[int(wd)] += count
-            weeks[int(wd)].add(wk)
+        for hour, count in tally.by_channel.get(channel_id, {}).items():
+            local = _local(hour, tz, hours)
+            by_day[local.weekday()] += count
+            weeks[local.weekday()].add(local.strftime("%Y-%W"))
         if not by_day:
             continue
-        wd, top = by_day.most_common(1)[0]
-        if top / sum(by_day.values()) < 0.4 or len(weeks[wd]) < 8:
+        # Sunday first, for which day wins a tie.
+        weekday, top = max(sorted(by_day.items(), key=lambda kv: (kv[0] + 1) % 7), key=lambda kv: kv[1])
+        if top / sum(by_day.values()) < 0.4 or len(weeks[weekday]) < 8:
             continue
-        weekday = (wd - 1) % 7   # SQLite's %w counts from Sunday, Python's from Monday
         grams: Counter = Counter()
         for _, ch, content, at in sample:
-            if ch == channel_id and (aware(at) + timedelta(hours=tz)).weekday() == weekday:
-                toks = tokens(strip_markup(content))
-                for i in range(len(toks) - 1):
-                    g = toks[i] + " " + toks[i + 1]
+            if ch == channel_id and _local(at, tz, hours).weekday() == weekday:
+                for g in _bigrams(tokens(strip_markup(content))):
                     if not is_filler(g) and g not in names:
                         grams[g] += 1
         if grams:
@@ -383,7 +428,7 @@ def _thread_title(name: str) -> str:
     return " ".join(name.split()).strip(" :-")
 
 
-async def _threads(ctx, names: set[str]) -> dict[str, dict]:
+async def _threads(ctx, tally: stats.Tally, names: set[str]) -> dict[str, dict]:
     """Threads and forum posts named for something: an event that comes round again
     ("Friday Night Salvage", with a thread each time), or one a crowd took part in. Titles
     starting with the same three words count as one."""
@@ -394,10 +439,6 @@ async def _threads(ctx, names: set[str]) -> dict[str, dict]:
                 GuildChannelInfo.channel_id.in_(list(ctx.scope.channels)),
             )
         )).all()
-        authors = dict((await session.execute(
-            select(SearchMessage.channel_id, func.count(func.distinct(SearchMessage.author_id)))
-            .where(*ctx.scope.where()).group_by(SearchMessage.channel_id)
-        )).all())
     groups: dict[str, dict] = {}
     for cid, name in rows:
         title = _thread_title(name)
@@ -407,23 +448,10 @@ async def _threads(ctx, names: set[str]) -> dict[str, dict]:
         key = " ".join(words[:3])
         g = groups.setdefault(key, {"phrase": key, "title": title, "detector": "threads", "threads": [], "posters": 0})
         g["threads"].append(int(cid))
-        g["posters"] += int(authors.get(int(cid), 0))
+        g["posters"] += tally.posters.get(int(cid), 0)
         if len(title) < len(g["title"]):
             g["title"] = title   # the shortest name for it, without "Titans" or a date on it
     return {k: g for k, g in groups.items() if g["posters"] >= 3}
-
-
-async def _thread_rows(ctx, ids: list[int], skip_window: tuple | None) -> list:
-    async with session_scope() as session:
-        rows = (await session.execute(
-            select(SearchMessage.id, SearchMessage.message_id, SearchMessage.channel_id, SearchMessage.author_id, SearchMessage.created_at)
-            .where(*ctx.scope.where(), SearchMessage.channel_id.in_(ids)).order_by(SearchMessage.created_at)
-        )).all()
-    out = [(r[0], r[1], r[2], r[3], aware(r[4])) for r in rows]
-    if skip_window:
-        lo, hi = skip_window
-        out = [r for r in out if not (lo <= r[4] < hi)]
-    return out
 
 
 async def _glossary(ctx, names: set[str]) -> dict[str, dict]:
@@ -458,20 +486,26 @@ async def _motifs(ctx, words: list[str]) -> dict:
     return await ctx.asker.ask("motifs", kind="lite", system=MOTIFS_SYSTEM, prompt=prompt, temperature=0.2, max_output_tokens=800) or {}
 
 
-def _months(rows) -> int:
-    return len({(aware(r[4]).year, aware(r[4]).month) for r in rows})
+def _discover(con, scope: Scope, tally: stats.Tally, names: set[str], tz: int) -> tuple[dict, dict]:
+    sample = _sample(con, scope, tally.messages)
+    proposals, _ = _proposals_from_sample(sample, names, tz)
+    return proposals, _rituals_by_channel(tally, tz, names, sample)
 
 
 async def candidates(ctx) -> list[dict]:
+    async with reading() as read:
+        return await _candidates(ctx, read)
+
+
+async def _candidates(ctx, read) -> list[dict]:
     report = ctx.report
     tz = report.get("tz") or 0
     tally = await ctx.tallied()
     names = await _names(ctx)
-    sample = await _sample(ctx, tally.messages)
-    proposals, words = _proposals_from_sample(sample, names, tz)
-    proposals.update(await _rituals_by_channel(ctx, tz, names, sample))
+    proposals, rituals = await read(_discover, ctx.scope, tally, names, tz)
+    proposals.update(rituals)
     proposals.update(await _glossary(ctx, names))   # glossary wins a tie: the strongest source
-    threads = await _threads(ctx, names)
+    threads = await _threads(ctx, tally, names)
     # One request finds the motifs and screens everything else for what isn't this server's
     # own: ordinary English, and the public vocabulary of whatever game or topic it's about.
     screen = [p["title"] for p in proposals.values() if p["detector"] in ("words", "named", "glossary", "ritual")][:150]
@@ -502,30 +536,22 @@ async def candidates(ctx) -> list[dict]:
     skip = stats.day_bounds(date.fromisoformat(night["day"]), tz) if night else None
     posters = max(1, len(tally.authors))
     floor = max(6, math.ceil(0.03 * posters))
+    staffish = {ch for ch in ctx.scope.channels if STAFFISH.search(ctx.scope.name(ch) or "") or ctx.roster.public(ch) is False}
     scored = []
     for p in picked:
-        rows = await uses(ctx, p["phrase"], skip_window=skip, literal=p["detector"] == "emoji")
-        if p.get("threads"):
-            # An event's own threads are its uses too, alongside every mention of it.
-            seen_ids = {r[0] for r in rows}
-            rows = sorted(rows + [r for r in await _thread_rows(ctx, p["threads"], skip) if r[0] not in seen_ids], key=lambda r: r[4])
+        m = await read(_measure, ctx.scope, p, skip, tz, staffish)
         def out(why: str) -> None:
             # Which candidates the filters let go, and why: what tuning them needs to see.
             log.info("replay pick: left out %r (%s): %s", p["title"], p["detector"], why)
 
-        if not rows:
+        if m is None:
             out("no uses")
             continue
-        per_author = Counter(r[3] for r in rows)
-        people = len(per_author)
-        channels = Counter(r[2] for r in rows)
-        months = _months(rows)
-        top_share = per_author.most_common(1)[0][1] / len(rows)
-        staff = sum(n for ch, n in channels.items() if STAFFISH.search(ctx.scope.name(ch) or "") or ctx.roster.public(ch) is False)
-        distinct_days = len({(aware(r[4]) + timedelta(hours=tz)).date() for r in rows})
+        uses_, people, channels, top_share = m["uses"], m["people"], m["channels"], m["top_share"]
+        months, distinct_days = m["months"], m["days"]
         # A ritual or event that lives in its own channel or thread passes on how often it
         # came round: eight separate days, as PICK.md asks of a weekly ritual.
-        own_channel = p["detector"] in ("ritual", "threads") and len(channels) == 1 and distinct_days >= 8
+        own_channel = p["detector"] in ("ritual", "threads") and channels == 1 and distinct_days >= 8
         # Someone usually runs an event and posts most about it (the call-outs, the times,
         # the thread itself), so one person may account for more of its uses than of a word's.
         top_cap = 0.6 if p["detector"] in ("ritual", "threads") else 0.35
@@ -533,21 +559,21 @@ async def candidates(ctx) -> list[dict]:
         if people < floor or top_share > top_cap or months < 3:
             out(f"{people} people (needs {floor}), top person {top_share:.0%} (at most {top_cap:.0%}), {months} months (needs 3)")
             continue
-        if len(channels) < 2 and not own_channel:
+        if channels < 2 and not own_channel:
             out(f"one channel, on {distinct_days} days")
             continue
-        if staff / len(rows) >= 0.4:
-            out(f"{staff / len(rows):.0%} in staff or private channels")
+        if m["staff"] / uses_ >= 0.4:
+            out(f"{m['staff'] / uses_:.0%} in staff or private channels")
             continue
         # The origin: the earliest use by someone who can be named, in a channel everyone sees.
-        origin = next((r for r in rows[:25] if ctx.people.nameable(r[3]) and ctx.roster.public(r[2]) is not False
+        origin = next((r for r in m["rows"][:25] if ctx.people.nameable(r[3]) and ctx.roster.public(r[2]) is not False
                        and not STAFFISH.search(ctx.scope.name(r[2]) or "")), None)
         if origin is None:
             out("no first use by someone who can be named, in a channel everyone sees")
             continue
         unusual = 1.5 if p["detector"] == "glossary" else 1.0
-        score = math.log(people) * math.sqrt(months) * len(channels) ** 0.3 * (1 - top_share) * unusual
-        scored.append({**p, "rows": rows, "score": score, "people": people, "channels": len(channels),
+        score = math.log(people) * math.sqrt(months) * channels ** 0.3 * (1 - top_share) * unusual
+        scored.append({**p, "rows": m["rows"], "score": score, "people": people, "channels": channels,
                        "months": months, "top_share": top_share, "days": distinct_days})
     scored.sort(key=lambda c: -c["score"])
     chosen, per = [], Counter()
@@ -555,10 +581,27 @@ async def candidates(ctx) -> list[dict]:
         if per[c["detector"]] >= PER_DETECTOR:
             continue
         per[c["detector"]] += 1
-        chosen.append(c)
+        chosen.append({**c, "rows": _timed(c["rows"])})
         if len(chosen) == SHORTLIST:
             break
     return chosen
+
+
+def _measure(con, scope: Scope, p: dict, skip_window: tuple | None, tz: int, staffish: set[int]) -> dict | None:
+    """What the hard filters and the score need to know about a proposal's uses."""
+    rows = _found(con, scope, p, skip_window)
+    if not rows:
+        return None
+    per_author = Counter(r[3] for r in rows)
+    channels = Counter(r[2] for r in rows)
+    hours = {r[4][:13] for r in rows}
+    return {
+        "rows": rows, "uses": len(rows), "people": len(per_author), "channels": len(channels),
+        "top_share": per_author.most_common(1)[0][1] / len(rows),
+        "staff": sum(n for ch, n in channels.items() if ch in staffish),
+        "months": len({h[:7] for h in hours}),
+        "days": len({(when(h + ":00") + timedelta(hours=tz)).date() for h in hours}),
+    }
 
 
 # ── 2. Evidence ──
@@ -823,10 +866,8 @@ async def run(ctx) -> None:
             log.info("replay pick: %s didn't pass the check", f["id"])
             continue
         intro, spread = await write(ctx, f, block, trail, persona)
-        rows = await uses(ctx, block["stats"]["phrase"], skip_window=_skip(ctx.report, tz), literal=block["stats"]["detector"] == "emoji")
-        if block["stats"].get("threads"):
-            seen_ids = {r[0] for r in rows}
-            rows = sorted(rows + [r for r in await _thread_rows(ctx, block["stats"]["threads"], _skip(ctx.report, tz)) if r[0] not in seen_ids], key=lambda r: r[4])
+        async with reading() as read:
+            rows = _timed(await read(_found, ctx.scope, block["stats"], _skip(ctx.report, tz)))
         c = {**block["stats"], "rows": rows}
         count, unit = _unit(f, c, tz)
         ctx.report["pick"] = {

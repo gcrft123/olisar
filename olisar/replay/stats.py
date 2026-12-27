@@ -30,6 +30,7 @@ from sqlalchemy import func, select
 
 from olisar.db.engine import session_scope
 from olisar.db.models import AuditLog, GuildConfig, Message, Persona, SearchMessage, UserProfile, snowflake_time
+from olisar.replay.reading import reading, when
 from olisar.replay.scope import Roster, Scope, aware, clean_text
 
 Progress = Callable[[dict], Awaitable[None]]
@@ -125,65 +126,80 @@ class Tally:
     hours: list[int] = field(default_factory=lambda: [0] * 24)
     hourly: Counter = field(default_factory=Counter)        # "YYYY-MM-DD HH" (UTC) → messages
     authors: dict[int, list] = field(default_factory=dict)  # id → [messages, first at]
+    by_channel: dict[int, Counter] = field(default_factory=dict)  # ``hourly``, per channel
+    posters: dict[int, int] = field(default_factory=dict)   # channel → how many people
+
+
+def _sizes(con, scope: Scope) -> list[tuple[int, int]]:
+    where, values = scope.raw()
+    return con.execute(
+        f"SELECT channel_id, count(*) FROM search_message WHERE {where} GROUP BY channel_id", values
+    ).fetchall()
+
+
+def _channel(con, scope: Scope, channel_id: int) -> tuple[str, str, Counter, list[tuple[int, int, str]]]:
+    """One channel: its first and last times, messages by hour, and each person's count and
+    first time. Read in order straight off the (guild, channel, time, author) index, so the
+    messages themselves are never opened and nothing is sorted."""
+    where, values = scope.raw(channel_id)
+    rows = con.execute(
+        f"SELECT created_at, author_id FROM search_message WHERE {where} ORDER BY created_at", values
+    ).fetchall()
+    if not rows:
+        return "", "", Counter(), []
+    counts = Counter(author for _, author in rows)
+    first = {author: at for at, author in reversed(rows)}
+    # An hour is the first 13 characters of a stored time: "2026-06-01 21".
+    hours = Counter(at[:13] for at, _ in rows)
+    return rows[0][0], rows[-1][0], hours, [(uid, counts[uid], first[uid]) for uid in sorted(counts)]
 
 
 async def gather(scope: Scope, on_progress: Progress | None = None) -> Tally:
     """Read the index channel by channel: counts, when, and who. Reports how far it's got
     after each channel, which is what the remembering screen's count climbs with."""
     tally = Tally()
-    async with session_scope() as session:
-        sizes = (
-            await session.execute(
-                select(SearchMessage.channel_id, func.count())
-                .where(*scope.where()).group_by(SearchMessage.channel_id)
-            )
-        ).all()
-    total = sum(n for _, n in sizes)
-    for channel_id, n in sorted(sizes, key=lambda r: -r[1]):
-        base = (*scope.where(), SearchMessage.channel_id == channel_id)
-        async with session_scope() as session:
-            lo, hi = (await session.execute(select(func.min(SearchMessage.created_at), func.max(SearchMessage.created_at)).where(*base))).one()
-            buckets = (
-                await session.execute(
-                    select(func.strftime("%Y-%m-%d %H", SearchMessage.created_at), func.count())
-                    .where(*base).group_by(func.strftime("%Y-%m-%d %H", SearchMessage.created_at))
-                )
-            ).all()
-            authors = (
-                await session.execute(
-                    select(SearchMessage.author_id, func.count(), func.min(SearchMessage.created_at))
-                    .where(*base).group_by(SearchMessage.author_id)
-                )
-            ).all()
-        tally.messages += n
-        tally.channels[int(channel_id)] = n
-        lo, hi = aware(lo), aware(hi)
-        tally.first_at = min(filter(None, [tally.first_at, lo]), default=None)
-        tally.last_at = max(filter(None, [tally.last_at, hi]), default=None)
-        for bucket, count in buckets:
-            if bucket:
+    async with reading() as read:
+        sizes = await read(_sizes, scope)
+        total = sum(n for _, n in sizes)
+        for channel_id, n in sorted(sizes, key=lambda r: -r[1]):
+            lo, hi, buckets, authors = await read(_channel, scope, channel_id)
+            tally.messages += n
+            tally.channels[int(channel_id)] = n
+            tally.by_channel[int(channel_id)] = buckets
+            tally.posters[int(channel_id)] = len(authors)
+            if lo:
+                tally.first_at = min(filter(None, [tally.first_at, when(lo)]))
+                tally.last_at = max(filter(None, [tally.last_at, when(hi)]))
+            for bucket, count in buckets.items():
                 tally.hourly[bucket] += count
                 tally.hours[int(bucket[-2:])] += count
-        for uid, count, first in authors:
-            first = aware(first)
-            entry = tally.authors.setdefault(int(uid), [0, first])
-            entry[0] += count
-            if first and (entry[1] is None or first < entry[1]):
-                entry[1] = first
-        if on_progress:
-            busiest_year = Counter({b[:4]: c for b, c in buckets}).most_common(1)
-            where = f"#{scope.name(channel_id)}" + (f" · {busiest_year[0][0]}" if busiest_year else "")
-            await on_progress({"read": tally.messages, "total": total, "where": where})
+            for uid, count, at in authors:
+                first = when(at)
+                entry = tally.authors.setdefault(int(uid), [0, first])
+                entry[0] += count
+                if first < entry[1]:
+                    entry[1] = first
+            if on_progress:
+                years: Counter = Counter()
+                for bucket, count in buckets.items():
+                    years[bucket[:4]] += count
+                busiest_year = years.most_common(1)
+                where = f"#{scope.name(channel_id)}" + (f" · {busiest_year[0][0]}" if busiest_year else "")
+                await on_progress({"read": tally.messages, "total": total, "where": where})
     return tally
 
 
 def daily(tally: Tally, tz: int) -> Counter:
     """Messages per local day (6 a.m. to 6 a.m.)."""
     days: Counter = Counter()
+    ordinals: dict[str, int] = {}
     for bucket, count in tally.hourly.items():
-        at = datetime.strptime(bucket, "%Y-%m-%d %H").replace(tzinfo=timezone.utc)
-        days[local_day(at, tz)] += count
-    return days
+        utc_day = bucket[:10]
+        ordinal = ordinals.get(utc_day)
+        if ordinal is None:
+            ordinal = ordinals[utc_day] = date.fromisoformat(utc_day).toordinal()
+        days[ordinal + (int(bucket[11:13]) + tz - DAY_STARTS) // 24] += count
+    return Counter({date.fromordinal(o): n for o, n in days.items()})
 
 
 # ── The sections ──
@@ -274,7 +290,8 @@ async def busiest_day(scope: Scope, tally: Tally, people: People, tz: int, *, ra
         return None
     day, count = ranked[rank]
     lo, hi = day_bounds(day, tz)
-    window = (*scope.where(), SearchMessage.created_at >= _naive(lo), SearchMessage.created_at < _naive(hi))
+    during = (SearchMessage.created_at >= _naive(lo), SearchMessage.created_at < _naive(hi))
+    window = (*scope.where(), *during)
     async with session_scope() as session:
         by_channel = (
             await session.execute(
@@ -285,7 +302,7 @@ async def busiest_day(scope: Scope, tally: Tally, people: People, tz: int, *, ra
         if by_channel is None:
             return None
         channel = by_channel[0]
-        in_channel = (*window, SearchMessage.channel_id == channel)
+        in_channel = (*scope.where(channel), *during)
         authors = (
             await session.execute(
                 select(SearchMessage.author_id, func.count()).where(*in_channel)
