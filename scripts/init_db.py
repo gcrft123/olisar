@@ -23,6 +23,7 @@ from olisar.memory.vectors import (
     create_fts_tables,
     create_vector_tables,
     partition_vector_tables,
+    sync_message_codes,
 )
 
 
@@ -142,6 +143,7 @@ async def create_schema() -> None:
     # Vector tables from before they were partitioned by guild are rebuilt in committed
     # batches, which can't happen inside the transaction above.
     await asyncio.to_thread(partition_vector_tables, current_db_path())
+    await asyncio.to_thread(sync_message_codes, current_db_path())
 
 
 async def migrate_model_default() -> int:
