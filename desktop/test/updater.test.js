@@ -343,6 +343,8 @@ const CASES = {
   'bad-pack': { tamper: (files) => { files.pack = Buffer.alloc(files.pack.length) } },
   'bad-list': { tamper: (files) => { files.list = Buffer.from(files.list); files.list[40] ^= 1 } },
   'wrong-version': { tamper: (_, update) => { update.version = '2.3' } },
+  // The first request for the pack is dropped. That's retried, not a reason to give up on it.
+  'dropped-pack': { before: (() => { let hit = false; return (req) => { if (hit || !req.url.endsWith('/pack')) return false; hit = true; req.socket.destroy(); return true } })() },
   'no-patch': { tamper: (_, update) => { update.delta = null } },
 }
 
@@ -364,7 +366,7 @@ if (process.env.OLISAR_INSTALL_CASE) {
       t.after(() => fs.rmSync(r.dir, { recursive: true, force: true }))
       assert.deepStrictEqual(r.result, { ok: true })
       assert.deepStrictEqual(r.phases, ['download', 'unpack', 'shutdown', 'restart'])
-      assert.strictEqual(r.asked.includes('dmg'), name !== 'patch')
+      assert.strictEqual(r.asked.includes('dmg'), !['patch', 'dropped-pack'].includes(name))
       for (let i = 0; i < 100 && (fs.readdirSync(path.join(r.dir, 'tmp')).length || !fs.existsSync(r.opened)); i++) await new Promise((x) => setTimeout(x, 100))
       assert.strictEqual(fs.readFileSync(r.opened, 'utf8').trim(), r.installed)
       assert.deepStrictEqual(snapshot(r.installed), snapshot(r.next))

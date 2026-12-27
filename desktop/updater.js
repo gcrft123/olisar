@@ -444,7 +444,7 @@ const PIECE_TRIES = 4
 function openRange(url, start, end, { agent, signal }, redirects = 0) {
   return new Promise((resolve, reject) => {
     const headers = { 'User-Agent': 'Olisar-Updater', Range: `bytes=${start}-${end - 1}` }
-    const req = https.get(url, { headers, timeout: 30000, agent, signal }, (res) => {
+    const req = https.get(url, { headers, timeout: 60000, agent, signal }, (res) => {
       if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location && redirects < 5) {
         res.resume()
         return resolve(openRange(res.headers.location, start, end, { agent, signal }, redirects + 1))
@@ -705,7 +705,9 @@ async function patchApp(update, appPath, staging, onDownload, signal) {
       onPlan: (bytes) => { total = bytes },
       fetchRange: async (start, end) => {
         // The redirect is followed once, and every range then asks the address it led to.
-        pack = pack || openRange(packUrl, start, start + 1, { agent, signal }).then(({ res, url }) => { res.resume(); return url })
+        pack = pack || openRange(packUrl, start, start + 1, { agent, signal })
+          .then(({ res, url }) => { res.resume(); return url })
+          .catch((err) => { if (signal.aborted) throw err; return packUrl }) // readRange retries from there
         return read(await pack, start, end, (n) => { got += n; onDownload(got, total) }, packUrl)
       },
     })
