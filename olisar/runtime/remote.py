@@ -428,7 +428,7 @@ async def _connect(server: Target, *, password: str = "", connect_timeout: float
         except asyncssh.PermissionDenied:
             return client, None
         except asyncssh.HostKeyNotVerifiable:
-            raise machine.host_key_changed(server, hosted=server_of(cfg).key == server.key) from None
+            raise machine.host_key_changed(server, bot_on=server_of(cfg).key if cfg.server_host else "") from None
         except Exception as exc:  # noqa: BLE001 — put into words for the operator
             raise machine.connect_error(exc, server, hosted=server_of(cfg).key == server.key) from exc
         finally:
