@@ -16,8 +16,10 @@ name resolves to by then. TLS still verifies the certificate against the name.
 from __future__ import annotations
 
 import asyncio
+import functools
 import ipaddress
 import socket
+import ssl
 
 import httpcore
 import httpx
@@ -122,15 +124,23 @@ class _PinnedBackend(httpcore.AsyncNetworkBackend):
         await self._inner.sleep(seconds)
 
 
+@functools.lru_cache(maxsize=1)
+def _tls_context() -> ssl.SSLContext:
+    """Shared by every ``PinnedTransport``: reading the CA bundle takes tens of milliseconds,
+    on the event loop."""
+    return httpx.create_ssl_context(trust_env=False)
+
+
 class PinnedTransport(httpx.AsyncHTTPTransport):
     """An httpx transport that only connects to ``host``, at ``address``. No proxies (a
     proxy would make the connection somewhere else), no environment settings."""
 
     def __init__(self, host: str, address: str) -> None:
-        super().__init__(trust_env=False)
+        super().__init__(verify=_tls_context(), trust_env=False)
         self._pool = httpcore.AsyncConnectionPool(
-            ssl_context=httpx.create_ssl_context(trust_env=False),
+            ssl_context=_tls_context(),
             network_backend=_PinnedBackend(host, address),
+            keepalive_expiry=5.0,
         )
 
 

@@ -142,6 +142,13 @@ class Invocation:
     # call still going then is cancelled and the run killed, so a capability that can be slow
     # sizes itself to what's left. None outside a sandbox run.
     deadline: float | None = None
+    # Open connections to the hosts this run has fetched from, by (host, vetted address).
+    transports: dict[tuple[str, str], netguard.PinnedTransport] = field(default_factory=dict)
+
+    async def aclose(self) -> None:
+        """Close what the run left open. The runner calls it when the run ends."""
+        while self.transports:
+            await self.transports.popitem()[1].aclose()
 
 
 class PermissionError_(Exception):
@@ -242,8 +249,21 @@ def _is_public_host(host: str) -> bool:
     return netguard.is_public_host(host)
 
 
-async def _vetted_client(url: httpx.URL, timeout: float, cookies: httpx.Cookies) -> httpx.AsyncClient:
-    """A client that can only reach ``url``'s host, at an address checked to be public.
+class _KeptOpen(httpx.AsyncBaseTransport):
+    """Lends a run's transport to one client, which would otherwise close it when it's done."""
+
+    def __init__(self, transport: httpx.AsyncBaseTransport) -> None:
+        self._transport = transport
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        return await self._transport.handle_async_request(request)
+
+
+async def _vetted_client(
+    inv: Invocation, url: httpx.URL, timeout: float, cookies: httpx.Cookies,
+) -> httpx.AsyncClient:
+    """A client that can only reach ``url``'s host, at an address checked to be public. The
+    host is checked every time; the run's connection to that address is reused if it has one.
 
     Every hop is vetted on its own: redirects aren't followed by httpx, since a public
     host answering 307 to 127.0.0.1 would otherwise carry the request, method and body
@@ -257,9 +277,12 @@ async def _vetted_client(url: httpx.URL, timeout: float, cookies: httpx.Cookies)
         address = await netguard.resolve_public(host)
     except netguard.NonPublicHost:
         raise ValueError("that host isn't allowed (private/loopback addresses are blocked)") from None
+    transport = inv.transports.get((host, address))
+    if transport is None:
+        transport = inv.transports[host, address] = netguard.PinnedTransport(host, address)
     return httpx.AsyncClient(
         timeout=timeout, follow_redirects=False, trust_env=False, cookies=cookies,
-        transport=netguard.PinnedTransport(host, address),
+        transport=_KeptOpen(transport),
     )
 
 
@@ -293,7 +316,7 @@ async def _fetch(inv: Invocation, url: str, init: dict | None = None) -> dict:
     request: httpx.Request | None = None
     cookies = httpx.Cookies()
     for hop in range(_FETCH_MAX_REDIRECTS + 1):
-        async with await _vetted_client(target, timeout, cookies) as c:
+        async with await _vetted_client(inv, target, timeout, cookies) as c:
             if request is None:
                 request = c.build_request(method, target, headers=headers, content=body)
             resp = await c.send(request, stream=True)

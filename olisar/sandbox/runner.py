@@ -67,7 +67,10 @@ async def _invoke(
         return engine.invoke(compiled_js, kind, name, payload, perform, **limits)
 
     pool = _command_pool if wall_seconds >= engine.COMMAND_WALL_SECONDS else _pool
-    return await loop.run_in_executor(pool, job)
+    try:
+        return await loop.run_in_executor(pool, job)
+    finally:
+        await inv.aclose()
 
 
 async def extract_manifest(compiled_js: str) -> dict:
