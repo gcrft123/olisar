@@ -11,6 +11,7 @@ nobody talking.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import tempfile
 import time
@@ -112,21 +113,33 @@ class ScanTimingTest(_DbCase):
                 created_at=utcnow() - timedelta(seconds=age),
             ))
 
+    async def _settled(self, wake: float) -> float:
+        """Let the servers' turns finish, so a test can look at what they did."""
+        while self.cog._turns:
+            await asyncio.gather(*self.cog._turns.values())
+        return wake
+
+    async def _scan(self) -> float:
+        return await self._settled(await self.cog._scan_once())
+
+    async def _react(self) -> float:
+        return await self._settled(await self.cog._react_once())
+
     def _wait(self, wake: float) -> float:
         return wake - time.monotonic()
 
     async def test_a_quiet_scan_costs_the_same_however_many_servers(self) -> None:
         await self._post(1, 20, age=5000)  # too old
         with self._statements() as seen:
-            await self.cog._scan_once()
-            await self.cog._react_once()
+            await self._scan()
+            await self._react()
         self.assertEqual(len(seen), 2, seen)
 
         for g in range(1, SERVERS + 1):
             await self._post(g + 1, g * 10, age=2)  # too young to judge
         with self._statements() as seen:
-            await self.cog._scan_once()
-            await self.cog._react_once()
+            await self._scan()
+            await self._react()
         self.assertEqual(len(seen), 4, seen)
 
     async def test_a_server_with_it_off_is_never_looked_at(self) -> None:
@@ -134,28 +147,28 @@ class ScanTimingTest(_DbCase):
             pconf = await s.get(ProactivityConfig, 1)
             pconf.enabled = pconf.reaction_enabled = False
         await self._post(1, 10, age=12)
-        with patch.object(self.cog, "_scan_guild", AsyncMock()) as scan_guild:
-            wait = self._wait(await self.cog._scan_once())
+        with patch.object(self.cog, "_scan_guild", AsyncMock(__name__="_scan_guild")) as scan_guild:
+            wait = self._wait(await self._scan())
         scan_guild.assert_not_awaited()
         self.assertGreater(wait, 10.0)  # nor woken up for
 
     async def test_it_wakes_when_the_message_is_old_enough(self) -> None:
         await self._post(1, 10, age=11)
         await self._post(2, 20, age=6)
-        wait = self._wait(await self.cog._scan_once())
+        wait = self._wait(await self._scan())
         self.classify.assert_not_awaited()
         self.assertAlmostEqual(wait, 4.0, delta=0.5)
 
     async def test_a_new_message_can_never_come_of_age_between_scans(self) -> None:
-        self.assertLessEqual(self._wait(await self.cog._scan_once()), proactive.MIN_AGE)
-        self.assertLessEqual(self._wait(await self.cog._react_once()), proactive.REACT_MIN_AGE)
+        self.assertLessEqual(self._wait(await self._scan()), proactive.MIN_AGE)
+        self.assertLessEqual(self._wait(await self._react()), proactive.REACT_MIN_AGE)
 
     async def test_every_server_gets_its_turn_in_one_scan(self) -> None:
         for g in range(1, SERVERS + 1):
             await self._post(g, g * 10, age=20)
         self.classify.return_value = (True, 0.9, "open question")
         with patch.object(self.cog, "_chime_in", AsyncMock(return_value=True)) as chime:
-            await self.cog._scan_once()
+            await self._scan()
         self.assertEqual(sorted(c.args[0] for c in chime.await_args_list), [1, 2, 3])
 
     async def test_one_server_failing_leaves_the_rest_judged(self) -> None:
@@ -163,7 +176,7 @@ class ScanTimingTest(_DbCase):
             await self._post(g, g * 10, age=20)
         self.classify.side_effect = [RuntimeError("model call failed"), (False, 0, ""), (False, 0, "")]
         with self.assertLogs("olisar.proactive", "ERROR"):
-            wait = self._wait(await self.cog._scan_once())
+            wait = self._wait(await self._scan())
         self.assertEqual(self.classify.await_count, 3)
         self.assertGreater(wait, 1.0)
 
@@ -172,35 +185,35 @@ class ScanTimingTest(_DbCase):
         turn into calling more often."""
         await self._post(1, 10, age=20)
         await self._post(2, 11, age=20)
-        await self.cog._scan_once()
+        await self._scan()
         self.assertEqual(self.classify.await_count, 1)
-        await self.cog._scan_once()
+        await self._scan()
         self.assertEqual(self.classify.await_count, 1)
 
         self.cog._judged[1] -= proactive.JUDGE_SECONDS - 3
-        self.assertAlmostEqual(self._wait(await self.cog._scan_once()), 3.0, delta=0.5)
+        self.assertAlmostEqual(self._wait(await self._scan()), 3.0, delta=0.5)
         self.cog._judged[1] -= 3
-        await self.cog._scan_once()
+        await self._scan()
         self.assertEqual(self.classify.await_count, 2)
 
     async def test_a_message_being_answered_is_left_for_later(self) -> None:
         await self._post(1, 10, age=20)
         with reply_pending(1):
-            await self.cog._scan_once()
+            await self._scan()
         self.classify.assert_not_awaited()
-        await self.cog._scan_once()
+        await self._scan()
         self.classify.assert_awaited_once()
 
     async def test_a_bot_speaking_last_closes_the_channel(self) -> None:
         await self._post(1, 10, age=20)
         await self._post(2, 10, age=1, bot=True)
-        await self.cog._scan_once()
+        await self._scan()
         self.classify.assert_not_awaited()
 
     async def test_a_reaction_takes_one_request_to_discord(self) -> None:
         await self._post(1, 10, age=10, text=CHEER)
         self.pick.return_value = "🎉"
-        await self.cog._react_once()
+        await self._react()
         self.add_reaction.assert_awaited_once_with("🎉")
         self.channel.fetch_message.assert_not_awaited()
 
@@ -210,6 +223,43 @@ class ScanTimingTest(_DbCase):
                 self.assertLogs("olisar.proactive", "ERROR"):
             await self.cog.scan.coro(self.cog)
         self.assertAlmostEqual(sleep.await_args.args[0], proactive.RETRY_SECONDS, delta=0.5)
+
+    async def test_a_slow_reply_holds_up_only_its_own_server(self) -> None:
+        stuck = asyncio.Event()
+
+        async def chime(guild_id: int, *_args, **_kwargs) -> bool:
+            if guild_id == 1:
+                await stuck.wait()
+            return True
+
+        self.classify.return_value = (True, 0.9, "open question")
+        with patch.object(self.cog, "_chime_in", AsyncMock(side_effect=chime)) as chimed:
+            await self._post(1, 10, age=20)
+            await self.cog._scan_once()
+            while not chimed.await_count:
+                await asyncio.sleep(0.01)
+
+            self.cog._judged.clear()
+            await self._post(2, 11, age=20)  # the same server: waits its turn
+            await self._post(3, 20, age=20)
+            await self.cog._scan_once()
+            while chimed.await_count < 2:
+                await asyncio.sleep(0.01)
+            self.assertEqual([c.args[0] for c in chimed.await_args_list], [1, 2])
+            self.assertEqual(list(self.cog._turns), [("_scan_guild", 1)])
+
+            stuck.set()
+            await self._settled(0)
+            self.assertEqual(chimed.await_count, 2)
+
+    async def test_unloading_stops_a_reply_in_progress(self) -> None:
+        self.classify.side_effect = lambda *_a, **_k: asyncio.Event().wait()
+        await self._post(1, 10, age=20)
+        await self.cog._scan_once()
+        (turn,) = self.cog._turns.values()
+        self.cog.cog_unload()
+        with self.assertRaises(asyncio.CancelledError):
+            await turn
 
 
 class ReminderTimingTest(_DbCase):

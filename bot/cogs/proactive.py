@@ -73,6 +73,7 @@ REACT_MAX_AGE = 300.0
 REACT_JUDGE_SECONDS = 30.0  # as JUDGE_SECONDS, for the emoji picker
 
 RETRY_SECONDS = 25.0  # after a scan that failed
+MAX_SERVERS_AT_ONCE = 4  # how many servers can be judged or answered at the same time
 
 
 def _age_seconds(dt: datetime) -> float:
@@ -95,12 +96,18 @@ class Proactive(commands.Cog):
         self._react_recent: dict[int, list[float]] = {}  # per-guild, hourly cap
         self._react_considered: dict[int, int] = {}
         self._react_judged: dict[int, float] = {}
+        # Each server's turn, by path and guild. A reply can wait minutes on a slow model,
+        # and only its own server should wait with it.
+        self._turns: dict[tuple[str, int], asyncio.Task] = {}
+        self._slots = asyncio.Semaphore(MAX_SERVERS_AT_ONCE)
         self.scan.start()
         self.react_scan.start()
 
     def cog_unload(self) -> None:
         self.scan.cancel()
         self.react_scan.cancel()
+        for turn in self._turns.values():
+            turn.cancel()
 
     @tasks.loop()
     async def scan(self) -> None:
@@ -163,7 +170,8 @@ class Proactive(commands.Cog):
         )
 
     async def _scan_once(self) -> float:
-        """Chime in where it's worth it, at most once per guild. Returns when to scan next."""
+        """Start chiming in where it's worth it, at most once per guild. Returns when to
+        scan next."""
         return await self._scan_ready(
             self._scan_guild, ProactivityConfig.enabled, considered=self._last_considered, judged=self._judged,
             min_age=MIN_AGE, max_age=MAX_AGE, spacing=JUDGE_SECONDS,
@@ -188,7 +196,7 @@ class Proactive(commands.Cog):
         max_age: float,
         spacing: float,
     ) -> float:
-        """Run ``scan_guild`` on each guild with a message to judge, and return the
+        """Start ``scan_guild`` on each guild with a message to judge, and return the
         monotonic time of the next scan: when the next message comes of age or a guild's
         ``spacing`` is up, and never more than ``min_age`` away."""
         ready, ripens_in = await self._ready_channels(turned_on, considered, min_age, max_age)
@@ -197,15 +205,27 @@ class Proactive(commands.Cog):
             channels = ready.get(guild.id)
             if not channels:
                 continue
+            turn = (scan_guild.__name__, guild.id)
+            if turn in self._turns:
+                continue  # still on its last one
             held_until = judged.get(guild.id, float("-inf")) + spacing
             if time.monotonic() < held_until:
                 wake = min(wake, held_until)
                 continue
-            try:
-                await scan_guild(guild.id, channels)
-            except Exception:
-                log.exception("%s failed for guild %s", scan_guild.__name__, guild.id)
+            task = asyncio.create_task(self._take_turn(scan_guild, guild.id, channels))
+            self._turns[turn] = task
+            task.add_done_callback(lambda _task, turn=turn: self._turns.pop(turn, None))
         return wake
+
+    async def _take_turn(
+        self, scan_guild: Callable[[int, set[int]], Awaitable[bool]], guild_id: int,
+        channels: set[int],
+    ) -> None:
+        async with self._slots:
+            try:
+                await scan_guild(guild_id, channels)
+            except Exception:
+                log.exception("%s failed for guild %s", scan_guild.__name__, guild_id)
 
     async def _ready_channels(
         self,
