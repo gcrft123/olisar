@@ -9,12 +9,14 @@ those tools degrade politely.
 from __future__ import annotations
 
 import logging
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Protocol
 
 from google.genai import types
 from sqlalchemy import func, select
+from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from olisar import budgets, self_settings, toolpin
@@ -567,34 +569,39 @@ async def _searches_used(session: AsyncSession, guild_id: int, since) -> int:
     ) or 0
 
 
-async def _grounding_allowed(session: AsyncSession, cfg_guild: int) -> bool:
+# Web searches running now, by server. A search only counts against the server's cap once
+# Google has run it, so the ones still out are counted here, or several at once would all
+# pass a cap with room for one.
+_searching: Counter[int] = Counter()
+
+
+async def _grounding_allowed(session: AsyncSession, cfg_guild: int, running: int = 0) -> bool:
     """Whether this server may run another web search: under its own cap for the day on a
     free key, whose search allowance is daily, or for the month on a billed one. This used
-    to measure each server's cap against the whole install's searches."""
+    to measure each server's cap against the whole install's searches. ``running`` is how
+    many searches started before this one and aren't counted yet."""
     config = await session.get(GuildConfig, cfg_guild)
     if config is None or not config.grounding_enabled:
         return False
     today = quota_day()
     if get_rate_limiter().paid:
         used = await _searches_used(session, cfg_guild, today.replace(day=1))
-        return used < config.grounding_monthly_cap
-    return await _searches_used(session, cfg_guild, today) < config.grounding_daily_cap
+        return used + running < config.grounding_monthly_cap
+    used = await _searches_used(session, cfg_guild, today)
+    return used + running < config.grounding_daily_cap
 
 
 async def _count_search(session: AsyncSession, guild_id: int) -> None:
-    """Count a search Google ran against this server's cap. Flushed at once, so the next
-    search in the same reply sees it."""
-    day = quota_day()
-    row = await session.scalar(
-        select(GuildSearchUsage).where(
-            GuildSearchUsage.day == day, GuildSearchUsage.guild_id == guild_id
+    """Count a search Google ran against this server's cap. One statement, so two searches
+    finishing together can't both read the same count and write back one more than it."""
+    await session.execute(
+        insert(GuildSearchUsage)
+        .values(day=quota_day(), guild_id=guild_id, request_count=1)
+        .on_conflict_do_update(
+            index_elements=["day", "guild_id"],
+            set_={"request_count": GuildSearchUsage.request_count + 1},
         )
     )
-    if row is None:
-        session.add(GuildSearchUsage(day=day, guild_id=guild_id, request_count=1))
-    else:
-        row.request_count += 1
-    await session.flush()
 
 
 def _summarize(text: str, limit: int = 200) -> str:
@@ -832,16 +839,24 @@ async def _dispatch(name: str, args: dict, ctx: ToolContext) -> str:
             return block or "No matching messages found in the server's history."
 
         if name == "web_search":
-            if not await _grounding_allowed(ctx.session, ctx.cfg_guild):
-                return "Web search is unavailable right now (this server's search limit) — answer from what you know."
+            running = _searching[ctx.cfg_guild]
+            _searching[ctx.cfg_guild] += 1
             try:
-                text, sources = await get_gemini().search(args.get("query", ""))
-            except GroundingUnavailable:
-                return "Web search is temporarily unavailable (rate limited) — answer from what you know."
-            except Exception:
-                log.exception("web_search failed")
-                return "Web search failed — answer from what you know."
-            await _count_search(ctx.session, ctx.cfg_guild)
+                if not await _grounding_allowed(ctx.session, ctx.cfg_guild, running):
+                    return "Web search is unavailable right now (this server's search limit) — answer from what you know."
+                try:
+                    text, sources = await get_gemini().search(args.get("query", ""))
+                except GroundingUnavailable:
+                    return "Web search is temporarily unavailable (rate limited) — answer from what you know."
+                except Exception:
+                    log.exception("web_search failed")
+                    return "Web search failed — answer from what you know."
+                await _count_search(ctx.session, ctx.cfg_guild)
+                # Before it stops counting as running: until this commits, a search in
+                # another session can't see it.
+                await _commit_tool_writes(name, ctx)
+            finally:
+                _searching[ctx.cfg_guild] -= 1
             log.info(
                 "web_search(%r): %d source(s) — %s",
                 args.get("query", ""), len(sources), "; ".join(sources[:5]) or "none",
