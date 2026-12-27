@@ -167,11 +167,13 @@ async def create_fts_tables(conn: AsyncConnection) -> None:
     the search_message table exists."""
     for stmt in _FTS_DDL:
         await conn.exec_driver_sql(stmt)
-    # One-time catch-up: index rows inserted before the triggers existed.
+    # One-time catch-up: index rows inserted before the triggers existed. What's indexed is
+    # read from FTS5's own table of indexed rows. Asked for its rowids, an external-content
+    # index lists search_message's instead, reading every message to find nothing missing.
     await conn.exec_driver_sql(
         "INSERT INTO search_message_fts(rowid, content) "
         "SELECT id, content FROM search_message "
-        "WHERE id NOT IN (SELECT rowid FROM search_message_fts)"
+        "WHERE id NOT IN (SELECT id FROM search_message_fts_docsize)"
     )
 
 
