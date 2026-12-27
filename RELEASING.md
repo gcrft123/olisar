@@ -204,6 +204,19 @@ git tag v2.0.beta-1
 git push origin v2.0.beta-1
 ```
 
+A release also carries the **server bundles**, which the app downloads onto a Mac or a Windows PC
+that hosts a bot ([`olisar/runtime/native.py`](olisar/runtime/native.py)). Each is a `.tar.gz` of
+the same PyInstaller backend and Tailscale helper the installer has:
+
+| Asset | Built by |
+| --- | --- |
+| `olisar-server-macos-arm64.tar.gz` | the macOS job, from the signed app |
+| `olisar-server-macos-x64.tar.gz` | its own job on an Intel runner, unsigned |
+| `olisar-server-windows-x64.tar.gz` | the Windows job |
+
+The app finds them by name on the release a server is moving to, so a release without them leaves
+Mac and Windows servers on the one they have. Linux servers use the Docker image.
+
 The workflow builds **both** installers in parallel — macOS (Apple-Silicon `.dmg`) and
 Windows (`.exe`) — each running the full chain (Tailscale sidecar → dashboard → PyInstaller
 backend → electron-builder) on its own runner, alongside the server image, and both installers
@@ -216,7 +229,8 @@ Actions tab with a stable tag. It copies that release's image instead of rebuild
 **The release is a draft until everything is on it.** The `version-check` job opens it as a
 draft (already marked pre-release for a beta), the macOS and Windows jobs attach their
 installers to that draft, and the last job, `publish`, makes it live. `publish` waits on the
-macOS, Windows and server-image jobs, checks that a `.dmg` and an `.exe` are attached, then runs
+macOS, Intel server bundle, Windows and server-image jobs, checks that the `.dmg`, the `.exe` and
+the three server bundles are attached, then runs
 `gh release edit --draft=false`, keeping a beta a pre-release and marking a stable release
 **Latest**. Nobody outside the repo can see a draft: not the desktop updaters, not a VM moving
 to the release, not `/releases/latest`. So a release is never seen half-built. Publishing from
@@ -272,7 +286,12 @@ step on purpose — electron-builder starts uploading an artifact the moment it'
 stapling rewrites the file.
 
 On **Windows**, which isn't signed, `npm run dist:win` builds the installer into
-`desktop/out/`; upload the `.exe` the same way.
+`desktop/out/`; upload the `.exe` the same way. Build its Tailscale helper with
+`-tags=ts_omit_syspolicy`: Windows refuses Tailscale's Group Policy reader in a scheduled task with
+nobody signed in, which is how a Windows server runs.
+
+A manual release needs the three server bundles too. The *Release* workflow's rehearsal run
+(Actions → *Release* → *Run workflow*) builds them and keeps them as artifacts.
 
 ## 4. Write the release notes
 
