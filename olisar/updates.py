@@ -22,10 +22,15 @@ import tomllib
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-import aiohttp
-
+from olisar.lazy import lazy
 from olisar.versioning import display, is_beta, is_newer, parse, same_version
+
+if TYPE_CHECKING:
+    import aiohttp
+else:
+    aiohttp = lazy("aiohttp")
 
 log = logging.getLogger("olisar.updates")
 

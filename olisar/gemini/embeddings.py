@@ -17,9 +17,7 @@ from __future__ import annotations
 import asyncio
 import math
 from collections import OrderedDict
-
-from google.genai import errors as genai_errors
-from google.genai import types
+from typing import TYPE_CHECKING
 
 from olisar.config import settings
 from olisar.gemini.client import get_gemini, _retry_after_seconds
@@ -34,6 +32,14 @@ from olisar.gemini.rate_limiter import (
     mark_spent,
     record_usage,
 )
+from olisar.lazy import lazy
+
+if TYPE_CHECKING:
+    from google.genai import errors as genai_errors
+    from google.genai import types
+else:
+    genai_errors = lazy("google.genai.errors")
+    types = lazy("google.genai.types")
 
 # How many of a minute's slots indexing leaves for live queries. A reply embeds its message
 # before it can recall anything, and indexing used to take the whole minute, so whoever spoke

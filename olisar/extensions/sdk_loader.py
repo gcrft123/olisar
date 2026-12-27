@@ -11,33 +11,34 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
-from google.genai import types
 from sqlalchemy import select
 
 from olisar import sandbox
 from olisar.db.models import KBSource, KBSourceType, KBStatus
 from olisar.extensions import manifest_types, tool_names
 from olisar.extensions.base import Extension, ExtensionTool
+from olisar.lazy import lazy
 from olisar.memory.facts import upsert_facts
 
 if TYPE_CHECKING:
+    from google.genai import types
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from olisar.db.models import ExtensionPackage
+else:
+    types = lazy("google.genai.types")
 
 log = logging.getLogger("olisar.extensions.sdk_loader")
 
-_JSON_TYPE = {
-    "string": types.Type.STRING, "number": types.Type.NUMBER, "integer": types.Type.INTEGER,
-    "boolean": types.Type.BOOLEAN, "array": types.Type.ARRAY, "object": types.Type.OBJECT,
-}
+_JSON_TYPES = frozenset({"string", "number", "integer", "boolean", "array", "object"})
 
 
 def schema_from_jsonschema(js: dict | None) -> types.Schema:
     """Convert a JSON-schema fragment (as authored in the SDK) into a Gemini
     ``types.Schema``. Mirrors the ``_str``/``_obj`` helpers used by the core tools."""
     js = js or {}
-    t = _JSON_TYPE.get(str(js.get("type", "object")).lower(), types.Type.OBJECT)
+    name = str(js.get("type", "object")).lower()
+    t = types.Type[name.upper()] if name in _JSON_TYPES else types.Type.OBJECT
     kwargs: dict = {"type": t}
     if js.get("description"):
         kwargs["description"] = str(js["description"])

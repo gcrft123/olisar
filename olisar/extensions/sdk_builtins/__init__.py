@@ -59,11 +59,25 @@ async def seed(session: "AsyncSession") -> None:
 
     Built-ins dropped from ``_FILES`` are pruned from the catalog (see ``_prune_removed``).
     """
+    # Rows by the source they were seeded from. Reading a manifest starts the sandbox and runs
+    # the extension in it, which an unchanged built-in (all of them, on most starts) can skip.
+    current = dict(
+        (
+            await session.execute(
+                select(ExtensionPackage.compiled_js, ExtensionPackage.key).where(
+                    ExtensionPackage.kind == "builtin"
+                )
+            )
+        ).all()
+    )
     shipped: set[str] = set()
     complete = True  # did we enumerate every shipped built-in this run? (gates the prune)
     for fname in _FILES:
         try:
             src = (_DIR / fname).read_text(encoding="utf-8")
+            if src in current:
+                shipped.add(current[src])
+                continue
             manifest = await sandbox.extract_manifest(src)
         except Exception:
             log.exception("could not load built-in extension %s; skipping", fname)

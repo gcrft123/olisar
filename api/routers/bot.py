@@ -13,8 +13,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from typing import TYPE_CHECKING
 
-import aiohttp
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
@@ -22,6 +22,12 @@ from api.auth.deps import require_admin
 from api.trust import is_local_request
 from olisar import discord_app, runtime_config, updates
 from olisar.db.models import AdminUser
+from olisar.lazy import lazy
+
+if TYPE_CHECKING:
+    import aiohttp
+else:
+    aiohttp = lazy("aiohttp")
 
 log = logging.getLogger("olisar.api.bot")
 router = APIRouter(prefix="/api/bot", tags=["bot"])

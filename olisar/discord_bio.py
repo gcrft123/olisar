@@ -16,8 +16,14 @@ bio is blank, so every install carries it.
 from __future__ import annotations
 
 import logging
+from typing import TYPE_CHECKING
 
-import aiohttp
+from olisar.lazy import lazy
+
+if TYPE_CHECKING:
+    import aiohttp
+else:
+    aiohttp = lazy("aiohttp")
 
 log = logging.getLogger("olisar.bio")
 

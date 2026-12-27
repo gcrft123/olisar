@@ -31,16 +31,23 @@ import secrets
 import shlex
 import sys
 from datetime import datetime, timezone
+from functools import lru_cache
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-import asyncssh
 from sqlalchemy import select
 
 from olisar import runtime_config, updates
 from olisar.db.engine import session_scope
 from olisar.db.models import AppConfig
+from olisar.lazy import lazy
 from olisar.updates import UNKNOWN_VERSION, current_version
 from olisar.versioning import display, is_newer, parse, same_version
+
+if TYPE_CHECKING:
+    import asyncssh
+else:
+    asyncssh = lazy("asyncssh")
 
 log = logging.getLogger("olisar.remote")
 
@@ -287,19 +294,26 @@ class HostKeyChanged(RuntimeError):
     """A server presented a different SSH host key than the first time the app connected."""
 
 
-class _HostKeyCheck(asyncssh.SSHClient):
-    """Asked about a host key asyncssh doesn't already trust: accepted only when the app
-    has never connected to this host before (trust on first use), and kept to be pinned."""
+@lru_cache(maxsize=1)
+def _host_key_check() -> type:
+    """The class below, defined on the first connection: its base is asyncssh's, and naming
+    that at import would load asyncssh into every bot (see ``olisar.lazy``)."""
 
-    def __init__(self, first_use: bool) -> None:
-        self.first_use = first_use
-        self.new_key: asyncssh.SSHKey | None = None
+    class HostKeyCheck(asyncssh.SSHClient):
+        """Asked about a host key asyncssh doesn't already trust: accepted only when the app
+        has never connected to this host before (trust on first use), and kept to be pinned."""
 
-    def validate_host_public_key(self, host, addr, port, key) -> bool:
-        if not self.first_use:
-            return False
-        self.new_key = key
-        return True
+        def __init__(self, first_use: bool) -> None:
+            self.first_use = first_use
+            self.new_key: asyncssh.SSHKey | None = None
+
+        def validate_host_public_key(self, host, addr, port, key) -> bool:
+            if not self.first_use:
+                return False
+            self.new_key = key
+            return True
+
+    return HostKeyCheck
 
 
 async def _pinned_host_keys() -> dict[str, str]:
@@ -331,7 +345,7 @@ async def _connect(host: str, user: str, *, connect_timeout: float = CONNECT_TIM
     ck = asyncssh.import_private_key(priv)
     name = host.strip().lower()
     pinned = known_hosts(getattr(cfg, "server_known_hosts", "") or "").get(name)
-    check = _HostKeyCheck(first_use=pinned is None)
+    check = _host_key_check()(first_use=pinned is None)
     trusted = [asyncssh.import_public_key(pinned)] if pinned else []
     try:
         conn = await asyncssh.connect(

@@ -21,13 +21,14 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from google.genai import types
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from olisar.db.models import ExtensionState
 
 if TYPE_CHECKING:  # avoid a runtime import cycle with olisar.tools
+    from google.genai import types
+
     from olisar.tools import ToolContext
 
 # A handler receives the parsed tool args and the live ToolContext (DB session,

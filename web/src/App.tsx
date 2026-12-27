@@ -269,15 +269,21 @@ export default function App() {
   useEffect(() => { preloadPages() }, [])
 
   // First-run gate: if the backend reports no config yet, show the setup wizard
-  // before the normal Discord login. If the status call fails (e.g. an older
-  // backend), assume configured and proceed.
+  // before the normal Discord login. The desktop window opens while its bot is still starting:
+  // the gateway holds this call until it's up, and answers 502 or 503 for one that's taking
+  // very long, so ask again. If the call fails otherwise (e.g. an older backend), assume
+  // configured and proceed.
   useEffect(() => {
-    api.setupStatus()
-      .then((s: SetupStatus) => {
-        setSetupInfo(s)
-        setSetup(s.configured ? 'done' : 'needed')
+    let again: ReturnType<typeof setTimeout> | undefined
+    let gone = false
+    const read = () => api.setupStatus()
+      .then((s: SetupStatus) => { setSetupInfo(s); setSetup(s.configured ? 'done' : 'needed') })
+      .catch((e: { status?: number }) => {
+        if (e.status !== 502 && e.status !== 503) setSetup('done')
+        else if (!gone) again = setTimeout(read, 1000)
       })
-      .catch(() => setSetup('done'))
+    void read()
+    return () => { gone = true; clearTimeout(again) }
   }, [])
 
   // Routing is by SESSION, not by URL: the app is served by StaticFiles, so a hard refresh

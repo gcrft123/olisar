@@ -13,11 +13,7 @@ import logging
 import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-
-import aiohttp
-from google import genai
-from google.genai import errors as genai_errors
-from google.genai import types
+from typing import TYPE_CHECKING
 
 from olisar import runtime_keys
 from olisar.config import settings
@@ -44,6 +40,18 @@ from olisar.gemini.rate_limiter import (
     mark_spent,
     record_usage,
 )
+from olisar.lazy import lazy
+
+if TYPE_CHECKING:
+    import aiohttp
+    from google import genai
+    from google.genai import errors as genai_errors
+    from google.genai import types
+else:
+    aiohttp = lazy("aiohttp")
+    genai = lazy("google.genai")
+    genai_errors = lazy("google.genai.errors")
+    types = lazy("google.genai.types")
 
 log = logging.getLogger("olisar.gemini")
 
