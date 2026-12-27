@@ -212,6 +212,8 @@ When a bot moved to another host, its Tailscale device stayed behind. The new ho
 
 [f1d7c46] — After a bot moves off this computer, the desktop app stops publishing its console from here.
 
+[48a7b0a] — On every pull request, a new CI workflow runs the Python tests, desktop updater tests, Funnel helper's Go tests, and console build, which includes the design linter and type check.
+
 ### Fixed
 
 [90497c1] — A model that never answers can't hold up the bot's startup status; after 30 seconds the next model is asked.
@@ -291,6 +293,8 @@ When a bot moved to another host, its Tailscale device stayed behind. The new ho
 [44c13d9] — The setup wizard and the server install script say "console" where they said "dashboard".
 
 [e1b7ee3] — The line `/privacy` adds about the member portal has a label on the Command replies page instead of `privacy_portal`.
+
+[933cdb4] — Olisar no longer treats every channel and member as already on cooldown for joining conversations and reacting when it starts soon after the machine boots.
 
 ## [2.1] — 2026-11-11
 

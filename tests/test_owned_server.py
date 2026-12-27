@@ -64,6 +64,12 @@ USERMOD_STUB = r"""#!/bin/bash
 echo "$*" >> "$GROUP_FILE"
 """
 
+# The groups are the fake account's. Whoever runs the tests may be in the docker group.
+ID_STUB = r"""#!/bin/bash
+[ "$*" = -nG ] || exec /usr/bin/id "$@"
+echo "sam${IN_GROUP:+ docker}"
+"""
+
 
 class _Machine(asyncssh.SSHServer):
     def __init__(self, test: "OwnedServerTests") -> None:
@@ -143,6 +149,7 @@ class OwnedServerTests(unittest.IsolatedAsyncioTestCase):
         for name, body in (
             ("docker", DOCKER_GATE), ("shared-docker", shared.DOCKER_STUB), ("curl", shared.CURL_STUB), ("sudo", SUDO_STUB),
             ("uname", shared.UNAME_STUB), ("df", shared.DF_STUB), ("usermod", USERMOD_STUB),
+            ("id", ID_STUB),
             ("pgrep", "#!/bin/sh\n"),  # dockerd is running
         ):
             (stubs / name).write_text(body)

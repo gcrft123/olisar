@@ -74,6 +74,7 @@ REACT_JUDGE_SECONDS = 30.0  # as JUDGE_SECONDS, for the emoji picker
 
 RETRY_SECONDS = 25.0  # after a scan that failed
 MAX_SERVERS_AT_ONCE = 4  # how many servers can be judged or answered at the same time
+NEVER = float("-inf")  # not 0.0: the monotonic clock starts near 0 when the machine boots
 
 
 def _age_seconds(dt: datetime) -> float:
@@ -288,7 +289,7 @@ class Proactive(commands.Cog):
                 return False
             if self._in_quiet_hours(pconf):
                 return False
-            if now - self._last_proactive.get(guild_id, 0.0) < pconf.global_cooldown_sec:
+            if now - self._last_proactive.get(guild_id, NEVER) < pconf.global_cooldown_sec:
                 return False
             if len(recent) >= pconf.max_per_hour:
                 return False
@@ -300,7 +301,7 @@ class Proactive(commands.Cog):
             for cid in await self._candidate_channels(session, guild_id, pconf):
                 if ready is not None and cid not in ready:
                     continue
-                if now - self._channel_cooldown.get(cid, 0.0) < pconf.channel_cooldown_sec:
+                if now - self._channel_cooldown.get(cid, NEVER) < pconf.channel_cooldown_sec:
                     continue
                 # Two rows, not one: whether Olisar wrote the message directly above is
                 # what separates "someone is talking back to me" from "someone is talking".
@@ -326,7 +327,7 @@ class Proactive(commands.Cog):
                     continue
                 # Olisar chimed in on this person moments ago, maybe in another channel.
                 # Not marked considered: once the cooldown is up, it's fair game.
-                last_on_them = self._user_cooldown.get((guild_id, latest.author_id), 0.0)
+                last_on_them = self._user_cooldown.get((guild_id, latest.author_id), NEVER)
                 if now - last_on_them < pconf.user_cooldown_sec:
                     continue
                 self._last_considered[cid] = latest.message_id  # don't re-evaluate
@@ -402,7 +403,7 @@ class Proactive(commands.Cog):
             for cid in await self._candidate_channels(session, guild_id, pconf):
                 if ready is not None and cid not in ready:
                     continue
-                if now - self._react_cooldown.get(cid, 0.0) < pconf.reaction_cooldown_sec:
+                if now - self._react_cooldown.get(cid, NEVER) < pconf.reaction_cooldown_sec:
                     continue
                 latest = await session.scalar(
                     select(Message)
