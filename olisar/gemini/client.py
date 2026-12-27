@@ -14,6 +14,7 @@ import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
+import aiohttp
 from google import genai
 from google.genai import errors as genai_errors
 from google.genai import types
@@ -51,6 +52,15 @@ log = logging.getLogger("olisar.gemini")
 # briefly skip the failing one — rather than hammering an overloaded model.
 _TRANSIENT_5XX = {500, 502, 503, 504}
 _SERVER_ERROR_COOLDOWN = 15.0  # short skip of a model that just returned a 5xx
+
+
+# How long an idle connection to Google is kept for the next request. The SDK's default is 15
+# seconds, so on most servers every reply opened a new one. Measured on 2026-12-26: a request
+# takes 217 ms at the median on a new connection and 69 ms on a kept one, and Google closes
+# one that's been idle for about 240 seconds.
+_KEEPALIVE_SECONDS = 180.0
+# How long a replaced key's connections stay open, for requests still using them.
+_OLD_SESSION_GRACE = 120.0
 
 
 def _rest_overloaded(
@@ -274,6 +284,7 @@ class GeminiClient:
     def __init__(self) -> None:
         self._client: genai.Client | None = None
         self._key: str | None = None
+        self._session: aiohttp.ClientSession | None = None  # what the SDK client sends through
         # When grounded search is refused, stop attempting it until this passes. Without
         # it every reply pays a full round trip (and up to a minute queued behind the
         # rate limiter) to rediscover the same refusal.
@@ -298,11 +309,32 @@ class GeminiClient:
         if self._client is None or key != self._key:
             if self._key is not None:
                 self._grounding_blocked_until = None
-            self._client = genai.Client(api_key=key)
+            self._retire_session()
+            self._session = aiohttp.ClientSession(
+                connector=aiohttp.TCPConnector(limit=0, keepalive_timeout=_KEEPALIVE_SECONDS),
+                trust_env=True,
+            )
+            self._client = genai.Client(
+                api_key=key, http_options=types.HttpOptions(aiohttp_client=self._session)
+            )
             self._key = key
         get_rate_limiter().use_key(key_id(key))
         tier.refresh_soon()
         return self._client
+
+    def _retire_session(self) -> None:
+        """Close the replaced key's connections, once requests still using them are done."""
+        old, self._session = self._session, None
+        if old is None or old.closed:
+            return
+        loop = asyncio.get_running_loop()
+        loop.call_later(_OLD_SESSION_GRACE, lambda: loop.create_task(old.close()))
+
+    async def aclose(self) -> None:
+        """Close the connections to Google. The next request opens new ones."""
+        session, self._session, self._client = self._session, None, None
+        if session is not None and not session.closed:
+            await session.close()
 
     async def _raw_generate(
         self, *, contents, config, model: str, chain: list[str] | None = None,
