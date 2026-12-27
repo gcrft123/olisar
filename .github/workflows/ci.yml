@@ -1,0 +1,87 @@
+# Checks every pull request: the test suites, and the console build with its design linter and
+# type check. image.yml and release.yml only build, and only after a merge or on a tag.
+name: CI
+
+on:
+  pull_request:
+
+# A new push to a PR replaces the run for the one before it.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    name: Python tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: '3.13'
+
+      # --locked fails if pyproject.toml changed without uv.lock.
+      - name: Install Python dependencies
+        run: uv sync --locked --all-extras
+
+      # `unittest discover` finds nothing here (tests/ has no __init__.py), so the modules are
+      # named. Tests of failure paths print tracebacks and still pass: to find what failed,
+      # search the log for "FAIL:" or "ERROR:".
+      - name: Run the tests
+        run: ls tests/test_*.py | sed 's#/#.#; s#\.py$##' | xargs -n 12 -P 4 uv run python -m unittest
+
+  console:
+    name: Console build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - run: npm ci
+
+      - name: Design lint, type check and build
+        run: npm run build
+
+  desktop:
+    name: Desktop updater tests
+    runs-on: macos-15 # the tests that install an update need macOS and are skipped elsewhere
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      # Electron is stubbed in the tests, so nothing has to be installed first.
+      - name: Run the tests
+        working-directory: desktop
+        run: npm test
+
+  funnel:
+    name: Funnel helper tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: desktop/funnel-sidecar/go.mod
+          cache-dependency-path: desktop/funnel-sidecar/go.sum
+
+      - name: Run the tests
+        working-directory: desktop/funnel-sidecar
+        run: go test ./...
