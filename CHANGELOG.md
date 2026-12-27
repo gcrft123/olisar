@@ -2,6 +2,28 @@
 
 Some replies Olisar meant as two messages went out as one, with an emoji pressed against the next word: "forgot you were the expert on yellow dustballs 💀could swear nyx had that same ugly tint lately". Nothing was dropping a break. Gemini reads the parts of a turn run together, so each reply Olisar had sent in pieces came back to it in the history as one glued line, and it wrote new replies the same way. Members' lines in the history were glued the same way, speaker into speaker.
 
+Adding and re-reading knowledge-base sources took longer than either the sites or the Gemini key required. Crawls fetched one page at a time with a half-second pause after each, parsed every page three times, ignored `Crawl-delay`, and dropped pages when a site returned 429 or 503. Indexing ran in the same 20-second worker pass as source reading and sent 50 passages per pass regardless of the key's limits, so crawling and indexing blocked each other. Splitting reading from indexing lets a key with billing on index much faster, while reserving half of the per-minute embedding limit keeps the other half available for lookups when members talk to Olisar. A free key is still limited by Google's quota and doesn't gain much.
+
+Re-reads also wasted quota and blocked other database writers. Links were followed in an order that changed every time the bot restarted, so a site with more links than its page limit was re-read as a mostly different set of pages and indexed again against the quota. Unchanged pages were downloaded and parsed again on every check. When a source changed throughout, saving it one passage at a time held the database's single write lock for about 10 seconds on 500 passages, longer than the 5 seconds other writers wait. Because links now follow page order, the first re-read after updating can change which pages a site over its page limit covers, once.
+
+### Changed
+
+[781c9f0] — Knowledge-base indexing runs beside source reading, starts within a couple of seconds, and uses up to half of the Gemini key's per-minute embedding limit.
+
+[781c9f0] — Asking the same thing again shortly after reuses the earlier embedding instead of requesting it again.
+
+[d6a3859] — Crawls fetch up to four pages at once, a tenth of a second apart, and parse each page once.
+
+[d6a3859] — Crawls honor a site's `Crawl-delay` up to 10 seconds and fetch one page at a time when one is set.
+
+[d6a3859] — Re-reads send back a page's `ETag` so unchanged pages aren't downloaded again, and skip parsing unchanged HTML when there's no `ETag`.
+
+[4e33a1a] — Crawls stop starting new pages after an hour.
+
+[1193107] — Word documents are extracted faster by reading each paragraph once instead of twice (338 ms of CPU instead of 609 ms for 3,000 paragraphs).
+
+[dd07a65] — Listing sources on the Knowledge page and deleting a source take one query per kind instead of one per source or per passage.
+
 ### Fixed
 
 [9e328c5] — Olisar's earlier replies reach the model with a break between their messages, and members' lines with a line break between them.
@@ -9,6 +31,12 @@ Some replies Olisar meant as two messages went out as one, with an emoji pressed
 [5bab206] — A reply with an emoji run straight into a word is sent as two messages, split at the emoji.
 
 [7aa31c8] — A welcome message no longer prints a new member's username inside mention brackets, as in "welcome to rni <@xachilles1x>". Text an extension gets from the model shows a mention the model made up from a name as the plain name.
+
+[d6a3859] — Crawls follow links in the order the page has them instead of an order that changed on each restart.
+
+[d6a3859] — When a site returns 429 or 503, a crawl waits, retries the page, and fetches one page at a time from then on instead of dropping it.
+
+[d6a3859] — Saving a re-read source writes passage changes in batches instead of one passage at a time.
 
 ## [2.1] — 2026-11-11
 
