@@ -70,7 +70,11 @@ async def _invoke(
         finally:
             # From here, not from the caller: a cancelled caller stops waiting, but the run goes on.
             if inv.transports:
-                asyncio.run_coroutine_threadsafe(inv.aclose(), loop)
+                closing = inv.aclose()
+                try:
+                    asyncio.run_coroutine_threadsafe(closing, loop)
+                except RuntimeError:  # the loop has closed: Olisar is shutting down
+                    closing.close()
 
     pool = _command_pool if wall_seconds >= engine.COMMAND_WALL_SECONDS else _pool
     return await loop.run_in_executor(pool, job)
