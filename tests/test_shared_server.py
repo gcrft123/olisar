@@ -59,6 +59,7 @@ case "$1" in
       version) echo 2.35.1 ;;
       ps) [ -f stopped.stub ] || echo "cid-$(basename "$PWD")" ;;
       images) pinned ;;
+      logs) cat logs.stub 2>/dev/null ;;
       up)
         if grep -q '^TAILSCALE_AUTH=.*dead' .env 2>/dev/null; then
           printf '{"public_url": "http://127.0.0.1:8000", "tunnel_error": "tsnet.Up: backend: invalid key: API key does not exist"}\n' > state.json.stub
@@ -652,6 +653,18 @@ class SharedServerTests(unittest.IsolatedAsyncioTestCase):
         stopped = await remote.activity()
         self.assertFalse(stopped["ok"])
         self.assertIn("isn't running", stopped["error"])
+
+    async def test_the_funnel_log_is_the_funnel_s_lines_only(self) -> None:
+        await self.as_bot("alpha")
+        self.authorize(await remote.public_key())
+        await remote.deploy("127.0.0.1", "tester", self.env_file("111"))
+        log = self.home / "olisar" / "logs.stub"
+        log.write_text("bot-1  | olisar.bot INFO connected to Discord\nbot-1  | olisar.tunnel INFO the funnel is up\n")
+        self.assertEqual(len((await remote.logs("bot", 50))["logs"].splitlines()), 2)
+        self.assertEqual((await remote.logs("funnel", 50))["logs"], "bot-1  | olisar.tunnel INFO the funnel is up")
+        # A tail with nothing about the funnel in it is an empty log, not a failure.
+        log.write_text("bot-1  | olisar.bot INFO connected to Discord\n")
+        self.assertEqual(await remote.logs("funnel", 50), {"ok": True, "logs": ""})
 
     async def test_a_refused_tailscale_key_is_reported_and_can_be_replaced(self) -> None:
         """A bot whose Tailscale key is refused runs with no console address. The deploy says

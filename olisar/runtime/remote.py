@@ -2146,11 +2146,13 @@ class _Linux:
 
     @staticmethod
     async def logs(conn, app_dir: str, which: str, lines: int) -> str:
-        cmd = f"cd ~/{app_dir} && dk compose logs --tail {lines} --no-color 2>/dev/null || true"
+        cmd = f"cd ~/{app_dir} && dk compose logs --tail {lines} --no-color 2>/dev/null"
         if which == "funnel":
             # Match the local funnel-log filter: tunnel loggers + the sidecar URL/error markers.
             cmd += " | grep -Ei 'olisar\\.tunnel|olisar\\.api\\.tunnel|tailscale|funnel|ts\\.net|OLISAR_FUNNEL_(URL|ERROR)'"
-        return await _run(conn, cmd, timeout=40)
+        # Last: ahead of the grep, ``true`` was all the grep was given to filter. Here it also
+        # covers a tail with no funnel lines in it, which grep alone reports as a failure.
+        return await _run(conn, f"{cmd} || true", timeout=40)
 
     @staticmethod
     async def activity(conn, app_dir: str, timeout: float) -> tuple[str, str]:
