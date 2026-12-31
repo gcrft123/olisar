@@ -334,6 +334,8 @@ A review of everything since v2.1 found that most of what was still broken broke
 
 [48f4223] — Long replies that Olisar finishes in a second step no longer run two words or list items together.
 
+[84c2058] — Code in a long reply that Olisar finishes in a second step keeps its full indentation where the two parts meet.
+
 [098535d] — Removing a knowledge source while it's being read and adding another no longer gives the new one the old site's passages or error.
 
 [e938613] — Reading a site again no longer deletes what Olisar learned from a page that times out or is briefly unavailable, or from the pages it links to.
@@ -349,6 +351,8 @@ A review of everything since v2.1 found that most of what was still broken broke
 [906add2] — Asking Olisar to add a web address that isn't valid gets an answer that says so, instead of a failed tool.
 
 [80e2c4b] — Searching the server no longer turns up messages from members who turned off "Let anyone search my messages", or from channels set to not indexed.
+
+[d9766fa] — Their posts in reference and feed channels are left out of searches too. Olisar can still read those channels when it replies.
 
 [c7bde4b] — What Olisar learns about a term in a private channel no longer ends up in the glossary entry everyone's replies use. Entries that already mix the two have to be deleted by an admin.
 
@@ -366,6 +370,8 @@ A review of everything since v2.1 found that most of what was still broken broke
 
 [fc398c3] — Indexing a server's history carries on after the database was locked, instead of stopping until a restart.
 
+[4637f8f] — The same goes for a database locked just as Olisar reaches a channel it isn't allowed to read.
+
 [3bdedba] — A member who runs `/forget-me` while a memory replay is being made is left out of the finished replay.
 
 [a6166e1] — An extension command that saves something and then waits on a form, a button, a web request or the model no longer makes every other write fail with "database is locked" until it finishes.
@@ -375,6 +381,8 @@ A review of everything since v2.1 found that most of what was still broken broke
 [1429089] — `/forget-me` and Clear memory can no longer delete a message stored at the same moment that happened to be given a just-deleted message's place.
 
 [975e0e5] — A bot that starts before its network is up, or while Discord is down, keeps trying until it connects instead of staying offline until someone starts it by hand.
+
+[3ea3fc3] — A bot whose first connection Discord drops straight away tries again too.
 
 [9e3343c] — Remote access that can't come up at startup is tried again every few minutes, so a server's console gets its public address without a restart.
 
@@ -391,6 +399,8 @@ A review of everything since v2.1 found that most of what was still broken broke
 [5fd795f] — Moving a bot off a server while Olisar is updating that server no longer copies its data partway through or leaves the bot running in both places. The move asks you to try again in a few minutes.
 
 [4693afa] — If the app quits or loses its connection while a bot's data is on its way to a server, the bot stays on this computer until its data has arrived, instead of the app pointing at an empty bot.
+
+[b39dc6b] — Pressing Reconnect just before a move begins no longer starts the bot on this computer during the move.
 
 [db80650] — A Linux server's funnel log shows only the funnel's lines instead of the bot's whole log.
 
