@@ -3,9 +3,8 @@ import { api, setGuild as apiSetGuild, setOnUnauthorized, Unauthorized } from '.
 import { botName, setBotName } from './botname'
 import { Modal, confirmDialog, fromToasts, restoreFocus, toast } from './overlays'
 import { Icon, CheckMark, CloseX, CopyGlyph, DiscordLogo, type IconName } from './icons'
-import {
-  Persona, Behavior, Messages, Channels, Access, Knowledge, Members, Extensions, ApiKeys,
-} from './pages'
+import { Persona } from './pages/persona'
+import { Behavior, Messages, Channels, Access, Knowledge, Members, Extensions, ApiKeys } from './pages'
 import { AI_STUDIO_KEYS, usd, type Billing } from './billing'
 import type { SetupStatus } from './setup'
 import { lazyPage, preloadPages } from './lazypage'
