@@ -248,7 +248,7 @@ class AccessTest(_DbCase):
 
 
 class ChimeRechecksBeforeSendingTest(_DbCase):
-    async def _chime(self) -> tuple[bool, AsyncMock]:
+    async def _chime(self, *, canned: bool = False) -> tuple[bool, AsyncMock]:
         channel = SimpleNamespace(
             id=CHANNEL,
             name="general",
@@ -256,7 +256,7 @@ class ChimeRechecksBeforeSendingTest(_DbCase):
             fetch_message=AsyncMock(side_effect=Exception("not cached")),
         )
         self.cog.bot = SimpleNamespace(get_channel=lambda _cid: channel, user=SimpleNamespace(id=9))
-        reply = SimpleNamespace(silent=False, text="the Prospector, if you're solo", emoji=None, canned=False)
+        reply = SimpleNamespace(silent=False, text="the Prospector, if you're solo", emoji=None, canned=canned)
         send = AsyncMock(return_value=[])
         self.generate = AsyncMock(return_value=reply)
 
@@ -278,6 +278,13 @@ class ChimeRechecksBeforeSendingTest(_DbCase):
         sent, send = await self._chime()
         self.assertTrue(sent)
         send.assert_awaited_once()
+
+    async def test_a_message_the_operator_wrote_for_failures_is_not_posted(self) -> None:
+        """"my mind just went blank" means nothing to someone who never asked Olisar."""
+        await self._store(1003, "best mining ship?", age=20)
+        sent, send = await self._chime(canned=True)
+        self.assertFalse(sent)
+        send.assert_not_awaited()
 
     async def test_the_reply_is_marked_as_one_nobody_asked_for(self) -> None:
         """Which is what keeps the settings tools out of it (olisar.pipeline)."""

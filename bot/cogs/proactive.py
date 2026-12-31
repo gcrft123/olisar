@@ -540,14 +540,18 @@ class Proactive(commands.Cog):
                 )
 
         # No report button here, unlike the addressed paths: nobody asked Olisar anything,
-        # so there is no prompt of theirs to report and no failure they'd recognize. A
-        # chime that comes out blank is the bot's problem, and it's in the operator's logs.
+        # so there is no prompt of theirs to report and no failure they'd recognize.
         # A chime that ended in a reaction is a chime that decided a reaction was the whole
         # contribution — which is the same outcome as the skip below, except something
         # visible came of it. Either way there is no message to send or to record.
         if reply.silent:
             log.info("proactive answered with %s ch=%s", reply.emoji, channel_id)
             return True
+        # The operator's text for a blank or a rate limit. It explains itself to someone who
+        # asked; here nobody did, and the failure is in the operator's logs.
+        if reply.canned:
+            log.info("proactive dropped ch=%s: no reply came out", channel_id)
+            return False
         clean = (reply.text or "").strip()
         if not clean or clean.lower() in (SKIP_SENTINEL, "skip"):
             log.info("proactive self-skipped ch=%s", channel_id)
@@ -563,9 +567,7 @@ class Proactive(commands.Cog):
         # for at least MIN_AGE and the room has usually moved on — which is exactly the case
         # the reply reference exists for. `anchor_for` still decides, so a chime into a
         # channel that went quiet the second before doesn't quote for no reason.
-        sent = await send_paced(
-            channel, clean, reply_to=anchor_for(self.bot, trigger), split=not reply.canned
-        )
+        sent = await send_paced(channel, clean, reply_to=anchor_for(self.bot, trigger))
         await record_bot_messages(
             sent, guild_id=guild_id, channel_id=channel_id, bot_user_id=self.bot.user.id,
             trigger="proactive", answering=msg_id,
