@@ -137,6 +137,8 @@ async def reconnect(request: Request, admin: AdminUser = Depends(require_admin))
         raise HTTPException(status_code=502, detail="couldn't reach Discord — check your connection")
     discord_app.invalidate()
     if not app["intents_missing"]:
+        if migrate.is_moving():  # begun while Discord was answering
+            raise HTTPException(status_code=409, detail=migrate.MOVING)
         await mgr.restart()
         log.info("bot reconnected by operator %s", admin.discord_user_id)
     return {**_state(mgr), "intents_missing": app["intents_missing"], "app_id": app["id"]}

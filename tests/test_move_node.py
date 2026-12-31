@@ -313,6 +313,32 @@ class MoveTests(owned.OwnedServerTests):
         supervisor.start.assert_not_awaited()
         self.tunnel.start.assert_not_awaited()
 
+    async def test_a_reconnect_from_just_before_a_move_doesnt_start_the_bot(self) -> None:
+        """Reading the app's intents back from Discord takes long enough for a move to begin."""
+        from fastapi import HTTPException
+
+        from api.routers import bot as bot_api
+        from olisar.runtime import migrate
+
+        supervisor = SimpleNamespace(restart=mock.AsyncMock(), running=False, bot=None, error=None)
+        self.app.state.bot_supervisor = supervisor
+
+        async def asking(_token) -> dict:
+            moving = mock.patch.object(migrate, "_moving", True)
+            moving.start()
+            self.addCleanup(moving.stop)
+            return {"intents_missing": [], "id": "1"}
+
+        with (
+            mock.patch.object(bot_api.discord_app, "prepare", asking),
+            self.assertRaises(HTTPException) as no,
+        ):
+            await bot_api.reconnect(
+                SimpleNamespace(app=self.app), SimpleNamespace(is_allowlisted=True, discord_user_id=1)
+            )
+        self.assertEqual(no.exception.status_code, 409)
+        supervisor.restart.assert_not_awaited()
+
     async def test_back_to_this_computer(self) -> None:
         make_node(paths.tailscale_state_dir(), {"old": "device"}, "olisar-1.tail.ts.net")
         async with self.coming_home():
