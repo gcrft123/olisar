@@ -19,6 +19,7 @@ import logging
 import discord
 from discord.ext import commands
 
+from olisar import guild_approval
 from olisar.db.engine import session_scope
 from olisar.db.models import Guild, utcnow
 from olisar.memory.writer import extract_roles, upsert_profile, upsert_roster
@@ -46,8 +47,9 @@ class Members(commands.Cog):
         self.bot = bot
 
     async def _sync_member(self, member: discord.Member) -> bool:
-        """Store one member's profile. False for a bot, which gets none."""
-        if not is_member_author(member):
+        """Store one member's profile. False when there's none to store: for a bot, or in a
+        server waiting for the operator's approval."""
+        if not is_member_author(member) or guild_approval.is_pending(member.guild.id):
             return False
         async with session_scope() as session:
             await upsert_profile(session, guild_id=member.guild.id, **_profile(member))
@@ -75,6 +77,8 @@ class Members(commands.Cog):
     async def _backfill(self, guild: discord.Guild) -> None:
         if guild.unavailable:
             return  # its roles aren't known, and would be stored as none; it's done once it's back
+        if guild_approval.is_pending(guild.id):
+            return  # nothing is stored there yet; it's done once it's approved
         try:
             count = await self._sync_guild(guild)
         except Exception:

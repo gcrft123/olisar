@@ -516,7 +516,11 @@ class LateServerTests(_Gateway):
         await self.settle()
         self.arrive(GUILD, joined=True)
         await self.settle()
+        self.bot.dispatch("provisioned")  # as every reconnect does
+        self.bot.dispatch("member_join", self.bot.get_guild(GUILD).get_member(50))
+        await self.settle()
         self.assertEqual(await self.stored(GUILD), ("g", None, {}))
+        guilds_mod.guild_approval.set_pending(GUILD, False)
         await self.bot.get_cog("Guilds").approved(GUILD)
         await self.settle()
         self.assertEqual(await self.stored(GUILD), ("g", 2, {50: ["mod"], 51: ["mod"]}))
