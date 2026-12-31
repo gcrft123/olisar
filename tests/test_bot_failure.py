@@ -261,6 +261,20 @@ class StartingWithoutDiscordTests(unittest.IsolatedAsyncioTestCase):
                 await self.until(lambda: not sup.running)
             self.assertEqual((len(self.made), sup.error), (1, error))
 
+    async def test_a_token_reset_while_it_runs_is_a_rejected_token(self) -> None:
+        """Discord closes the connection with 4004, which was shown as a raw close code."""
+        from bot.client import OlisarBot
+
+        closed = discord.ConnectionClosed(SimpleNamespace(close_code=4004), shard_id=None)
+        ws = SimpleNamespace(open=False, close=AsyncMock(), poll_event=AsyncMock(side_effect=closed))
+        with patch.object(OlisarBot, "login", AsyncMock()), \
+                patch("discord.client.DiscordWebSocket.from_client", AsyncMock(return_value=ws)), \
+                self.assertLogs("olisar.runtime", "ERROR"):
+            sup = BotSupervisor()
+            await sup.start()
+            await self.until(lambda: not sup.running)
+        self.assertEqual(sup.error, {"kind": "token"})
+
     async def test_a_refusal_after_a_retry_is_final(self) -> None:
         with self.assertLogs("olisar.runtime", "ERROR"):
             sup = await self.start(OSError("offline"), discord.LoginFailure("bad"))

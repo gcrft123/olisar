@@ -64,7 +64,8 @@ async def _describe_failure(exc: Exception, token: str) -> dict:
         except Exception:  # noqa: BLE001 (Discord unreachable: name every intent it asks for)
             return {"kind": "intents", "missing": discord_app.required_intents(), "app_id": ""}
         return {"kind": "intents", "missing": app["intents_missing"], "app_id": app["id"]}
-    if isinstance(exc, discord.LoginFailure):
+    # 4004: the token stopped working while the bot was connected.
+    if isinstance(exc, discord.LoginFailure) or (isinstance(exc, discord.ConnectionClosed) and exc.code == 4004):
         return {"kind": "token"}
     return {"kind": "other", "message": str(exc)[:300] or type(exc).__name__}
 
