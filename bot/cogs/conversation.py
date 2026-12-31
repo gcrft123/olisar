@@ -286,20 +286,22 @@ class Conversation(commands.Cog):
                         )
         if reply.silent:
             return
-        sent = await send_paced(
+
+        async def store(sent: discord.Message) -> None:
+            await record_bot_messages(
+                [sent], guild_id=guild_id, channel_id=message.channel.id, bot_user_id=bot_user.id,
+                trigger=trigger, answering=message.id,
+            )
+
+        await send_paced(
             message.channel,
             reply.text,
             reply_to=anchor_for(self.bot, message),
             view=report_view(report_url),
             split=not reply.canned,
             typed=draft.typed,
+            on_sent=store if stores else None,
         )
-
-        if stores:
-            await record_bot_messages(
-                sent, guild_id=guild_id, channel_id=message.channel.id, bot_user_id=bot_user.id,
-                trigger=trigger, answering=message.id,
-            )
 
     def _spawn_caption(self, message: discord.Message) -> None:
         task = asyncio.create_task(self._caption_media(message))

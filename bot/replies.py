@@ -10,9 +10,10 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 import random
 import time
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 
@@ -22,6 +23,8 @@ from olisar.db.engine import session_scope
 from olisar.db.models import MASS_MENTIONS, GuildConfig
 from olisar.memory.writer import record_message
 from olisar.persona import split_messages
+
+log = logging.getLogger("olisar.replies")
 
 DISCORD_LIMIT = 2000
 _ZWSP = "​"
@@ -136,12 +139,17 @@ async def send_reply(
     *,
     reply_to: discord.Message | None = None,
     view: discord.ui.View | None = None,
+    on_sent: Callable[[discord.Message], Awaitable[None]] | None = None,
 ) -> list[discord.Message]:
     """Send text (chunked). The first chunk replies to `reply_to` if given. Honours the
     guild's blocked-mention policy so the bot can't @everyone/@here/role when disallowed.
 
     ``view`` rides on the **last** chunk: a view belongs to one message, and a button that
     acts on the whole reply belongs under the end of it, not buried above two more chunks.
+
+    ``on_sent`` gets each message as soon as it's in the channel. Storing them there rather
+    than from the returned list keeps the ones that went out when a later one fails, and
+    keeps them in order with what others post in between.
     """
     blocked = await blocked_mentions_for(channel)
     am = mention_policy(blocked)
@@ -154,6 +162,11 @@ async def send_reply(
             sent.append(await reply_to.reply(chunk, allowed_mentions=am, **extra))
         else:
             sent.append(await channel.send(chunk, allowed_mentions=am, **extra))
+        if on_sent is not None:
+            try:
+                await on_sent(sent[-1])
+            except Exception:  # noqa: BLE001 — a failed write must not cost the rest of the reply
+                log.exception("couldn't store message %s", sent[-1].id)
     return sent
 
 
@@ -292,7 +305,7 @@ async def composing(channel: discord.abc.Messageable) -> AsyncIterator[_Composin
 
 
 # Messages the conversation handler hasn't finished with. The proactive scans judge a
-# message unanswered until Olisar's reply to it is stored, which only happens once the last
+# message unanswered until Olisar's reply to it is stored, which only happens once the first
 # part of that reply is sent — for a slow answer, well past the age at which they'd pick
 # the message up and answer it a second time.
 _pending: set[int] = set()
@@ -320,6 +333,7 @@ async def send_paced(
     view: discord.ui.View | None = None,
     split: bool = True,
     typed: float = 0.0,
+    on_sent: Callable[[discord.Message], Awaitable[None]] | None = None,
 ) -> list[discord.Message]:
     """Send a reply the way a person sends one: as the one to three messages the model
     asked for with ``SPLIT_MARKER`` or a line break, each preceded by a typing indicator
@@ -330,6 +344,7 @@ async def send_paced(
 
     Only the first message carries the reply reference and only the last carries the view,
     matching :func:`send_reply` — a turn is one utterance however many bubbles it arrives in.
+    ``on_sent`` is passed on to it too.
     """
     sent: list[discord.Message] = []
     pieces = split_messages(text) if split else [text]
@@ -344,6 +359,7 @@ async def send_paced(
             piece,
             reply_to=reply_to if i == 0 else None,
             view=view if i == len(pieces) - 1 else None,
+            on_sent=on_sent,
         )
     return sent
 

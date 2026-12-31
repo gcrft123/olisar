@@ -18,6 +18,7 @@ import time
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta, timezone
 
+import discord
 from discord.ext import commands, tasks
 from sqlalchemy import select
 from sqlalchemy.orm import InstrumentedAttribute
@@ -563,16 +564,19 @@ class Proactive(commands.Cog):
         if not await self._still_latest(channel_id, msg_id, author_id):
             log.info("proactive dropped ch=%s: channel moved on while composing", channel_id)
             return False
+
+        async def store(sent: discord.Message) -> None:
+            await record_bot_messages(
+                [sent], guild_id=guild_id, channel_id=channel_id, bot_user_id=self.bot.user.id,
+                trigger="proactive", answering=msg_id,
+            )
+
         # Chiming in unprompted almost always anchors: the message being answered has sat
         # for at least MIN_AGE and the room has usually moved on — which is exactly the case
         # the reply reference exists for. `anchor_for` still decides, so a chime into a
         # channel that went quiet the second before doesn't quote for no reason.
-        sent = await send_paced(
-            channel, clean, reply_to=anchor_for(self.bot, trigger), typed=draft.typed
-        )
-        await record_bot_messages(
-            sent, guild_id=guild_id, channel_id=channel_id, bot_user_id=self.bot.user.id,
-            trigger="proactive", answering=msg_id,
+        await send_paced(
+            channel, clean, reply_to=anchor_for(self.bot, trigger), typed=draft.typed, on_sent=store
         )
         return True
 

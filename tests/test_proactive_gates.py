@@ -28,9 +28,11 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from discord.ext import tasks
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 import bot.cogs.proactive as proactive
+from bot import replies
 from bot.cogs.conversation import Conversation
 from bot.replies import is_reply_pending, reply_pending
 from olisar import moderation
@@ -42,6 +44,7 @@ from olisar.db.models import (
     ProactivityLevel,
     utcnow,
 )
+from olisar.pipeline import Reply
 from tests.schema import create_tables
 
 GUILD, CHANNEL, ASKER = 1, 10, 500
@@ -327,6 +330,31 @@ class ChimeRechecksBeforeSendingTest(_DbCase):
             sent, send = await self._chime()
         self.assertFalse(sent)
         send.assert_not_awaited()
+
+
+class ChimePartsTest(_DbCase):
+    async def test_what_went_out_is_kept_when_the_rest_fails(self) -> None:
+        await self._store(1003, "best mining ship?", age=20)
+        first = SimpleNamespace(id=1010, content="the prospector")
+        channel = SimpleNamespace(
+            id=CHANNEL, name="general", topic="", guild=SimpleNamespace(id=GUILD),
+            fetch_message=AsyncMock(side_effect=Exception("not cached")),
+            send=AsyncMock(side_effect=[first, RuntimeError("gone")]),
+        )
+        self.cog.bot = SimpleNamespace(get_channel=lambda _cid: channel, user=SimpleNamespace(id=9))
+        reply = Reply("the prospector\nif you're solo")
+        with (
+            patch.object(proactive, "generate_reply", AsyncMock(return_value=reply)),
+            patch.object(replies, "session_scope", self.scope),
+            patch.object(replies, "BREAK_PAUSE", (0, 0)),
+            patch.object(replies, "_pace", AsyncMock()),
+            self.assertRaises(RuntimeError),
+        ):
+            await self.cog._chime_in(GUILD, CHANNEL, 1003, ASKER, "best mining ship?")
+        async with self.scope() as session:
+            stored = await session.scalar(select(Message).where(Message.message_id == 1010))
+        self.assertEqual((stored.content, stored.trigger, stored.reply_to_message_id),
+                         ("the prospector", "proactive", 1003))
 
 
 if __name__ == "__main__":
