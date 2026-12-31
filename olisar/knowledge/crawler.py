@@ -88,6 +88,7 @@ async def non_public_reason(url: str) -> str:
 @dataclass
 class _Response:
     status: int
+    url: str = ""  # where a 200 came from, which a redirect makes another address
     text: str | None = None  # None unless it's a 200 (and HTML, when that was asked for)
     retry_after: float = 0.0
     # What to send back to ask whether it changed. None after a redirect: it'd describe
@@ -155,7 +156,8 @@ class _Fetcher:
                     body = await _read(resp, limit)
                     text = body.decode(resp.encoding or "utf-8", errors="replace")
                     etag = None if hop else resp.headers.get("etag")
-                    return _Response(resp.status_code, text, etag=etag)
+                    source = _address(str(target)) if hop else url
+                    return _Response(resp.status_code, source, text, etag=etag)
         raise httpx.TooManyRedirects(f"more than {MAX_REDIRECTS} redirects", request=resp.request)
 
 
@@ -197,10 +199,19 @@ class _Pace:
     """How fast one crawl may send requests: ``width`` at once, ``spacing`` seconds apart."""
 
     def __init__(self, crawl_delay: float | None) -> None:
-        self.width = 1 if crawl_delay else CONCURRENCY
-        self._spacing = min(float(crawl_delay), MAX_CRAWL_DELAY) if crawl_delay else SPACING_SECONDS
+        self.width = CONCURRENCY
+        self._spacing = SPACING_SECONDS
         self._next = 0.0
         self._busy_waits = 0
+        self.keep(crawl_delay)
+
+    def keep(self, crawl_delay: float | None) -> None:
+        """Hold to a robots.txt's Crawl-delay, counted from the last request too."""
+        if crawl_delay:
+            self.width = 1
+            spacing = max(self._spacing, min(float(crawl_delay), MAX_CRAWL_DELAY))
+            self._next += spacing - self._spacing
+            self._spacing = spacing
 
     async def turn(self) -> int:
         """Wait until the next request may go out. Returns how many times the site had been
@@ -344,12 +355,28 @@ async def crawl(
                 if resp.status not in (429, 503) or not pace.back_off(turn, resp.retry_after):
                     return resp
 
-        def unread(url: str, depth: int) -> tuple[Page | None, list[str], int]:
+        async def settle(landing: str) -> bool:
+            """Crawl on from where the start page was found, when all that changed is a
+            ``www.``: the site's full links have that host. Any other host is another site.
+            False when the new host's robots.txt keeps the page from being read."""
+            nonlocal root_netloc, robots
+            there, asked = urlparse(landing), urlparse(start_url)
+            if there.netloc == root_netloc or (
+                there.hostname.removeprefix("www.") != asked.hostname.removeprefix("www.")
+            ):
+                return True
+            root_netloc = there.netloc
+            robots = await _load_robots(fetcher, landing)
+            pace.keep(robots.crawl_delay(USER_AGENT))
+            return robots.can_fetch(USER_AGENT, landing)
+
+        # A read gives the page, its links, its depth and the address it was found at.
+        def unread(url: str, depth: int) -> tuple[Page | None, list[str], int, str]:
             page = known.get(url) if depth else None
             links = page.links if page is not None and depth < max_depth else None
-            return page and replace(page, text=None), links or [], depth
+            return page and replace(page, text=None), links or [], depth, url
 
-        async def read(url: str, depth: int) -> tuple[Page | None, list[str], int]:
+        async def read(url: str, depth: int) -> tuple[Page | None, list[str], int, str]:
             if clock() > deadline:
                 return unread(url, depth)
             deeper = depth < max_depth
@@ -361,33 +388,42 @@ async def crawl(
             except (httpx.TransportError, TimeoutError):
                 return unread(url, depth)
             except Exception:
-                return None, [], depth
+                return None, [], depth, url
             if resp.status in UNAVAILABLE or resp.status >= 500:
                 return unread(url, depth)
             if resp.status == 304 and prior is not None:
                 page = replace(prior, text=None)
                 links = prior.links
             elif resp.text is None:
-                return None, [], depth
+                return None, [], depth, url
+            elif depth == 0 and not await settle(resp.url):
+                log.info("robots.txt disallows %s", resp.url)
+                return None, [], depth, url
             else:
                 digest = hashlib.sha256(resp.text.encode("utf-8", "replace")).hexdigest()
                 if prior is not None and prior.digest == digest:
                     page = replace(prior, text=None, etag=resp.etag)
                     links = prior.links
                 else:
+                    # Links are relative to where the page was found. If that's another site,
+                    # they're still taken from the address asked for: a site whose every page
+                    # redirects to a new name is read that way.
+                    here = urlparse(resp.url).netloc == root_netloc
                     async with parsing:
                         page, links = await asyncio.to_thread(
-                            _parse, resp.text, url, root_netloc, links=deeper
+                            _parse, resp.text, resp.url if here else url, root_netloc, links=deeper
                         )
                     if page is not None:
+                        page.url = url  # what the next read asks for
                         page.links = links if deeper else None
                         page.etag, page.digest = resp.etag, digest
             # A known page can have links from when it was nearer the start than it is now.
-            return page, (links or []) if deeper else [], depth
+            return page, (links or []) if deeper else [], depth, resp.url or url
 
         # Reads run side by side but are taken in queue order, and no more are started than
         # pages are still wanted, so the crawl reads what a one-at-a-time crawl would.
         reads: deque[asyncio.Task] = deque()
+        found_at: set[str] = set()  # one page can have several addresses redirect to it
         stopped = False
         try:
             while len(pages) < max_pages:
@@ -396,7 +432,7 @@ async def crawl(
                     stopped = True  # what's left of the queue only gives pages already known
                 while queue and len(reads) < min(pace.width, max_pages - len(pages)):
                     url, depth = queue.popleft()
-                    if url in seen:
+                    if url in seen or url in found_at:
                         continue
                     seen.add(url)
                     if not robots.can_fetch(USER_AGENT, url):
@@ -405,8 +441,9 @@ async def crawl(
                     reads.append(asyncio.create_task(read(url, depth)))
                 if not reads:
                     break
-                page, links, depth = await reads.popleft()
-                if page is not None:
+                page, links, depth, address = await reads.popleft()
+                if page is not None and address not in found_at:
+                    found_at.add(address)
                     pages.append(page)
                 queue.extend((link, depth + 1) for link in links if link not in seen)
         finally:

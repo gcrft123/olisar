@@ -1841,7 +1841,7 @@ Every web source follows these rules:
 - Signed-out pages only. Olisar fetches pages without an account, so it reads only what a public visitor gets.
 - Respects \`robots.txt\` and \`Crawl-delay\` (up to 10 seconds). Sites that block crawlers return nothing.
 - HTML pages only. Olisar skips PDFs on single-page reads and crawls; upload PDFs with \`/olisar learn-doc\` instead.
-- Same host only. A crawl of \`docs.example.com\` won't follow links to \`example.com\`.
+- Same host only. A crawl of \`docs.example.com\` won't follow links to \`example.com\`. If the start page redirects between \`example.com\` and \`www.example.com\`, Olisar crawls the one it lands on.
 - No JavaScript rendering. Pages that build their text with scripts can come back empty.
 
 ## Activity

@@ -199,6 +199,86 @@ class WhichPages(_Site):
                 self.assertEqual(found, [f"http://a.test{link}" for link in links])
 
 
+class Redirects(_Site):
+    """``moved`` maps a host to the one every address of it redirects to."""
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.moved: dict[str, str] = {}
+        self.host_robots: dict[str, str] = {}
+
+    def answer(self, request: httpx.Request) -> httpx.Response:
+        host, path = request.url.host, request.url.path
+        if host in self.moved:
+            return httpx.Response(301, headers={"location": f"{self.moved[host]}{path}"})
+        if path == "/robots.txt" and host in self.host_robots:
+            return httpx.Response(200, text=self.host_robots[host])
+        return super().answer(request)
+
+    def fetched(self) -> list[str]:
+        """The pages that were answered with, not redirected."""
+        return [
+            str(r.url) for r, status in zip(self.requests, self.statuses, strict=True)
+            if status == 200 and r.url.path != "/robots.txt"
+        ]
+
+    async def test_a_site_that_moves_to_www_is_crawled_there_and_back(self):
+        www = "http://www.public.test"
+        for start, home in ((SITE, www), (www, SITE)):
+            with self.subTest(start=start):
+                self.requests.clear()
+                self.statuses.clear()
+                self.moved = {httpx.URL(start).host: home}
+                self.pages = {"/": _html("home", [f"{home}/", f"{home}/a", "/b"])}
+                self.pages |= {f"/{n}": _html(n) for n in "ab"}
+                pages = await crawler.crawl(f"{start}/", public_only=True)
+                self.assertEqual([p.title for p in pages], ["home", "a", "b"])
+                self.assertEqual(self.fetched(), [f"{home}/", f"{home}/a", f"{home}/b"])
+                self.assertEqual(pages[0].url, f"{start}/")  # or a re-read wouldn't know it
+
+    async def test_the_robots_txt_of_the_host_it_moves_to_is_honored(self):
+        self.answers["/"] = lambda r: httpx.Response(
+            301, headers={"location": "http://www.public.test/"}
+        ) if r.url.host == "public.test" else httpx.Response(
+            200, headers={"content-type": "text/html"},
+            text=_html("home", ["/a", "/private", "/b"]),
+        )
+        self.pages = {f"/{n}": _html(n) for n in ("a", "private", "b")}
+        self.host_robots["www.public.test"] = "User-agent: *\nDisallow: /private\nCrawl-delay: 1\n"
+        started = asyncio.get_running_loop().time()
+        self.assertEqual([p.title for p in await self.crawl()], ["home", "a", "b"])
+        self.assertGreaterEqual(asyncio.get_running_loop().time() - started, 1.9)
+        self.host_robots["www.public.test"] = "User-agent: *\nDisallow: /\n"
+        self.assertEqual(await self.crawl(), [])
+
+    async def test_relative_links_start_from_where_a_page_was_found(self):
+        self.answers["/docs"] = lambda r: httpx.Response(301, headers={"location": "/docs/"})
+        self.pages = {"/docs/": _html("docs", ["a", "sub"]), "/docs/a": _html("a")}
+        self.answers["/docs/sub"] = lambda r: httpx.Response(302, headers={"location": "sub/"})
+        self.pages |= {"/docs/sub/": _html("sub", ["b"]), "/docs/sub/b": _html("b")}
+        pages = await crawler.crawl(f"{SITE}/docs", max_depth=2, public_only=True)
+        self.assertEqual([p.title for p in pages], ["docs", "a", "sub", "b"])
+
+    async def test_a_page_found_at_two_addresses_counts_once(self):
+        self.answers["/docs"] = lambda r: httpx.Response(301, headers={"location": "/docs/"})
+        self.pages = {"/docs/": _html("docs"), "/a": _html("a")}
+        for links in (["/docs", "/docs/", "/a"], ["/docs/", "/docs", "/a"], ["/docs", "/a", "/docs/"]):
+            with self.subTest(links=links):
+                self.pages["/"] = _html("home", links)
+                pages = await self.crawl(max_pages=3)
+                self.assertEqual(sorted(p.title for p in pages), ["a", "docs", "home"])
+
+    async def test_a_site_that_moves_to_another_name_does_not_take_the_crawl_with_it(self):
+        self.moved = {"public.test": "http://parked.test"}
+        self.pages = {"/": _html("parked", ["http://parked.test/a"]), "/a": _html("a")}
+        self.assertEqual([p.title for p in await self.crawl()], ["parked"])
+
+    async def test_a_site_whose_every_page_moved_to_another_name_is_still_read(self):
+        self.moved = {"public.test": "http://new-name.test"}
+        self.pages = {"/": _html("home", ["/a"]), "/a": _html("a")}
+        self.assertEqual([p.title for p in await self.crawl()], ["home", "a"])
+
+
 class Pace(_Site):
     async def asyncSetUp(self):
         await super().asyncSetUp()
@@ -442,6 +522,19 @@ class Rereads(_Source):
         self.answers["/new"] = elsewhere
         await self.read()
         self.assertIn("moved", [row[3] for row in await self.passages()])
+
+    async def test_an_unchanged_site_that_moves_to_www_keeps_its_passages(self):
+        www = "http://www.public.test"
+        self.pages = {"/": _html("home", [f"{www}/a"]), "/a": _html("a", [f"{www}/"])}
+        answer = self.answer
+        self.answer = lambda r: answer(r) if r.url.host == "www.public.test" else httpx.Response(
+            301, headers={"location": f"{www}{r.url.path}"}
+        )
+        await self.read()
+        before = await self.passages()
+        self.assertEqual([row[3] for row in before], ["home", "a"])
+        await self.read()
+        self.assertEqual((self.parsed, await self.passages()), (0, before))
 
     async def test_a_failed_read_keeps_the_passages_and_what_is_known(self):
         await self.read()
