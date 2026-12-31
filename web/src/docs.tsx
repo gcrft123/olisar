@@ -2551,7 +2551,7 @@ await host.kv.set("counts", counts);
 | Max keys per extension per server | 10,000 |
 | Max total storage per extension per server | 32 MB |
 | Exceeding a limit | \`set\` throws |
-| Failed runs | Writes from a slash command, button, or event handler that throws or times out are discarded |
+| Failed runs | Writes from a slash command, button, or event handler that throws or times out are discarded. Writes made before a call to \`host.fetch\`, \`host.generate\`, \`host.files.read\`, \`host.files.ingest\`, \`i.modal\`, or \`i.awaitComponent\` are kept, because each of those calls saves them first |
 | Deletion | Deleting the extension deletes its storage across every server |
 
 ## host.kb.addSource and host.glossary.add
