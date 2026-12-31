@@ -150,13 +150,17 @@ class _VM(asyncssh.SSHServer):
 
 async def _run_command(process, *, home: Path, env: dict) -> None:
     """Run the client's command with bash in the fake home."""
+    # The update script locks a file here. In /tmp, every test would wait for the others, and for
+    # an Olisar server that really is updating on this computer.
+    tmp = home.with_name(home.name + ".tmp")
+    tmp.mkdir(exist_ok=True)
     cmd = process.command or ""
     data = await process.stdin.read()
     proc = await asyncio.create_subprocess_exec(
         "bash", "-c", cmd,
         stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-        cwd=str(home), env=env,
+        cwd=str(home), env={**env, "TMPDIR": str(tmp)},
     )
     out, err = await proc.communicate(data.encode())
     process.stdout.write(out.decode())

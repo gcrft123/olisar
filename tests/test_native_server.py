@@ -393,7 +393,8 @@ class ServerToolTests(unittest.TestCase):
         self.assertEqual((got["ok"], got["status"], got["updated"]), (True, "staged", True), got)
         self.assertFalse(self.bot.running())
         self.assertTrue(self.bot.power("up")["ok"])
-        self.assertEqual(self.bot.run_info()["tag"], "v2")
+        # It counts as running just before it writes what it's running.
+        self.assertTrue(wait_for(lambda: self.bot.run_info()["tag"] == "v2"), self.bot.run_info())
 
     def test_without_the_supervisor_it_says_so(self) -> None:
         self.bot.apply("v1", start=True)
@@ -474,7 +475,9 @@ class RealBackendTests(unittest.TestCase):
                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             )
             try:
-                self.assertTrue(wait_for(lambda: bot.running() and bot.answers(), 90), bot.status()["logs"])
+                # It publishes its state just after it starts to answer.
+                up = wait_for(lambda: bot.running() and bot.answers() and bot.status()["published"], 90)
+                self.assertTrue(up, bot.status()["logs"])
                 got = bot.status()
                 self.assertEqual((got["health"], got["published"]["headless"]), ("healthy", True))
                 self.assertIn("listening on http://127.0.0.1:", got["logs"])
