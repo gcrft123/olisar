@@ -126,6 +126,28 @@ class WhichPages(_Site):
         self.assertEqual([p.title for p in await self.crawl(max_depth=1)], ["home", "a"])
         self.assertEqual([p.title for p in await self.crawl(max_depth=2)], ["home", "a", "b"])
 
+    async def test_the_home_page_is_read_once_however_its_address_is_written(self):
+        self.pages = {"/": _html("home", ["/", SITE, "/a"]), "/a": _html("a", ["/"])}
+        for start in (SITE, f"{SITE}/", f"{SITE}/#news", f"{SITE}#news"):
+            with self.subTest(start=start):
+                self.requests.clear()
+                pages = await crawler.crawl(start, max_depth=2, public_only=True)
+                self.assertEqual([p.title for p in pages], ["home", "a"])
+                self.assertEqual(self.asked(), ["/", "/a"])
+
+    async def test_a_host_is_the_same_in_any_case_and_with_its_usual_port(self):
+        self.pages = {"/": _html("home", [f"{SITE}/a", "http://PUBLIC.test:80/b"])}
+        self.pages |= {f"/{n}": _html(n) for n in "ab"}
+        for start in ("http://Public.test/", "http://public.test:80/", f"{SITE}/"):
+            with self.subTest(start=start):
+                pages = await crawler.crawl(start, public_only=True)
+                self.assertEqual([p.title for p in pages], ["home", "a", "b"])
+
+    async def test_an_address_that_makes_no_sense_is_refused_by_name(self):
+        for start in ("https://[bad", "https://"):
+            with self.subTest(start=start), self.assertRaisesRegex(ValueError, "invalid URL"):
+                await crawler.crawl(start, public_only=True)
+
     async def test_links_remembered_from_a_deeper_crawl_are_not_followed_past_the_depth(self):
         self.pages = {"/": _html("home", ["/a"]), "/a": _html("a", ["/b"]), "/b": _html("b")}
         for self.etags in (True, False):

@@ -23,7 +23,7 @@ import re
 from collections import deque
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from urllib.parse import urldefrag, urljoin, urlparse
+from urllib.parse import urljoin, urlparse, urlsplit
 from urllib.robotparser import RobotFileParser
 
 import httpx
@@ -243,6 +243,15 @@ async def _load_robots(fetcher: _Fetcher, start_url: str) -> RobotFileParser:
     return rp
 
 
+def _address(url: str) -> str:
+    """``url`` written one way, so that a page linked to as ``https://Ex.test:443`` and as
+    ``https://ex.test/#top`` is read once. ValueError when it can't be read as a URL."""
+    parts = urlsplit(url)
+    user, at, host = parts.netloc.rpartition("@")
+    host = host.lower().removesuffix({"http": ":80", "https": ":443"}.get(parts.scheme, ""))
+    return parts._replace(netloc=user + at + host, path=parts.path or "/", fragment="").geturl()
+
+
 def _links(tree: lxml_html.HtmlElement, base_url: str, root_netloc: str) -> list[str]:
     """The same-site links on a page, each once, in the order the page has them. The order
     decides which pages a crawl reaches before its page cap, so it has to be the same on
@@ -254,7 +263,7 @@ def _links(tree: lxml_html.HtmlElement, base_url: str, root_netloc: str) -> list
         if not href or href.startswith(("mailto:", "javascript:", "tel:", "#")):
             continue
         try:
-            full = urldefrag(urljoin(base_url, href))[0]
+            full = _address(urljoin(base_url, href))
             parsed = urlparse(full)
         except ValueError:  # e.g. "http://[bad"
             continue
@@ -299,9 +308,14 @@ async def crawl(
     does one that can't be read this time, so that a bad moment isn't taken for a page that
     was removed. The start page is the exception: without it, nothing was read."""
     known = known or {}
-    root_netloc = urlparse(start_url).netloc
+    try:
+        address = _address(start_url)
+    except ValueError:  # e.g. "https://[bad"
+        address = ""
+    root_netloc = urlparse(address).netloc
     if not root_netloc:
         raise ValueError(f"invalid URL: {start_url}")
+    start_url = address
     if public_only:
         # Checked up front as well, so a refused start page is the source's error rather
         # than an empty read.

@@ -36,7 +36,7 @@ log = logging.getLogger("olisar.knowledge.ingest")
 # What turned a page's HTML into passages: the extraction library, and a number to raise when
 # a change here, in the crawler or in the chunker alters the passages an unchanged page gives.
 # Until its pages change, a source keeps the passages the last reader made of them.
-READER = f"trafilatura {trafilatura.__version__}, 1"
+READER = f"trafilatura {trafilatura.__version__}, 2"
 
 
 async def _gather(
