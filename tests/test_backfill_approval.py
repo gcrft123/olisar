@@ -91,6 +91,16 @@ class BackfillApprovalTests(unittest.IsolatedAsyncioTestCase):
         await self.add_channels(APPROVED, 1)
         self.assertEqual(await self.walked(), {APPROVED})
 
+    async def test_channels_that_cant_be_read_dont_hold_up_the_rest(self) -> None:
+        """One Discord won't answer for keeps its place, so it's still pending next time."""
+        async with self.scope() as s:
+            s.add(Guild(id=APPROVED, approved=True))
+        await self.add_channels(APPROVED, search_index.CHANNELS_PER_TICK + 2)
+        for _ in range(100):
+            await self.walked()
+        tried = {call.args[1] for call in self.cog._backfill_channel.await_args_list}
+        self.assertEqual(len(tried), search_index.CHANNELS_PER_TICK + 2)
+
     async def test_approving_a_server_starts_its_backfill(self) -> None:
         async with self.scope() as s:
             s.add(Guild(id=WAITING, approved=False))

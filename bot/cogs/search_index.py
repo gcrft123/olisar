@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import logging
 
+import aiohttp
 import discord
 from discord.ext import commands, tasks
 from sqlalchemy import delete, func, select, update
@@ -50,6 +51,14 @@ CAPTIONS_PER_TICK = 2   # historical images described per tick: 3 a minute while
 IMAGES_PER_TICK = 20
 ARCHIVE_LIMIT = 100     # archived threads/posts discovered per parent channel
 DM_INDEX_PER_TICK = 2_000 # DM messages copied from the message table into the index per tick
+
+
+def _out_of_reach(exc: Exception) -> bool:
+    """Whether Discord couldn't be reached or couldn't answer, which says nothing about what
+    was asked for: no network, a timeout, a 5xx or a rate limit."""
+    if isinstance(exc, discord.HTTPException):
+        return exc.status == 429 or exc.status >= 500
+    return isinstance(exc, (OSError, aiohttp.ClientError))
 
 
 class SearchIndex(commands.Cog):
@@ -122,7 +131,8 @@ class SearchIndex(commands.Cog):
         self, guild: discord.Guild, channel_id: int
     ) -> discord.abc.GuildChannel | discord.Thread | None:
         """A channel or thread by id, fetching from the API for uncached (e.g.
-        archived) threads. None if it's gone or unreadable."""
+        archived) threads. None if it's gone or unreadable. Raises when Discord can't be
+        reached, since the channel may well be there."""
         ch = guild.get_channel_or_thread(channel_id)
         if ch is not None:
             return ch
@@ -130,20 +140,26 @@ class SearchIndex(commands.Cog):
             return await self.bot.fetch_channel(channel_id)
         except (discord.NotFound, discord.Forbidden):
             return None
-        except Exception:
+        except Exception as exc:
+            if _out_of_reach(exc):
+                raise
             log.exception("couldn't resolve channel %s", channel_id)
             return None
 
     async def _discover_threads(self, guild: discord.Guild, parent) -> None:
         """Roster a parent's threads (active + recent archived) so the backfill
-        reaches them. New rows only — existing thread rows keep their progress."""
+        reaches them. New rows only — existing thread rows keep their progress. Raises when
+        Discord can't be reached: the parent has to stay pending, because its threads are
+        looked for only once."""
         threads = list(getattr(parent, "threads", []) or [])
         try:
             async for t in parent.archived_threads(limit=ARCHIVE_LIMIT):
                 threads.append(t)
         except discord.Forbidden:
             pass
-        except Exception:
+        except Exception as exc:
+            if _out_of_reach(exc):
+                raise
             log.exception("couldn't list archived threads for %s", parent.id)
         if not threads:
             return
@@ -171,22 +187,22 @@ class SearchIndex(commands.Cog):
     ) -> int:
         """Index the next pages of a channel's history. ``budget`` is how many more posts with
         images this tick may put aside for describing."""
-        channel = await self._resolve(guild, channel_id)
-        # Forums hold no messages of their own — roster their posts (threads) instead.
-        if isinstance(channel, discord.ForumChannel):
-            await self._discover_threads(guild, channel)
-        if not isinstance(channel, (discord.TextChannel, discord.Thread)):
-            await self._finish(channel_id)
-            return 0
-        # Discover a text channel's threads once, at the start of its backfill.
-        if isinstance(channel, discord.TextChannel) and last_id is None:
-            await self._discover_threads(guild, channel)
-
         cursor = last_id
         total = 0
         added = 0  # exact number of messages indexed this pass (new rows written)
         done = False
         try:
+            channel = await self._resolve(guild, channel_id)
+            # Forums hold no messages of their own — roster their posts (threads) instead.
+            if isinstance(channel, discord.ForumChannel):
+                await self._discover_threads(guild, channel)
+            if not isinstance(channel, (discord.TextChannel, discord.Thread)):
+                await self._finish(channel_id)
+                return 0
+            # Discover a text channel's threads once, at the start of its backfill.
+            if isinstance(channel, discord.TextChannel) and last_id is None:
+                await self._discover_threads(guild, channel)
+
             for n in range(PAGES_PER_TICK):
                 if n:
                     await asyncio.sleep(PAGE_GAP)
@@ -338,6 +354,8 @@ class SearchIndex(commands.Cog):
                             GuildChannelInfo.backfill_done.is_(False),
                             GuildChannelInfo.index_enabled.is_(True),  # never walk "not indexed" channels
                         )
+                        # Any of them, so a few that can't be read don't hold up the rest.
+                        .order_by(func.random())
                         .limit(CHANNELS_PER_TICK)
                     )
                 ).all()

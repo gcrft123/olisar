@@ -537,6 +537,20 @@ class _Channel(discord.TextChannel):
         return pages()
 
 
+class _Forum(discord.ForumChannel):
+    """A forum with one archived post, or an ``error`` in place of the list of them."""
+
+    threads = []
+
+    def __init__(self, cid: int) -> None:
+        self.id, self.name, self.error = cid, "help", None
+
+    async def archived_threads(self, **_k):
+        if self.error:
+            raise self.error
+        yield NS(id=900, name="old post")
+
+
 class Backfill(_Db):
     async def asyncSetUp(self) -> None:
         await super().asyncSetUp()
@@ -616,6 +630,43 @@ class Backfill(_Db):
         guild = NS(id=HOME, get_channel_or_thread=lambda _c: NS(id=CHANNEL))
         await self.cog._backfill_channel(guild, CHANNEL, None, [0])
         self.assertEqual(await self.place(), (None, True))
+
+    async def test_a_channel_it_cant_reach_right_now_keeps_its_place(self) -> None:
+        """An archived thread isn't cached, so it's fetched before its history is read."""
+        await self.change(last_indexed_message_id=5_000)
+        down = discord.DiscordServerError(NS(status=503, reason="down"), "down")
+        limited = discord.HTTPException(NS(status=429, reason="slow down"), "slow down")
+        for error in (down, limited, OSError("no network"), TimeoutError()):
+            self.cog.bot.fetch_channel = AsyncMock(side_effect=error)
+            with self.assertLogs("olisar.search_index", "ERROR"):
+                await self.walk(None, 5_000)
+            self.assertEqual(await self.place(), (5_000, False), repr(error))
+
+        gone = discord.NotFound(NS(status=404, reason="gone"), "gone")
+        self.cog.bot.fetch_channel = AsyncMock(side_effect=gone)
+        await self.walk(None, 5_000)
+        self.assertEqual(await self.place(), (5_000, True))
+
+    async def test_a_forum_waits_until_its_old_posts_can_be_listed(self) -> None:
+        forum = _Forum(CHANNEL)
+        forum.error = OSError("no network")
+        with self.assertLogs("olisar.search_index", "ERROR"):
+            await self.walk(forum)
+        self.assertEqual(await self.place(), (None, False))
+        forum.error = None
+        await self.walk(forum)
+        self.assertEqual(await self.place(), (None, True))
+        self.assertEqual(await self.all(select(GuildChannelInfo.name).where(GuildChannelInfo.kind == "thread")), ["old post"])
+
+    async def test_a_channel_isnt_read_until_its_old_threads_can_be_listed(self) -> None:
+        channel = _Channel(CHANNEL, 10)
+        with (
+            patch.object(_Channel, "archived_threads", _Forum.archived_threads),
+            patch.object(_Channel, "error", OSError("no network"), create=True),
+            self.assertLogs("olisar.search_index", "ERROR"),
+        ):
+            await self.walk(channel)
+        self.assertEqual((await self.place(), channel.asked), ((None, False), []))
 
     async def test_images_are_put_aside_then_described_a_few_a_tick(self) -> None:
         pictured = {1_999, 1_998, 1_997, 1_996, 1_950, 1_800}  # 1,950 is the bot's own
