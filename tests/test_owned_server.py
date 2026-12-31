@@ -160,6 +160,10 @@ class OwnedServerTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
         from tests.schema import create_schema
 
+        # A lock that something waited for belongs to that test's event loop.
+        gate = mock.patch.object(remote, "_gate", asyncio.Lock())
+        gate.start()
+        self.addCleanup(gate.stop)
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name)
