@@ -350,9 +350,9 @@ A review of everything since v2.1 found that most of what was still broken broke
 
 [906add2] — Asking Olisar to add a web address that isn't valid gets an answer that says so, instead of a failed tool.
 
-[80e2c4b] — Searching the server no longer turns up messages from members who turned off "Let anyone search my messages", or from channels set to not indexed.
+[80e2c4b] — Searching the server no longer turns up what members post after they turn off "Let anyone search my messages", or messages from channels set to not indexed.
 
-[d9766fa] — Their posts in reference and feed channels are left out of searches too. Olisar can still read those channels when it replies.
+[d9766fa] — What those members post in reference and feed channels stays out of searches too. Olisar can still read those channels when it replies.
 
 [c7bde4b] — What Olisar learns about a term in a private channel no longer ends up in the glossary entry everyone's replies use. Entries that already mix the two have to be deleted by an admin.
 
@@ -367,6 +367,8 @@ A review of everything since v2.1 found that most of what was still broken broke
 [9ba267a] — Images from before Olisar joined wait to be described when Gemini is out of quota or down, instead of being skipped for good.
 
 [afc7702] — New threads and forum posts in a channel set to not indexed stay out of search, and ones indexed earlier are removed.
+
+[aaa4153] — `/olisar reindex` skips channels set to not indexed, and their threads, like the console's Re-index all.
 
 [fc398c3] — Indexing a server's history carries on after the database was locked, instead of stopping until a restart.
 
@@ -383,6 +385,8 @@ A review of everything since v2.1 found that most of what was still broken broke
 [975e0e5] — A bot that starts before its network is up, or while Discord is down, keeps trying until it connects instead of staying offline until someone starts it by hand.
 
 [3ea3fc3] — A bot whose first connection Discord drops straight away tries again too.
+
+[f8a25b8] — The console then says that Discord closed the connection, instead of "None".
 
 [9e3343c] — Remote access that can't come up at startup is tried again every few minutes, so a server's console gets its public address without a restart.
 
