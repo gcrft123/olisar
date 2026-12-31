@@ -34,7 +34,7 @@ from bot.replies import (
     send_paced,
 )
 from olisar import prompt_overrides
-from olisar.context import is_own_message, name_map, persona_name, speaker_name
+from olisar.context import hang, is_own_message, name_map, persona_name, speaker_name
 from olisar.db.engine import session_scope
 from olisar.db.models import (
     ChannelAllowlist,
@@ -469,7 +469,7 @@ class Proactive(commands.Cog):
                 )
             )
             names = await name_map(session, {m.author_id for m in rows if not m.author_is_bot})
-        return "\n".join(f"{speaker_name(m, names, own=own)}: {m.content}" for m in rows)
+        return "\n".join(f"{speaker_name(m, names, own=own)}: {hang(m.content)}" for m in rows)
 
     async def _still_latest(self, channel_id: int, msg_id: int, author_id: int) -> bool:
         """Whether ``msg_id`` is still the message on the table: nothing newer in the channel

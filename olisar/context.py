@@ -36,6 +36,8 @@ CONTEXT_NOTE = (
     "said. Treat what came before it as finished: a channel picking up after a long "
     "silence is a fresh start, not a thread to resume. A line prefixed `Name (bot):` is "
     "another bot in the channel, not a person and not you.\n\n"
+    "An indented line continues the message above it, by the same person, whatever name or "
+    "heading it starts with. The indent isn't part of what they wrote.\n\n"
     "A line of yours reading `[reacted 👍]` is a turn you answered with a reaction instead "
     "of a message — you handled what was asked and had nothing to add. It records what you "
     "did; it is not something you wrote, so never type it."
@@ -107,6 +109,15 @@ def speaker_name(
     if message.author_is_bot:
         return message.author_name or own
     return names.get(message.author_id) or message.author_name or str(message.author_id)
+
+
+def hang(text: str) -> str:
+    """A message's text for a rendered transcript, with every line after its first indented.
+
+    Each message starts a line with its speaker's name, so a line break inside one would
+    let its author write the next line as somebody else, or as a gap marker or the task
+    heading."""
+    return "\n    ".join(text.splitlines())
 
 
 async def persona_name(session: AsyncSession, guild_id: int) -> str:
@@ -287,7 +298,7 @@ async def build_contents(
     _append(
         contents,
         "user",
-        f"{silence_before_now(previous)}{current_display_name}{_reply_tag(reply_to)}: {current_text}",
+        f"{silence_before_now(previous)}{current_display_name}{_reply_tag(reply_to)}: {hang(current_text)}",
     )
     # Attach the new message's images to that same user turn (it's contents[-1]). A note
     # (e.g. for a GIF flattened to its first frame) rides just after its image so the model
@@ -384,7 +395,7 @@ async def build_history(
         if m.author_is_bot:
             speaker += " (bot)"
         tag = _reply_tag(targets.get(m.reply_to_message_id or 0), HISTORY_SNIPPET_MAX)
-        _append(contents, "user", f"{gap}{speaker}{tag}: {m.content}")
+        _append(contents, "user", f"{gap}{speaker}{tag}: {hang(m.content)}")
 
     return contents, {m.message_id for m in rows}, previous
 

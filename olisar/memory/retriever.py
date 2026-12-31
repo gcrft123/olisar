@@ -18,7 +18,7 @@ import logging
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from olisar.context import name_map, speaker_name
+from olisar.context import hang, name_map, speaker_name
 from olisar.db.models import ChannelSummary, Message, UserMemory, UserProfile
 from olisar.gemini.embeddings import embed_query
 from olisar.gemini.rate_limiter import RateLimitExceeded
@@ -175,7 +175,7 @@ async def recall(
             # nameless bot row is itself; a named one is some other bot in the channel.
             # DMs (guild 0) get no link; there's no one else who could open it.
             lines = [
-                f"{speaker_name(m, names, own='you')}: {m.content}"
+                f"{speaker_name(m, names, own='you')}: {hang(m.content)}"
                 + (f" · {message_link(m.guild_id, m.channel_id, m.message_id)}" if m.guild_id else "")
                 for m in picked
             ]
