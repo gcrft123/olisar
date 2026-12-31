@@ -484,20 +484,21 @@ class GeminiClient:
                 except genai_errors.APIError as exc:
                     # A model that won't take our thinking_config — most often
                     # thinking_budget=0 on a model that can't switch thinking off.
-                    # Retry it once with the field dropped, and remember, so this costs
-                    # one request per model per process instead of failing forever.
+                    # Retry it once with the field dropped, and remember if that works, so
+                    # this costs one request per model per process instead of failing
+                    # forever. A 400 about anything else fails both times.
                     if getattr(exc, "code", None) != 400 or thinking is None:
                         raise
-                    _THINKING_REJECTED.add(thinking[1])
                     log.warning(
-                        "gemini %s rejected %s (%s); retrying without it and omitting it "
-                        "for this model from now on",
+                        "gemini %s rejected %s (%s); retrying without it, and omitting it "
+                        "for this model from now on if that works",
                         candidate,
                         f"thinking level {thinking_level}" if "|level:" in thinking[1]
                         else f"thinking_budget={thinking[0].thinking_budget}",
                         _api_error_detail(exc),
                     )
                     resp = await ask(candidate, config)
+                    _THINKING_REJECTED.add(thinking[1])
             except TimeoutError as exc:
                 # Slow, not failed: most often the same overload a 503 reports, met before
                 # Google gave up on the request.
