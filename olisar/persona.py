@@ -310,12 +310,19 @@ _BLANK_LINE = re.compile(r"\n[ \t]*\n")
 # rather than a run of beats.
 _STRUCTURED_LINE = re.compile(r"\s*(?:[-*+•]\s|\d+[.)]\s|#{1,6}\s|>|\|)")
 
-# An emoji with a word pressed straight against it is a break the model left out: "yellow
-# dustballs 💀could swear nyx had that tint". It learned the shape from its own earlier
-# replies, which reached it with nothing between their pieces (see context._JOINERS), and
-# replies written that way are still in channel history. Flags (regional indicators) are
-# left out of the range, since "🇺🇸USA" is one beat.
-_JAMMED_EMOJI = re.compile(r"(?<=[\U0001F300-\U0001FAFF☀-➿️])(?=[A-Za-z])")
+# A reaction face with a word pressed straight against it is a break the model left out:
+# "yellow dustballs 💀could swear nyx had that tint". It learned the shape from its own
+# earlier replies, which reached it with nothing between their pieces (see
+# context._JOINERS), and replies written that way are still in channel history. An emoji can
+# also belong to the word after it (#💬general, ✨special✨, 💀Reaper), and cutting one of
+# those is worse than leaving a break out. So it has to be a face with a space before it and
+# a lowercase word after, not used again later in the line, and the line can't hold any
+# markup the break could land inside.
+_JAMMED_FACE = re.compile(
+    r"(?<=\s)([\U0001F600-\U0001F64F\U0001F910-\U0001F915\U0001F917\U0001F920-\U0001F92F\U0001F970-\U0001F97A\U0001F480]+)"
+    r"(?=[a-z]|I\b)(?!.*\1)"
+)
+_INLINE_MARKUP = re.compile(r"[`*_~|\[]")
 
 
 def _lines(paragraph: str) -> list[str]:
@@ -328,7 +335,7 @@ def _lines(paragraph: str) -> list[str]:
         or any(line.rstrip().endswith(":") for line in lines[:-1])
     ):
         return [paragraph]
-    return [beat for line in lines for beat in _JAMMED_EMOJI.split(line)]
+    return lines
 
 
 def _beats(chunk: str) -> list[str]:
@@ -339,22 +346,34 @@ def _beats(chunk: str) -> list[str]:
     return [line for paragraph in _BLANK_LINE.split(chunk) for line in _lines(paragraph)]
 
 
-def split_messages(text: str, limit: int = MAX_MESSAGE_PIECES) -> list[str]:
-    """Split a reply into the messages it should be sent as.
-
-    Splits on :data:`SPLIT_MARKER`, and on blank lines and newlines within each resulting
-    chunk. See ``_BLANK_LINE`` and ``_STRUCTURED_LINE`` for why all three, and for what
-    stays in one piece.
-
-    Breaks past ``limit`` collapse back into the last piece instead of being sent: the
-    marker is a rhythm hint, and a reply that asked for eight bubbles is a model that
-    misread the room, not a licence to flood the channel."""
-    pieces = [
+def _pieces(text: str) -> list[str]:
+    """Everything the reply's own breaks separate, however many that is."""
+    return [
         stripped
         for chunk in (text or "").split(SPLIT_MARKER)
         for part in _beats(chunk)
         if (stripped := part.strip())
     ]
+
+
+def _unjam(piece: str) -> list[str]:
+    """A one-line piece split after each jammed face (see ``_JAMMED_FACE``)."""
+    if "\n" in piece or _STRUCTURED_LINE.match(piece) or _INLINE_MARKUP.search(piece):
+        return [piece]
+    return _JAMMED_FACE.sub(r"\1\n", piece).split("\n")
+
+
+def split_messages(text: str, limit: int = MAX_MESSAGE_PIECES) -> list[str]:
+    """Split a reply into the messages it should be sent as.
+
+    Splits on :data:`SPLIT_MARKER`, and on blank lines and newlines within each resulting
+    chunk. See ``_BLANK_LINE`` and ``_STRUCTURED_LINE`` for why all three, and for what
+    stays in one piece. ``_JAMMED_FACE`` is the one break it adds itself.
+
+    Breaks past ``limit`` collapse back into the last piece instead of being sent: the
+    marker is a rhythm hint, and a reply that asked for eight bubbles is a model that
+    misread the room, not a licence to flood the channel."""
+    pieces = [beat for piece in _pieces(text) for beat in _unjam(piece)]
     if len(pieces) > limit:
         pieces = pieces[: limit - 1] + ["\n".join(pieces[limit - 1 :])]
     return pieces
@@ -363,7 +382,7 @@ def split_messages(text: str, limit: int = MAX_MESSAGE_PIECES) -> list[str]:
 def strip_breaks(text: str) -> str:
     """Fold the marker back into one body, for the surfaces that send a reply as a single
     message (the dashboard's sandbox chat, a relayed tool message)."""
-    return "\n".join(split_messages(text, limit=1))
+    return "\n".join(_pieces(text))
 
 
 def build_system_prompt(
