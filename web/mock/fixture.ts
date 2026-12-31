@@ -18,8 +18,8 @@ export type MockEnv = {
   fresh?: string
   /** MOCK_ROLE: '' | 'admin' — sign in as a Manage Server admin, not the operator. */
   role?: string
-  /** BOT_MOCK: '' | 'updating' | 'starting' | 'limited' | 'offline' | 'refused' — the bot's state
-   *  in the sidebar's drawer. Online by default. */
+  /** BOT_MOCK: '' | 'updating' | 'starting' | 'limited' | 'offline' | 'refused' | 'retrying' — the
+   *  bot's state in the sidebar's drawer. Online by default. */
   bot?: string
   /** USAGE_STATE: '' | 'fresh' | 'afternoon' | 'resting' | 'low' | 'out' | 'stale' — which of
    *  the Usage page's states it opens on. Afternoon by default. */
@@ -621,6 +621,7 @@ function mockBot() {
     case 'starting': return { ...MOCK_OK, ready: false }
     case 'offline': return { ...MOCK_OK, running: false, ready: false }
     case 'refused': return { ...MOCK_OK, running: false, ready: false, error: { kind: 'token' } }
+    case 'retrying': return { ...MOCK_OK, ready: false, error: { kind: 'other', message: 'Cannot connect to host discord.com:443', retrying: true } }
     default: return MOCK_OK   // 'limited' is online, with every model parked (see mockLive)
   }
 }

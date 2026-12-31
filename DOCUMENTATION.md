@@ -4110,6 +4110,8 @@ Discord refused the bot. Only the operator can reconnect it. Open the drawer at 
 1. If it reads **intents off, tap to fix**, your **Message Content Intent** or **Server Members Intent** is off. Tap the power button beside it so Olisar turns them on and reconnects. For an app in 100 or more servers, Discord blocks that fix: turn both on under **Bot > Privileged Gateway Intents** in the [Developer Portal](https://discord.com/developers/applications), then tap again.
 2. If it reads **tap to try again**, tap the power button to reconnect. If the console then says "Discord rejected the bot token", the token was reset in Discord. Reset the bot's configuration under **Settings > Bots** and set it up with the new token. Settings and memory stay, though credentials and API keys must be entered again. See [Create your Discord application](#create-your-discord-application).
 
+If the drawer reads **Can't reach Discord** instead, Discord is down or the computer running Olisar has no internet connection. The bot keeps trying and comes online by itself once it gets through. To try right away, the operator taps the power button.
+
 ##### The bot shows as offline
 
 1. Open the drawer at the bottom of the sidebar. If it shows **Bot offline** with **tap to power on**, the operator taps the power button to start it.

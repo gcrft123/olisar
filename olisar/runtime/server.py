@@ -67,6 +67,17 @@ async def _describe_failure(exc: Exception, token: str) -> dict:
     return {"kind": "other", "message": str(exc)[:300] or type(exc).__name__}
 
 
+def _couldnt_reach_discord(exc: Exception) -> bool:
+    """Whether signing in failed over the network or on Discord's side, which passes, rather
+    than over something that would only fail again."""
+    import aiohttp
+    import discord
+
+    if isinstance(exc, discord.HTTPException):
+        return exc.status == 429 or exc.status >= 500
+    return isinstance(exc, (OSError, aiohttp.ClientError))
+
+
 class BotSupervisor:
     """The discord.py bot as a lazily-started, restartable background task. One per process:
     ``profile_id`` names the bot profile this process was started for."""
@@ -84,8 +95,9 @@ class BotSupervisor:
     @property
     def error(self) -> dict | None:
         """Why the bot last stopped on its own, until a later attempt gets through (see
-        ``_describe_failure``). A crash used to be a log line and nothing else: every status
-        surface then called the bot "offline", the same as one the operator switched off."""
+        ``_describe_failure``), with ``"retrying": True`` while it's still being tried. A crash
+        used to be a log line and nothing else: every status surface then called the bot
+        "offline", the same as one the operator switched off."""
         if self._error is not None and self._bot is not None and self._bot.is_ready():
             self._error = None
         return self._error
@@ -116,23 +128,63 @@ class BotSupervisor:
         log.info("bot task started")
         await publish_bot_running(True)
 
+    # How long to wait before signing in again when Discord couldn't be reached; the last repeats.
+    retry_after = (5.0, 10.0, 20.0, 40.0, 60.0)
+
     async def _run(self, token: str) -> None:
+        """Run the bot, signing in again for as long as Discord can't be reached. discord.py
+        reconnects by itself once it's in, but its first request to Discord gets one try, and a
+        machine that has just booted may not have a network yet."""
+        from olisar import runtime_config
+
         await asyncio.to_thread(_load_bot_libraries)
+        waits = iter(self.retry_after)
+        try:
+            while await self._attempt(token):
+                wait = next(waits, self.retry_after[-1])
+                log.warning("couldn't reach Discord (%s); trying again in %.0fs", self._error["message"], wait)
+                await asyncio.sleep(wait)
+                if await runtime_config.hosting_mode() == "server":
+                    return  # deployed to a server meanwhile, where it runs now
+        except Exception as exc:
+            log.exception("bot task crashed")
+            self._error = await _describe_failure(exc, token)
+        finally:
+            if self._error is not None and self._error.get("retrying"):
+                self._error = None
+
+    async def _attempt(self, token: str) -> bool:
+        """Run the bot until it stops. True when it never got in and is worth another try."""
+        import discord
+
         from bot.client import OlisarBot
 
         bot = self._bot = OlisarBot()
         watch = asyncio.create_task(self._watch_connect(bot, token), name="olisar-bot-watch")
         try:
             async with bot:
-                await bot.start(token)
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
-            log.exception("bot task crashed")
-            self._error = await _describe_failure(exc, token)
+                try:
+                    await bot.start(token)
+                except Exception as exc:
+                    # Closed by stop() or the watchdog, which leaves discord.py raising whatever
+                    # it was in the middle of. It closes itself only over a ConnectionClosed.
+                    if self._bot is not bot or (
+                        bot.is_closed() and not isinstance(exc, discord.ConnectionClosed)
+                    ):
+                        return False
+                    # When the first connection to the gateway fails, discord.py's handling of it
+                    # trips over the socket it doesn't have yet. What failed is underneath.
+                    if isinstance(exc, AttributeError) and bot.ws is None and exc.__context__:
+                        exc = exc.__context__
+                    if not _couldnt_reach_discord(exc):
+                        raise
+                    self._error = {**await _describe_failure(exc, token), "retrying": True}
+                    return True
+            return False
         finally:
             watch.cancel()
-            self._bot = None
+            if self._bot is bot:
+                self._bot = None
 
     # How long a bot gets to become ready before the watchdog asks Discord why it hasn't.
     connect_grace = 20.0

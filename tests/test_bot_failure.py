@@ -145,5 +145,161 @@ class ConnectWatchdogTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(sup._error, field)
 
 
+class _FakeBot:
+    """``OlisarBot`` as the supervisor sees it. ``outcomes`` holds one entry per attempt: what
+    ``start`` raises, or None for one that connects and stays up until it's closed."""
+
+    ws = None
+
+    def __init__(self, outcomes: list, made: list) -> None:
+        self._outcome = outcomes[len(made)] if len(made) < len(outcomes) else outcomes[-1]
+        self._ready = False
+        self._closed = asyncio.Event()
+        made.append(self)
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_exc) -> None:
+        await self.close()
+
+    def is_ready(self) -> bool:
+        return self._ready
+
+    def is_closed(self) -> bool:
+        return self._closed.is_set()
+
+    async def close(self) -> None:
+        self._ready = False
+        self._closed.set()
+
+    async def start(self, _token: str) -> None:
+        if self._outcome is None:
+            self._ready = True
+        elif not isinstance(self._outcome, _ClosedWhileSigningIn):
+            raise self._outcome
+        await self._closed.wait()
+        if self._outcome is not None:
+            raise self._outcome
+
+
+class _ClosedWhileSigningIn(RuntimeError):
+    """What discord.py raises when it's closed before it has connected."""
+
+
+def _http_error(status: int, kind=discord.HTTPException) -> discord.HTTPException:
+    return kind(SimpleNamespace(status=status, reason="no"), "no")
+
+
+class StartingWithoutDiscordTests(unittest.IsolatedAsyncioTestCase):
+    """A server that boots before its network is up used to try Discord once and then sit
+    there, up and healthy, with its bot offline until somebody started it by hand."""
+
+    async def asyncSetUp(self) -> None:
+        self.made: list[_FakeBot] = []
+        self.hosting = AsyncMock(return_value="local")
+        for patcher in (
+            patch("olisar.runtime.server._load_bot_libraries"),
+            patch("olisar.runtime.server._apply_runtime_config", AsyncMock()),
+            patch("olisar.runtime.server._resolve_token", AsyncMock(return_value="tok")),
+            patch("olisar.runtime.server.publish_bot_running", AsyncMock()),
+            patch("olisar.runtime_config.hosting_mode", self.hosting),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    async def start(self, *outcomes, retry_after=(0,)) -> BotSupervisor:
+        patcher = patch("bot.client.OlisarBot", lambda: _FakeBot(list(outcomes), self.made))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        sup = BotSupervisor()
+        sup.retry_after = retry_after
+        self.addAsyncCleanup(sup.stop)
+        await sup.start()
+        return sup
+
+    async def until(self, check) -> None:
+        async with asyncio.timeout(5):
+            while not check():
+                await asyncio.sleep(0.01)
+
+    async def test_it_keeps_trying_until_discord_can_be_reached(self) -> None:
+        sup = await self.start(OSError("no route to host"), _http_error(503, discord.DiscordServerError), None)
+        await self.until(lambda: not sup.running or (sup.bot and sup.bot.is_ready()))
+        self.assertTrue(sup.running)
+        self.assertEqual(len(self.made), 3)  # discord.py can't start a client twice
+        self.assertIsNone(sup.error)
+
+    async def test_a_gateway_that_cant_be_reached_is_tried_again(self) -> None:
+        """discord.py's own retry of a first connection that failed raises an AttributeError."""
+        client = discord.Client(intents=discord.Intents.none())
+        with (
+            patch("discord.client.DiscordWebSocket.from_client", AsyncMock(side_effect=OSError("no route"))),
+            patch("discord.client.ExponentialBackoff.delay", return_value=0),
+            self.assertLogs("discord.client", "ERROR"),
+            self.assertRaises(AttributeError) as failed,
+        ):
+            await client.connect()
+        sup = await self.start(failed.exception, retry_after=(60,))
+        await self.until(lambda: sup.error or not sup.running)
+        self.assertEqual(sup.error, {"kind": "other", "message": "no route", "retrying": True})
+
+    async def test_it_says_why_while_it_waits(self) -> None:
+        sup = await self.start(OSError("no route to host"), retry_after=(60,))
+        await self.until(lambda: sup.error)
+        self.assertTrue(sup.running)
+        self.assertEqual(sup.error, {"kind": "other", "message": "no route to host", "retrying": True})
+
+    async def test_a_refusal_or_a_bug_isnt_tried_again(self) -> None:
+        for outcome, error in (
+            (discord.LoginFailure("bad"), {"kind": "token"}),
+            (RuntimeError("boom"), {"kind": "other", "message": "boom"}),
+        ):
+            self.made.clear()
+            with self.assertLogs("olisar.runtime", "ERROR"):
+                sup = await self.start(outcome)
+                await self.until(lambda: not sup.running)
+            self.assertEqual((len(self.made), sup.error), (1, error))
+
+    async def test_a_refusal_after_a_retry_is_final(self) -> None:
+        with self.assertLogs("olisar.runtime", "ERROR"):
+            sup = await self.start(OSError("offline"), discord.LoginFailure("bad"))
+            await self.until(lambda: not sup.running)
+        self.assertEqual((len(self.made), sup.error), (2, {"kind": "token"}))
+
+    async def test_switching_it_off_ends_the_wait(self) -> None:
+        sup = await self.start(OSError("offline"), retry_after=(0.05,))
+        await self.until(lambda: sup.error)
+        await sup.stop()
+        tried = len(self.made)
+        await asyncio.sleep(0.15)
+        self.assertEqual(len(self.made), tried)
+        self.assertFalse(sup.running)
+        self.assertIsNone(sup.error, "it was switched off, so it isn't trying")
+
+    async def test_switching_it_off_mid_sign_in_isnt_a_failure(self) -> None:
+        sup = await self.start(_ClosedWhileSigningIn("Session is closed"))
+        await self.until(lambda: self.made)
+        await sup.stop()
+        await asyncio.sleep(0.05)
+        self.assertEqual((len(self.made), sup.error), (1, None))
+
+    async def test_a_bot_that_moved_to_a_server_meanwhile_stays_off_here(self) -> None:
+        sup = await self.start(OSError("offline"), retry_after=(0.05,))
+        await self.until(lambda: sup.error)
+        self.hosting.return_value = "server"
+        await self.until(lambda: not sup.running)
+        self.assertEqual((len(self.made), sup.error), (1, None))
+
+    async def test_the_watchdogs_reason_outlives_the_close_it_causes(self) -> None:
+        app = {"id": "1500", "intents_missing": ["members"]}
+        with patch("olisar.discord_app.inspect", AsyncMock(return_value=app)), \
+                patch.object(BotSupervisor, "connect_grace", 0):
+            sup = await self.start(_ClosedWhileSigningIn("Session is closed"))
+            await self.until(lambda: not sup.running)
+        self.assertEqual(sup.error, {"kind": "intents", "missing": ["members"], "app_id": "1500"})
+        self.assertEqual(len(self.made), 1)
+
+
 if __name__ == "__main__":
     unittest.main()
