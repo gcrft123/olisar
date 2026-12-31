@@ -1380,7 +1380,7 @@ function BotPower({ onStatus }: { onStatus?: (s: BotPowerState) => void }) {
         return
       }
     } else {
-      try { setSt(await api.botPower(true)) } catch { toast('Couldn’t start the bot', 'danger') }
+      try { setSt(await api.botPower(true)) } catch (e: any) { toast(e?.message || 'Couldn’t start the bot', 'danger') }
     }
     // poll until the gateway connection is actually ready
     for (let i = 0; i < 25; i++) {

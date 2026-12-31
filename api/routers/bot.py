@@ -89,6 +89,11 @@ async def power(body: PowerIn, request: Request, admin: AdminUser = Depends(requ
     mgr = _supervisor(request)
     if mgr is None:
         raise HTTPException(status_code=400, detail="bot control isn't available here")
+    if body.on:
+        from olisar.runtime import migrate
+
+        if migrate.is_moving():
+            raise HTTPException(status_code=409, detail=migrate.MOVING)
     log.info("bot powered %s by operator %s", "on" if body.on else "off", admin.discord_user_id)
     return await _switch(mgr, body.on)
 
@@ -119,6 +124,10 @@ async def reconnect(request: Request, admin: AdminUser = Depends(require_admin))
     mgr = _supervisor(request)
     if mgr is None:
         raise HTTPException(status_code=400, detail="bot control isn't available here")
+    from olisar.runtime import migrate
+
+    if migrate.is_moving():
+        raise HTTPException(status_code=409, detail=migrate.MOVING)
     token = await runtime_config.discord_token()
     try:
         app = await discord_app.prepare(token)

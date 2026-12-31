@@ -688,11 +688,14 @@ async def _install_managed(conn, app_dir: str) -> None:
 
 async def deploy(
     host: str, user: str, env_text: str, *, port: object = None, password: str = "", node_follows: bool = False,
+    switch: bool = True,
 ) -> dict:
     """Get the server ready the way ``check`` said (Docker, on Linux), install the updater,
     write the .env, then let the updater put the newest release on the VM and start it (or
     start the newer one an existing install already runs; see ``hold``). On success, persist
-    the connection and switch the app into server-hosting mode.
+    the connection and switch the app into server-hosting mode. A move passes ``switch=False``
+    and gets what would have been saved back as ``config``: the bot it deployed has none of
+    its data yet (see ``import_data``).
 
     The install goes wherever ``choose_app_dir`` says: over this bot's own install if the VM
     has one, else alongside whatever other bots are there. Returns ``app_dir`` so a move can
@@ -796,7 +799,7 @@ async def deploy(
             "app_dir": app_dir, "log": "\n".join(log_lines),
         }
     conn.close()
-    await runtime_config.save(
+    config = dict(
         server_host=server.host, server_ssh_user=server.user, server_ssh_port=server.port, server_app_dir=app_dir,
         server_app_dir_at="", hosting_mode="server", configured=True,
         # The VM is on the newest release as of this build, so the launch after this one
@@ -804,12 +807,14 @@ async def deploy(
         # wasn't brought level with anything, so the next launch looks again.
         server_synced_version=current_version() if tag == target else "",
     )
+    if switch:
+        await runtime_config.save(**config)
     await runtime_config.session_secret()
     # Still ``ok``: the bot is installed and running, and saved as this app's server, so the
     # control panel can replace the key. The wizard shows ``console_error`` instead of moving on.
     return {
         "ok": True, "platform": platform, "app_dir": app_dir, "console_error": console_error, "notes": notes,
-        "log": "\n".join(log_lines),
+        "log": "\n".join(log_lines), **({} if switch else {"config": config}),
     }
 
 
@@ -2016,11 +2021,14 @@ async def _download_docs(sftp, remote_dir: str, local_dir: Path) -> None:
         await sftp.get(remote, str(local_dir / name), follow_symlinks=True)
 
 
-async def import_data(server: Target, src_dir: Path, app_dir: str = APP_DIR, *, tunnel_key: str = "") -> None:
+async def import_data(
+    server: Target, src_dir: Path, app_dir: str = APP_DIR, *, tunnel_key: str = "", before_start=None,
+) -> None:
     """Load a staged `olisar.db` (+ `kb_uploads/` and `tailscale/`) from `src_dir` into ``~/<app_dir>``'s data
     and (re)start the bot. It must already be deployed there. Removes any stale WAL/SHM so the
     replaced DB opens clean. ``tunnel_key`` is the Tailscale key a deploy with ``node_follows``
-    left out."""
+    left out. ``before_start`` is awaited once the data is in place: until then the copy it
+    came from is the bot's, and from then on this one is, started yet or not."""
     conn = await _connect(server)
     try:
         await _on(conn).stop_for_import(conn, app_dir)
@@ -2039,6 +2047,9 @@ async def import_data(server: Target, src_dir: Path, app_dir: str = APP_DIR, *, 
                 raise RuntimeError("Couldn't read this bot's configuration on the server.")
             await _on(conn).write_env(conn, app_dir, _set_env_line(env_text, "TAILSCALE_AUTH", tunnel_key) + "\n")
         await _on(conn).load_import(conn, app_dir)
+        if before_start is not None:
+            await before_start()
+        await _on(conn).power(conn, app_dir, "up")
     finally:
         conn.close()
 
@@ -2175,7 +2186,7 @@ class _Linux:
 
     @staticmethod
     async def load_import(conn, app_dir: str) -> None:
-        """Replace the bot's data with what's in ``~/<app_dir>/import``, and start it."""
+        """Replace the bot's data with what's in ``~/<app_dir>/import``."""
         vol = await _volume_name(conn, app_dir)
         await _run(
             conn,
@@ -2190,7 +2201,6 @@ class _Linux:
             "if [ -d /v/tailscale ]; then chown -R $(stat -c %u:%g /v) /v/tailscale; chmod -R u+rwX,go= /v/tailscale; fi'",
             timeout=600,
         )
-        await _run(conn, f"cd ~/{app_dir} && dk compose up -d", timeout=180)
 
 
 _LINUX = _Linux()

@@ -62,9 +62,13 @@ async def status(request: Request) -> dict:
 async def enable(body: TunnelEnableIn, request: Request) -> dict:
     """Join the operator's tailnet with their auth key and expose the dashboard over
     Tailscale Funnel. Returns the stable public URL + the OAuth redirect to register."""
+    from olisar.runtime import migrate
+
     mgr = getattr(request.app.state, "tunnel", None)
     if mgr is None:
         raise HTTPException(status_code=400, detail="remote access isn't available here")
+    if migrate.is_moving():
+        raise HTTPException(status_code=409, detail=migrate.MOVING)
     # The wizard supplies a fresh auth key; the tray re-enable falls back to the stored one.
     auth_key = (body.auth_key or "").strip() or await runtime_config.tunnel_token()
     node = (body.hostname or "").strip() or await runtime_config.tunnel_node() or "olisar"

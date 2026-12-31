@@ -244,6 +244,75 @@ class MoveTests(owned.OwnedServerTests):
         self.assertTrue((await remote._load()).tunnel_enabled)
         self.assertEqual(files(paths.tailscale_state_dir())[0], MOVED[0])
 
+    async def test_a_move_cut_off_leaves_one_bot_with_the_data(self) -> None:
+        """The app quit, crashed or lost power partway. Until its data is on the server the
+        bot is still this computer's, and the next launch runs it here. From then on it's the
+        server's, which has only to be started."""
+
+        class Died(BaseException):
+            pass
+
+        await self.here()
+        with mock.patch.object(remote._Linux, "stop_for_import", mock.AsyncMock(side_effect=Died())), self.assertRaises(Died):
+            await self.go()
+        cfg = await remote._load()
+        self.assertEqual((cfg.hosting_mode, cfg.server_host, cfg.tunnel_enabled), ("local", "", True))
+
+        with mock.patch.object(remote._Linux, "power", mock.AsyncMock(side_effect=Died())), self.assertRaises(Died):
+            await self.go()
+        cfg = await remote._load()
+        self.assertEqual((cfg.hosting_mode, cfg.server_host, cfg.tunnel_enabled), ("server", "127.0.0.1", False))
+        self.assertIn("/import:/in:z", self.docker_calls()[-1], "its data wasn't there yet")
+
+    async def test_a_server_that_wont_start_the_bot_gives_it_back(self) -> None:
+        await self.here()
+        with mock.patch.object(remote._Linux, "power", mock.AsyncMock(side_effect=RuntimeError("no space left on device"))):
+            got = await self.go()
+        self.assertEqual((got["ok"], got.get("error")), (False, "no space left on device"), got)
+        cfg = await remote._load()
+        self.assertEqual(
+            (cfg.hosting_mode, cfg.server_host, cfg.tunnel_enabled, cfg.tunnel_hostname),
+            ("local", "", True, "olisar.tail.ts.net"),
+        )
+        await self.app.state.tunnel_start
+        self.tunnel.start.assert_awaited_once()
+        self.assertEqual(files(paths.tailscale_state_dir())[0], MOVED[0])
+
+    async def test_nothing_starts_the_bot_here_while_it_s_on_its_way(self) -> None:
+        """Stopped for the copy, the bot is still this computer's until its data is on the
+        server. Started from the console then, or its device from the tray, it would run
+        beside the server's."""
+        from fastapi import HTTPException
+
+        from api.routers import bot as bot_api
+        from api.routers import tunnel as tunnel_api
+        from api.schemas import TunnelEnableIn
+
+        await self.here()
+        supervisor = SimpleNamespace(start=mock.AsyncMock(), running=False, bot=None, error=None)
+        self.app.state.bot_supervisor = supervisor
+        request = SimpleNamespace(app=self.app)
+        operator = SimpleNamespace(is_allowlisted=True, discord_user_id=1)
+        upload, refused = remote.import_data, []
+
+        async def uploading(*args, **kwargs) -> None:
+            for ask in (
+                bot_api.power(bot_api.PowerIn(on=True), request, operator),
+                bot_api.reconnect(request, operator),
+                tunnel_api.enable(TunnelEnableIn(), request),
+            ):
+                with self.assertRaises(HTTPException) as no:
+                    await ask
+                refused.append((no.exception.status_code, no.exception.detail))
+            await upload(*args, **kwargs)
+
+        with mock.patch.object(remote, "import_data", uploading):
+            got = await self.go()
+        self.assertTrue(got["ok"], got)
+        self.assertEqual(refused, [(409, "This bot is being moved. Try again when the move has finished.")] * 3)
+        supervisor.start.assert_not_awaited()
+        self.tunnel.start.assert_not_awaited()
+
     async def test_back_to_this_computer(self) -> None:
         make_node(paths.tailscale_state_dir(), {"old": "device"}, "olisar-1.tail.ts.net")
         async with self.coming_home():
