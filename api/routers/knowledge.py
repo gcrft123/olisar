@@ -23,7 +23,12 @@ from olisar.db.models import (
 )
 from olisar.knowledge import sources
 from olisar.knowledge.refresh import REFRESHABLE_TYPES
-from olisar.memory.writer import clear_search_index, dm_index_backlog, rearm_search_index
+from olisar.memory.writer import (
+    clear_search_index,
+    dm_index_backlog,
+    in_search_index,
+    rearm_search_index,
+)
 
 router = APIRouter(prefix="/api/knowledge", tags=["knowledge"])
 
@@ -145,14 +150,12 @@ async def clear_index(gctx: GuildContext = Depends(require_guild_admin)):
 async def reindex_status(gctx: GuildContext = Depends(require_guild_admin)):
     """Per-channel backfill progress for the message search index."""
     async with session_scope() as session:
-        # Only channels in the index — ones set to "not indexed" aren't part of it.
+        # Only channels in the index — ones set to "not indexed" aren't part of it, nor are
+        # their threads.
         chans = (
             await session.scalars(
                 select(GuildChannelInfo)
-                .where(
-                    GuildChannelInfo.guild_id == gctx.guild_id,
-                    GuildChannelInfo.index_enabled.is_(True),
-                )
+                .where(GuildChannelInfo.guild_id == gctx.guild_id, *in_search_index(gctx.guild_id))
                 .order_by(GuildChannelInfo.position)
             )
         ).all()

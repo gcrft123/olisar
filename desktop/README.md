@@ -18,7 +18,7 @@ Contents:
   `after-pack.js` hook that strips extended attributes before signing, and
   `notarize-dmg.js`, which notarizes + staples + verifies the finished `.dmg`. Also
   `make-delta.js`, which writes the patch files from it.
-- `test/` — updater tests (`npm test`).
+- `test/` — tests for the updater and for a launch whose backend doesn't start (`npm test`).
 - `funnel-sidecar/` — the Go Tailscale Funnel helper (`tsnet`); built into
   `resources/olisar-funnel[.exe]` — see `resources/README.md`.
 

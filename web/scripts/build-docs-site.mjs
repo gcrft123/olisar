@@ -304,7 +304,7 @@ const orderJson = JSON.stringify(ordered.map((s) => s.id))
 const titlesObj = Object.fromEntries(ordered.map((s) => [s.id, s.title]))
 const titlesJson = JSON.stringify(titlesObj)
 
-// The console's Docs page (pages.tsx Docs), as a static page: two panes, the open section in
+// The console's Docs page (docspage.tsx), as a static page: two panes, the open section in
 // the URL hash, search over titles and bodies, prev/next in sidebar order.
 const ARROW_L = '<svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M15 5L9 12L15 19"/></svg>'
 const ARROW_R = '<svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M9 5L15 12L9 19"/></svg>'

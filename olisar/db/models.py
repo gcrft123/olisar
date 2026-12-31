@@ -293,6 +293,9 @@ class ChannelContextItem(Base):
     guild_id: Mapped[int] = mapped_column(BigInteger, index=True)
     channel_id: Mapped[int] = mapped_column(BigInteger, index=True)
     channel_name: Mapped[str] = mapped_column(String(128), default="")
+    # Search leaves out authors who asked not to be found. None on a row from before this
+    # column, until the worker's next refresh of the channel.
+    author_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     author_name: Mapped[str] = mapped_column(String(128), default="")
     content: Mapped[str] = mapped_column(Text, default="")
     # Discord message id + timestamp, so the worker can order + de-dupe.
@@ -879,6 +882,10 @@ class AppConfig(Base):
     # Which directory on the VM holds this bot's install: one VM can run several bots, each
     # its own compose project. Blank = ``~/olisar``, the only one there was before that.
     server_app_dir: Mapped[str] = mapped_column(Text, default="")
+    # Which server that directory is on (``Target.key``), for a bot that has been reset: a
+    # reset clears ``server_host``, and the same name on another server is another bot's.
+    # Blank while the bot points at a server.
+    server_app_dir_at: Mapped[str] = mapped_column(Text, default="")
     # The build of *this app* that last brought the VM up to a release (see
     # olisar.runtime.remote.autoupdate). Empty = never. Comparing it to the running build
     # is how a relaunch after a self-update is told apart from an ordinary one.

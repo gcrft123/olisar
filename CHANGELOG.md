@@ -4,7 +4,7 @@ Some replies Olisar meant as two messages went out as one, with an emoji pressed
 
 Olisar ran in two places: the computer with the desktop app on it, which has to stay on, or a cloud VM. A home server, a spare Mac or an old PC was left out, though it's already on all day and costs nothing extra. The server setup assumed what a cloud provider hands out: a public IP, port 22, a login that needs no password for `sudo`, and Ubuntu. Machines people own have a `.local` name or a LAN address, a password on `sudo`, another distribution, Docker switched off, or no Linux at all. Setup now signs in with a password or a key, looks at the machine before it changes anything, and says what deploying will do to it.
 
-Linux servers keep using Docker. On a Mac or a Windows PC, Docker means a virtual machine that only starts once someone signs in, so there the bot runs from the same build the desktop app uses, started by the system. That way it comes back after a power cut with nobody at the keyboard.
+Linux servers keep using Docker. On a Mac or a Windows PC, Docker means a virtual machine that only starts once someone signs in, so there the bot runs from the same build the desktop app uses, started by the system. That way it comes back after a power cut with nobody at the keyboard, except on a Mac with FileVault on, which waits for someone to unlock it.
 
 Trying this on a slow machine showed that a server got three minutes to start a new release before the update was called a failure and undone. A first start there takes longer than that.
 
@@ -26,17 +26,19 @@ The docs were accurate but hard to follow. Setup had no short path from download
 
 When a bot moved to another host, its Tailscale device stayed behind. The new host joined Tailscale as a second device and got a name like `olisar-1`, because the old one still had `olisar`, so the console's old address stopped working. Bots that already moved with an earlier version keep the address they have now.
 
+A review of everything since v2.1 found that most of what was still broken broke when something else did. A bot that started before its network was up stayed offline. A request Google never answered stopped indexing and unprompted replies until a restart, and a reminder that came due while Discord was unreachable was lost. Being cut off partway through a server update, a move or an upgrade left the wrong thing running. The rest was mostly text ending up where it shouldn't: a private channel's detail in everyone's glossary, messages kept out of search turning up in it, and long replies arriving out of order.
+
 ### New
 
 [77cf58e] — A bot can run on a Linux machine you own, reached by a LAN address, a `.local` name, a domain or a Tailscale address, on any SSH port.
 
-[d127215] — A bot can run on a Mac or a Windows PC you own, with no Docker. It starts with the computer, restarts if it quits, and keeps the computer awake while it's on.
+[d127215] — A bot can run on a Mac or a Windows PC you own, with no Docker. It starts with the computer (on a Mac with FileVault on, once someone unlocks it), restarts if it quits, and keeps the computer awake while it's on.
 
 [77cf58e] — Olisar can sign in to a server with the account's password, which it uses once to add its SSH key and set the server up, and doesn't save.
 
-[77cf58e] — Check connection says whether a deploy would work on a server and what it would install or change there. When something needs an administrator, it shows the command to run.
+[77cf58e] — Check connection says whether a deploy would work on a server and what it would install or change there. When something on a Linux server or a Mac needs an administrator, it shows the command to run; on Windows, it asks for an administrator's account.
 
-[01d97b7] — Your own server is a choice in the setup wizard, in Move / change hosting, and when connecting to a server that already runs Olisar.
+[01d97b7] — Your own server is a choice in the setup wizard and in Move / change hosting, and connecting to a server that already runs Olisar works with one you own.
 
 [5f6d870] — The deploy step explains how to turn on SSH on a Mac or a Windows PC, and gives the command that adds Olisar's key to either.
 
@@ -45,6 +47,8 @@ When a bot moved to another host, its Tailscale device stayed behind. The new ho
 ### Changed
 
 [77cf58e] — Setting up a Linux server installs Docker Compose when only that is missing and starts Docker when it's off, where before both stopped the deploy.
+
+[77cf58e] — After an update, a Linux server clears out only Olisar's own untagged Docker images, not every untagged image on the machine.
 
 [b327bce] — A release gets up to seven minutes to start on a server before it counts as failed, instead of three. One that keeps crashing is still caught early.
 
@@ -60,13 +64,13 @@ When a bot moved to another host, its Tailscale device stayed behind. The new ho
 
 [23caaaf] — Olisar connects showing its last status until it has thought of a new one.
 
-[e6ad07a] — Olisar decides whether to join a conversation as soon as a message has gone 15 seconds unanswered, and whether to react once it's 5 seconds old, instead of at the next 25 or 30 second check.
+[e6ad07a] — Olisar decides whether to join a conversation once a message has gone 15 seconds unanswered, and whether to react once it's 5 seconds old, instead of at the next 25 or 30 second check. Each server still gets at most one join check every 25 seconds and one reaction check every 30.
 
 [e6ad07a] — A reminder is delivered at the time it was set for, not up to 30 seconds after.
 
 [e6ad07a] — Looking for something to join or react to takes one or two database queries however many servers and channels there are, where two servers of 12 channels took 32.
 
-[ae6caa3] — A reply waits at most 2 seconds for the embedding model to be free and 5 for it to answer, then goes ahead with the glossary, the member's impression and the resource channels but no related messages, summaries or facts.
+[ae6caa3] — A reply waits at most 2 seconds for the embedding model to be free and 5 for it to answer, then goes ahead with the glossary, the member's impression and roles, and the resource and feed channels, but no related messages, summaries, facts or knowledge-base passages.
 
 [ae6caa3] — Indexing leaves 10 of each minute's embedding requests for replies.
 
@@ -98,11 +102,13 @@ When a bot moved to another host, its Tailscale device stayed behind. The new ho
 
 [77e906d] — Indexing a server's history reads up to 6,000 messages a minute instead of 600.
 
+[77e906d] — Direct messages from before the search index existed are added to it 2,000 at a time instead of 150.
+
 [77e906d] — Images in old posts are described after the posts are indexed, at the same rate as before.
 
 [fbec6d4] — A bulk delete removes all its messages' vectors together, and an edit event that doesn't change the message isn't written.
 
-[ef37123] — With billing on, a backlog of messages waiting to be indexed by meaning is worked through up to ten times faster, keeping half of each minute's limit for replies.
+[ef37123] — With billing on, a backlog of messages waiting to be indexed by meaning is worked through up to nine times faster, keeping half of each minute's limit for replies.
 
 [6d13ea5] — The first start after updating builds those codes and the new indexes once, which takes about 13 seconds for 400,000 messages.
 
@@ -166,7 +172,7 @@ When a bot moved to another host, its Tailscale device stayed behind. The new ho
 
 [1326080] — If the backend can't start, the app says so in one dialog and closes.
 
-[07909fa] — Bots start and stop at the same time instead of one after another.
+[07909fa] — In the desktop app, the first bot starts while the rest of the backend is still loading, and on quit the bots sign out while the console shuts down instead of after it.
 
 [07909fa] — A bot that crashes after running for at least five minutes restarts right away. One that crashes sooner still waits, a little longer each time.
 
@@ -186,7 +192,7 @@ When a bot moved to another host, its Tailscale device stayed behind. The new ho
 
 [465a2b4] — The server image includes compiled Python, shortening startup on a small server.
 
-[c5e1999] — A server update ends as soon as the new version responds, instead of waiting for Docker's next health check.
+[c5e1999] — A server update ends about 5 seconds after the new version first responds, instead of waiting for Docker's next health check.
 
 [d3c4cfd] — Checking and updating a server takes fewer SSH commands.
 
@@ -206,9 +212,9 @@ When a bot moved to another host, its Tailscale device stayed behind. The new ho
 
 [77e705f] — Troubleshooting lists numbered checks for each problem, starting with the most likely cause.
 
-[77e705f] — Privacy & data now covers memory replays: what they store, that making one sends indexed messages to Google Gemini, that `/forget-me` takes a member out of them, and that Clear memory deletes them.
+[77e705f] — Privacy & data now covers memory replays: what they store, that making one sends indexed messages to Google Gemini, and that `/forget-me` takes a member out of them.
 
-[f1d7c46] — Moving a bot takes its Tailscale device along with its data, so its console address and Discord redirect URL stay the same.
+[f1d7c46] — Moving a bot takes its Tailscale device along with its data, so its console address and Discord redirect URL stay the same. After a move to this computer, the address works again once remote access is turned on.
 
 [f1d7c46] — After a bot moves off this computer, the desktop app stops publishing its console from here.
 
@@ -228,7 +234,7 @@ When a bot moved to another host, its Tailscale device stayed behind. The new ho
 
 [9e328c5] — Olisar's earlier replies reach the model with a break between their messages, and members' lines with a line break between them.
 
-[5bab206] — A reply with an emoji run straight into a word is sent as two messages, split at the emoji.
+[5bab206] — A reply with a reaction face like 💀 run straight into the next word is sent as two messages, split after the face.
 
 [7aa31c8] — A welcome message no longer prints a new member's username inside mention brackets, as in "welcome to rni <@xachilles1x>". Text an extension gets from the model shows a mention the model made up from a name as the plain name.
 
@@ -256,7 +262,7 @@ When a bot moved to another host, its Tailscale device stayed behind. The new ho
 
 [77e906d] — Clearing the index, re-indexing, or turning a channel's indexing off while its history is being read is no longer undone by the page in progress.
 
-[ef37123] — Deleting a message while its batch of 50 is being indexed by meaning no longer makes the whole batch fail and get paid for again.
+[ef37123] — Deleting a message while its batch is being indexed by meaning no longer makes the whole batch fail and get paid for again.
 
 [f3e3071] — A message posted just as another is deleted no longer ends up filed under the deleted one's meaning.
 
@@ -295,6 +301,120 @@ When a bot moved to another host, its Tailscale device stayed behind. The new ho
 [e1b7ee3] — The line `/privacy` adds about the member portal has a label on the Command replies page instead of `privacy_portal`.
 
 [933cdb4] — Olisar no longer treats every channel and member as already on cooldown for joining conversations and reacting when it starts soon after the machine boots.
+
+[a3238cb] — Opening the extension editor in a console left open during an update offers a reload, instead of saying "Loading editor…" for good.
+
+[93f2a6f] — A message with square brackets around a link, such as a Markdown link titled with a bare domain, no longer goes unanswered.
+
+[baf3105] — A request Google never answers no longer stops unprompted replies, image descriptions, or memory and knowledge indexing until a restart.
+
+[cb20a3b] — A wrong API key or an image Google can't read no longer changes how much a model thinks until the next restart.
+
+[4d76b70] — A model that's rate limited or retired is no longer asked again early because of a brief server error.
+
+[99ec2f6] — A reminder that comes due while the bot can't reach Discord is sent once it's back online, instead of being lost.
+
+[d3ef826] — Reminders are no longer sent again and again while the database is busy, or a second time after a restart or `/forget-me` partway through sending several.
+
+[528ae62] — A reminder set with a time in another time zone goes out at that time, instead of hours early or late.
+
+[dc054ee] — Olisar no longer posts its "my mind just went blank" or rate limit message when joining a conversation nobody asked it into.
+
+[de1b977] — When Olisar joins a conversation with a reply that was slow to write, it no longer shows "typing…" for the full time again before sending.
+
+[3e6da06] — Olisar remembers the part of a reply that was sent when the rest fails, and keeps it in order with messages members post in between.
+
+[5b6cfe4] — An emoji inside a channel name, a link, a spoiler or bold text doesn't split the message there.
+
+[6da7742] — A reply over Discord's 2,000-character limit arrives in the order it was written.
+
+[6da7742] — A code block split across messages stays a code block in each.
+
+[85a2fea] — A member can't make Olisar think someone else said something by putting their name on a new line of a message.
+
+[48f4223] — Long replies that Olisar finishes in a second step no longer run two words or list items together.
+
+[84c2058] — Code in a long reply that Olisar finishes in a second step keeps its full indentation where the two parts meet.
+
+[098535d] — Removing a knowledge source while it's being read and adding another no longer gives the new one the old site's passages or error.
+
+[e938613] — Reading a site again no longer deletes what Olisar learned from a page that times out or is briefly unavailable, or from the pages it links to.
+
+[5963f09] — A site's home page is no longer read and stored twice when its address is added without the final slash.
+
+[5963f09] — A capital letter or a port in a site's address no longer stops the crawl after one page.
+
+[5e3215b] — A site whose address redirects, such as from example.com to www.example.com or from /docs to /docs/, is crawled in full instead of coming back as one page.
+
+[c5eadd7] — A source being read when Olisar stops is read again when it starts, instead of showing "Reading" for good. One cut off twice in a row is marked as failed.
+
+[906add2] — Asking Olisar to add a web address that isn't valid gets an answer that says so, instead of a failed tool.
+
+[80e2c4b] — Searching the server no longer turns up what members post after they turn off "Let anyone search my messages", or messages from channels set to not indexed.
+
+[d9766fa] — What those members post in reference and feed channels stays out of searches too. Olisar can still read those channels when it replies.
+
+[c7bde4b] — What Olisar learns about a term in a private channel no longer ends up in the glossary entry everyone's replies use. Entries that already mix the two have to be deleted by an admin.
+
+[7bd1617] — Pinning or editing a message with an image no longer erases Olisar's description of the image.
+
+[c1ac286] — Olisar finds an edited message by what it says now, not by what it said before the edit.
+
+[d3ef047] — Pinning or editing a message with a sticker no longer drops the sticker from what Olisar remembers.
+
+[9be99ed] — Old threads and forum posts are no longer left out of search for good when Discord can't be reached while Olisar reads a server's history.
+
+[9ba267a] — Images from before Olisar joined wait to be described when Gemini is out of quota or down, instead of being skipped for good.
+
+[afc7702] — New threads and forum posts in a channel set to not indexed stay out of search, and ones indexed earlier are removed.
+
+[aaa4153] — `/olisar reindex` skips channels set to not indexed, and their threads, like the console's Re-index all.
+
+[fc398c3] — Indexing a server's history carries on after the database was locked, instead of stopping until a restart.
+
+[4637f8f] — The same goes for a database locked just as Olisar reaches a channel it isn't allowed to read.
+
+[3bdedba] — A member who runs `/forget-me` while a memory replay is being made is left out of the finished replay.
+
+[a6166e1] — An extension command that saves something and then waits on a form, a button, a web request or the model no longer makes every other write fail with "database is locked" until it finishes.
+
+[6c5d0d1] — An impression being written when a member runs `/forget-me` is no longer saved afterwards.
+
+[1429089] — `/forget-me` and Clear memory can no longer delete a message stored at the same moment that happened to be given a just-deleted message's place.
+
+[975e0e5] — A bot that starts before its network is up, or while Discord is down, keeps trying until it connects instead of staying offline until someone starts it by hand.
+
+[3ea3fc3] — A bot whose first connection Discord drops straight away tries again too.
+
+[f8a25b8] — The console then says that Discord closed the connection, instead of "None".
+
+[9e3343c] — Remote access that can't come up at startup is tried again every few minutes, so a server's console gets its public address without a restart.
+
+[edfafc2] — Olisar knows the members of a server it joins while running, or one that was down when it started, and no longer forgets their roles when a server is down at startup.
+
+[3300872] — A server waiting for the operator's approval no longer has its member list stored.
+
+[5eb2e34] — A server Olisar joins while it's starting no longer goes missing from the server switcher.
+
+[2f6d39f] — Resetting the bot's token in Discord while it's running shows "Discord rejected the bot token" instead of a connection code.
+
+[ecd22b6] — A bot that was reset or moved no longer takes over another bot's folder on a different server because it has the name its own used to have.
+
+[5fd795f] — Moving a bot off a server while Olisar is updating that server no longer copies its data partway through or leaves the bot running in both places. The move asks you to try again in a few minutes.
+
+[4693afa] — If the app quits or loses its connection while a bot's data is on its way to a server, the bot stays on this computer until its data has arrived, instead of the app pointing at an empty bot.
+
+[b39dc6b] — Pressing Reconnect just before a move begins no longer starts the bot on this computer during the move.
+
+[db80650] — A Linux server's funnel log shows only the funnel's lines instead of the bot's whole log.
+
+[45306e6] — A bot that restarts partway through an upgrade no longer overwrites the database copy it made before the upgrade.
+
+[7a77a79] — Setting up a server whose Docker came without a `docker` group, as Ubuntu's snap does, no longer fails.
+
+[8a991e8] — On a Windows server, a bot that exits is always started again, even when Windows gives its process id to another program.
+
+[1229b64] — If a Mac or Windows server loses power or the update is killed while a new release is starting, the next launch of the app finishes the update, and goes back to the previous release if the new one doesn't start.
 
 ## [2.1] — 2026-11-11
 

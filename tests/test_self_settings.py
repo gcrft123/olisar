@@ -560,6 +560,13 @@ class KnowledgeActions(_Db):
                 self.assertIn("Not added: pages has to be a", out)
         self.assertIsNone(await self.source(1))
 
+    async def test_an_address_that_makes_no_sense_is_refused_with_a_reason(self):
+        for action in ("kb_add_page", "kb_add_site"):
+            with self.subTest(action=action):
+                out = await self.action(action, target="https://[bad")
+                self.assertIn("Not added: it isn't a valid address", out)
+        self.assertIsNone(await self.source(1))
+
     async def test_a_whole_number_written_as_a_decimal_is_fine(self):
         await self.action("kb_add_site", target="https://a.b", depth="2.0", pages="40")
         self.assertEqual((await self.source(1)).crawl_depth, 2)

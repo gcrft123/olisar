@@ -24,7 +24,13 @@ function Start-Bot($dir) {
   $process = Start-Process -FilePath $exe -ArgumentList "--server-run `"$dir`"" -WorkingDirectory $base `
     -WindowStyle Hidden -RedirectStandardOutput "$dir\logs\console.log" `
     -RedirectStandardError "$dir\logs\console-error.log" -PassThru
+  $before = $bots[$dir]
   $bots[$dir] = @{ process = $process; began = $clock.Elapsed.TotalSeconds }
+  # Start-Process kept no handle to it, and without one HasExited asks Windows about the process
+  # id, which another process may have been given by the time the bot has exited. Reading Handle
+  # opens one and keeps it, and Windows doesn't give the id out again while it's open.
+  $null = $process.Handle
+  if ($before) { $before.process.Dispose() }
 }
 
 while ($true) {

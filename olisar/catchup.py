@@ -14,9 +14,9 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from olisar.config import settings
-from olisar.context import name_map, persona_name, speaker_name
+from olisar.context import hang, name_map, persona_name, speaker_name
 from olisar.db.models import ChannelSummary, Message
-from olisar.gemini.client import get_gemini
+from olisar.gemini.client import QUICK_TIMEOUT, get_gemini
 from olisar.gemini.rate_limiter import BudgetSpent, RateLimitExceeded
 
 log = logging.getLogger("olisar.catchup")
@@ -98,7 +98,7 @@ async def generate_catchup(
     if msgs:
         lines.append("\nRecent messages:")
         for m in msgs:
-            lines.append(f"{speaker_name(m, names, own=own)}: {m.content}")
+            lines.append(f"{speaker_name(m, names, own=own)}: {hang(m.content)}")
 
     try:
         result = await get_gemini().generate(
@@ -108,6 +108,7 @@ async def generate_catchup(
             temperature=0.3,
             max_output_tokens=600,
             source="catchup",
+            timeout=QUICK_TIMEOUT,
         )
     except BudgetSpent:
         return "I've hit this month's spending limit, so catch-ups are off until the 1st."

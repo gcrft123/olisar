@@ -30,6 +30,9 @@ def _icon_url(guild: discord.Guild) -> str:
 class Guilds(commands.Cog):
     def __init__(self, bot: commands.Bot) -> None:
         self.bot = bot
+        # Servers that were down when last seen. Discord names one it can't send yet by its id
+        # alone, so there's nothing to record until it's back.
+        self._down: set[int] = set()
 
     async def _provision(self, guild: discord.Guild) -> bool:
         """Record the server and seed its defaults. Returns whether it's approved: a server
@@ -56,13 +59,23 @@ class Guilds(commands.Cog):
             log.warning("added to server %s (%s), which waits for the operator's approval", guild.id, guild.name)
         return approved
 
+    async def _arrived(self, guild: discord.Guild) -> None:
+        """Record a server that came in on its own, rather than with the rest at on_ready, and
+        do for it what follows from there. One waiting for approval has that done when it's
+        approved."""
+        if await self._provision(guild):
+            self.bot.dispatch("guild_provisioned", guild)
+            await self.bot.command_sync.sync([guild])
+
     @commands.Cog.listener()
     async def on_ready(self) -> None:
         """Also fires on a reconnect that starts a new session, and a server the bot was added
         to in between arrives here rather than in on_guild_join."""
-        present = {g.id for g in self.bot.guilds}
         approved = []
         for guild in self.bot.guilds:
+            if guild.unavailable:
+                self._down.add(guild.id)
+                continue
             try:
                 if await self._provision(guild):
                     approved.append(guild)
@@ -70,7 +83,10 @@ class Guilds(commands.Cog):
                 log.exception("couldn't provision guild %s", guild.id)
         # Mark guilds the bot is no longer in as inactive, so they drop off the switcher.
         async with session_scope() as session:
-            for row in (await session.scalars(select(Guild))).all():
+            rows = (await session.scalars(select(Guild))).all()
+            # Read after the last wait: a server can be joined or left during any of them.
+            present = {g.id for g in self.bot.guilds}
+            for row in rows:
                 row.active = row.id in present
         log.info("provisioned %d guild(s)", len(present))
         self.bot.dispatch("provisioned")  # the members cog writes to the rows just made
@@ -79,9 +95,20 @@ class Guilds(commands.Cog):
 
     @commands.Cog.listener()
     async def on_guild_join(self, guild: discord.Guild) -> None:
-        if await self._provision(guild):
-            await self.bot.command_sync.sync([guild])
+        await self._arrived(guild)
         log.info("added to guild %s (%s)", guild.id, guild.name)
+
+    @commands.Cog.listener()
+    async def on_guild_unavailable(self, guild: discord.Guild) -> None:
+        self._down.add(guild.id)
+
+    @commands.Cog.listener()
+    async def on_guild_available(self, guild: discord.Guild) -> None:
+        # Fires for every server as the bot starts, too: on_ready takes care of those.
+        if guild.id in self._down:
+            self._down.discard(guild.id)
+            await self._arrived(guild)
+            log.info("guild %s (%s) is back", guild.id, guild.name)
 
     @commands.Cog.listener()
     async def on_guild_remove(self, guild: discord.Guild) -> None:
@@ -93,9 +120,11 @@ class Guilds(commands.Cog):
         log.info("removed from guild %s", guild.id)
 
     async def approved(self, guild_id: int) -> None:
-        """The operator approved a server: its slash commands go up now."""
+        """The operator approved a server: its members are stored and its slash commands go up
+        now."""
         guild = self.bot.get_guild(guild_id)
         if guild is not None:
+            self.bot.dispatch("guild_provisioned", guild)
             await self.bot.command_sync.sync([guild])
 
 

@@ -23,6 +23,7 @@ import plistlib
 import re
 import shutil
 import signal
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -49,7 +50,7 @@ PASSWORD = owned.PASSWORD
 ENV = "DISCORD_TOKEN=t0k3n\nDISCORD_CLIENT_ID=111\nTAILSCALE_AUTH=tskey-auth-x\nOLISAR_FUNNEL_HOSTNAME=olisar\n"
 
 # Stands in for olisar-backend: the real server tool, around a backend that starts at once.
-# ``mode`` in the release decides how that behaves.
+# ``mode`` in the release decides how that behaves: ``slow`` isn't up until ``go`` is there.
 FAKE_BACKEND = r"""
 import asyncio, json, os, sys, types
 from pathlib import Path
@@ -64,6 +65,8 @@ server.SHUTDOWN_DEADLINE, server._exit_now = 20, lambda: os._exit(0)
 async def run(host, port, *, sock, stop):
     if mode == "broken":
         sys.exit("it broke")
+    while mode == "slow" and not (bundle / "go").exists() and not stop.is_set():
+        await asyncio.sleep(0.05)
     seen = {k: os.environ.get(k) for k in ("DISCORD_TOKEN", "OLISAR_DATA_DIR", "OLISAR_HEADLESS", "OLISAR_FUNNEL", "DATABASE_PATH")}
     data = Path(os.environ["OLISAR_DATA_DIR"])
     data.mkdir(exist_ok=True)
@@ -172,6 +175,26 @@ class ServerToolTests(unittest.TestCase):
         out = subprocess.run([str(exe), "--server-tool", args[0], str(bot.dir), *args[1:]], capture_output=True, text=True, timeout=60)
         self.assertTrue(out.stdout.startswith(server_tool.MARK), out)
         return json.loads(out.stdout.removeprefix(server_tool.MARK))
+
+    def updating(self, tag: str, mode: str) -> subprocess.Popen:
+        """An update to a new release ``tag`` by a tool of its own, as the app starts one, once
+        it has moved the bot and is waiting for it."""
+        make_release(self.bot.dir / "app" / tag, mode)
+        exe = self.bot.dir / "app" / tag / "backend" / "olisar-backend"
+        tool = subprocess.Popen(
+            [str(exe), "--server-tool", "apply", str(self.bot.dir), "--tag", tag],
+            start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        self.addCleanup(self.cut_off, tool)
+        self.assertTrue(wait_for(lambda: self.bot.config()["tag"] == tag))
+        return tool
+
+    @staticmethod
+    def cut_off(tool: subprocess.Popen) -> None:
+        """Ended where it stands, as the computer losing power ends it."""
+        with contextlib.suppress(OSError):
+            os.killpg(tool.pid, signal.SIGKILL)
+        tool.wait()
 
     def test_a_first_deploy_then_stop_start_and_restart(self) -> None:
         got = self.bot.apply("v1", start=True)
@@ -286,6 +309,78 @@ class ServerToolTests(unittest.TestCase):
                 self.assertFalse(self.bot.running())
                 self.bot.save(tag="v1", previous="")
 
+    def test_an_update_that_was_cut_off_is_finished_by_the_next(self) -> None:
+        """Nothing was left to go back from a release that didn't start: the server said it was
+        on that release already, so no later update did anything."""
+        self.bot.apply("v1", start=True)
+        (self.bot.data / "updating.json").write_text("{}")
+        self.cut_off(self.updating("v2", "broken"))
+        self.assertEqual(self.bot.status()["applying"], "v2")
+        got = self.bot.apply("v2")
+        self.assertEqual((got["ok"], got["status"], got["rolled_back"]), (False, "rolled-back", True), got)
+        self.assertIn("it broke", got["log"])
+        status = self.bot.status()
+        self.assertEqual((self.bot.config()["tag"], status["version"], status["health"], status["applying"]), ("v1", "v1", "healthy", ""))
+        self.assertFalse((self.bot.data / "updating.json").exists())
+        # The release is left whole, as it is after an update that went back by itself (its
+        # tool ran from it), and can be tried again.
+        (self.bot.dir / "app" / "v2" / "mode").write_text("fine")
+        self.assertEqual(self.bot.apply("v2")["status"], "updated")
+
+    def test_only_one_update_waits_at_a_time(self) -> None:
+        """A second one would start the bot again, and the first would take that for a release
+        that doesn't start. A bot that's coming up isn't started again to finish an update either."""
+        self.bot.apply("v1", start=True)
+        tool = self.updating("v2", "slow")
+        self.assertTrue(wait_for(lambda: self.bot.running() and self.bot.run_info()["tag"] == "v2"))
+        run = self.bot.run_info()
+        self.assertEqual(self.bot.status()["applying"], "", "it's still being finished")
+        for start in (False, True):
+            self.assertEqual(self.bot.apply("v2", start=start), {"ok": False, "error": server_tool.BUSY})
+        self.cut_off(tool)
+        self.assertEqual(self.bot.status()["applying"], "v2")
+        with concurrent.futures.ThreadPoolExecutor() as pool:
+            finishing = pool.submit(self.bot.apply, "v2")
+            time.sleep(2)
+            self.assertFalse(finishing.done())
+            self.assertEqual(Install(self.bot.dir).apply("v2"), {"ok": False, "error": server_tool.BUSY})
+            (self.bot.dir / "app" / "v2" / "go").touch()
+            got = finishing.result(30)
+        self.assertEqual((got["ok"], got["status"], got["updated"]), (True, "updated", True), got)
+        self.assertEqual(self.bot.run_info(), run)
+        self.assertEqual(self.bot.status()["applying"], "")
+        self.assertEqual({p.name for p in (self.bot.dir / "app").iterdir()}, {"v1", "v2"})
+
+    def test_a_release_that_started_is_never_taken_back(self) -> None:
+        """The bot says so itself once it's healthy, with nobody left waiting for it. Whatever
+        stops it later is not the update's doing, and the release before may be weeks old."""
+        self.bot.apply("v1", start=True)
+        self.cut_off(self.updating("v2", "fine"))
+        self.assertTrue(wait_for(lambda: self.bot.status()["health"] == "healthy"))
+        self.assertTrue(wait_for(lambda: not (self.bot.dir / "applying.json").exists()))
+        run = self.bot.run_info()
+        self.assertEqual((self.bot.status()["applying"], self.bot.apply("v2")["status"]), ("", "up-to-date"))
+        self.assertEqual(self.bot.run_info(), run)
+        (self.bot.dir / "app" / "v2" / "mode").write_text("broken")
+        os.kill(run["pid"], signal.SIGKILL)
+        got = self.bot.apply("v2", start=True)
+        self.assertEqual((got["status"], got["rolled_back"], self.bot.config()["tag"]), ("unhealthy", False, "v2"), got)
+        self.assertEqual((self.bot.apply("v2")["status"], self.bot.config()["tag"]), ("up-to-date", "v2"))
+
+    def test_a_cut_off_update_leaves_a_stopped_bot_and_a_dead_service_alone(self) -> None:
+        self.bot.apply("v1", start=True)
+        self.cut_off(self.updating("v2", "broken"))
+        self.assertTrue(wait_for(lambda: self.bot.run_info()["tag"] == "v2"))
+        self.end()  # with the service down nothing starts, so nothing more is learned about v2
+        got = self.bot.apply("v2")
+        self.assertEqual((got["ok"], got["reason"], self.bot.config()["tag"]), (False, server_tool.SERVICE_DOWN, "v2"), got)
+        self.assertEqual(self.bot.status()["applying"], "v2")
+        self.supervise()
+        self.bot.stop()
+        got = self.bot.apply("v2")
+        self.assertEqual((got["status"], self.bot.config()["tag"], self.bot.status()["applying"]), ("stopped", "v2", ""), got)
+        self.assertFalse(self.bot.running())
+
     def test_a_first_release_that_wont_start_has_nothing_to_go_back_to(self) -> None:
         make_release(self.bot.dir / "app" / "v2", "broken")
         got = self.bot.apply("v2", start=True)
@@ -299,7 +394,8 @@ class ServerToolTests(unittest.TestCase):
         self.assertEqual((got["ok"], got["status"], got["updated"]), (True, "staged", True), got)
         self.assertFalse(self.bot.running())
         self.assertTrue(self.bot.power("up")["ok"])
-        self.assertEqual(self.bot.run_info()["tag"], "v2")
+        # It counts as running just before it writes what it's running.
+        self.assertTrue(wait_for(lambda: self.bot.run_info()["tag"] == "v2"), self.bot.run_info())
 
     def test_without_the_supervisor_it_says_so(self) -> None:
         self.bot.apply("v1", start=True)
@@ -321,8 +417,6 @@ class ServerToolTests(unittest.TestCase):
         self.assertFalse(self.bot.running())
 
     def test_two_bots_side_by_side_and_a_port_someone_took(self) -> None:
-        import socket
-
         other = self.install("olisar-kim", v1="fine")
         (self.home / "olisar-notes").mkdir()  # not one: it has no server.json
         with socket.socket() as taken:
@@ -373,14 +467,18 @@ class RealBackendTests(unittest.TestCase):
             bot = Install(Path(tmp) / "olisar")
             bot.dir.mkdir()
             (bot.dir / ".env").write_text("DISCORD_CLIENT_ID=1\n")
-            bot.save(tag="v1")
+            with socket.socket() as free:  # not the usual one, which other tests' bots take too
+                free.bind(("127.0.0.1", 0))
+                bot.save(tag="v1", port=free.getsockname()[1])
             env = {k: v for k, v in os.environ.items() if not k.startswith(("OLISAR_", "DISCORD_", "TAILSCALE_"))}
             proc = subprocess.Popen(
                 [sys.executable, "-m", "olisar.runtime", "--server-run", str(bot.dir)], cwd=REPO, env=env,
                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             )
             try:
-                self.assertTrue(wait_for(lambda: bot.running() and bot.answers(), 90), bot.status()["logs"])
+                # It publishes its state just after it starts to answer.
+                up = wait_for(lambda: bot.running() and bot.answers() and bot.status()["published"], 90)
+                self.assertTrue(up, bot.status()["logs"])
                 got = bot.status()
                 self.assertEqual((got["health"], got["published"]["headless"]), ("healthy", True))
                 self.assertIn("listening on http://127.0.0.1:", got["logs"])
@@ -666,6 +764,33 @@ class MacTests(_AppTests):
         self.assertEqual((got["ok"], got["platform"], got["app_dir"]), (True, "macos", "olisar"), got)
         self.assertNotIn("sudo", "\n".join(self.commands[-20:]))
 
+    async def test_an_update_that_was_cut_off_is_finished_at_the_next_launch(self) -> None:
+        self.assertTrue((await self.deploy(PASSWORD))["ok"])
+        bot = Install(self.home / "olisar")
+        make_release(bot.dir / "app" / "v10.0", "broken")
+        tool = subprocess.Popen(
+            [str(bot.dir / "app" / "v10.0" / "backend" / "olisar-backend"), "--server-tool", "apply", str(bot.dir), "--tag", "v10.0"],
+            start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        self.addCleanup(tool.wait)
+        self.assertTrue(await asyncio.to_thread(wait_for, lambda: bot.config()["tag"] == "v10.0"))
+        os.killpg(tool.pid, signal.SIGKILL)  # the Mac lost power while the update waited for the bot
+        # Once the new release has run, the server says it's on it, and nothing else asks for an update.
+        self.assertTrue(await asyncio.to_thread(wait_for, lambda: bot.run_info().get("tag") == "v10.0", 30))
+        self.release = "v10.0"
+        scripts = mock.patch.object(native.MACOS, "tool_script", wraps=native.MACOS.tool_script)
+        with mock.patch.object(remote, "current_version", lambda: "10.0"), scripts as script:
+            self.assertEqual((await remote.status())["applying"], "v10.0")
+            got = await remote.autoupdate()
+            self.assertEqual(
+                (got["reason"], got["status"], got["rolled_back"], got["version"], got["health"]),
+                ("unfinished", "rolled-back", True, "v9.9", "healthy"), got,
+            )
+            # By the release before: the new one may not be able to run even this much.
+            self.assertIn(mock.call("olisar", "v9.9", ["apply", "--tag", "v10.0"]), script.call_args_list)
+            self.assertEqual((await remote.status())["applying"], "")
+            self.assertEqual(await remote.autoupdate(), {"skipped": "up-to-date", "version": "v9.9"})
+
     async def test_a_deploy_that_fails_says_so_in_a_sentence(self) -> None:
         self.authorize()
         self.release = "v0.1"
@@ -735,6 +860,20 @@ class AssessTests(unittest.TestCase):
 def decoded(command: str) -> str:
     """The script in a ``powershell … -EncodedCommand`` line."""
     return base64.b64decode(command.rsplit(" ", 1)[1]).decode("utf-16-le")
+
+
+class WindowsSupervisorTests(unittest.TestCase):
+    """Nothing here runs PowerShell, so the script is only read."""
+
+    def test_it_holds_on_to_the_process_it_started(self) -> None:
+        """``Start-Process`` with its output sent to files returns a process it has no handle
+        to. ``HasExited`` then asks Windows about the process id, and when another process has
+        been given that id since, the bot that exited looks alive and is never started again."""
+        script = (SUPERVISOR.parent / "supervise.ps1").read_text()
+        started = script.split("-PassThru", 1)[1].split("\nwhile ", 1)[0]
+        self.assertIn("$process.Handle", started)
+        self.assertIn(".process.Dispose()", started)  # or every restart leaves a handle open
+        self.assertTrue(script.isascii())
 
 
 class WindowsTests(_AppTests):

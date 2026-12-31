@@ -12,7 +12,19 @@ from collections.abc import Iterable
 from datetime import datetime, timezone
 from typing import NamedTuple
 
-from sqlalchemy import DateTime, Select, and_, bindparam, delete, func, or_, select, text, update
+from sqlalchemy import (
+    ColumnElement,
+    DateTime,
+    Select,
+    and_,
+    bindparam,
+    delete,
+    func,
+    or_,
+    select,
+    text,
+    update,
+)
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -42,6 +54,45 @@ def _paused(pause_until) -> bool:
     if pause_until.tzinfo is None:
         pause_until = pause_until.replace(tzinfo=timezone.utc)
     return pause_until > utcnow()
+
+
+async def roster_threads(
+    session: AsyncSession,
+    guild_id: int,
+    parent_id: int,
+    parent_name: str,
+    threads: Iterable[tuple[int, str]],
+) -> int:
+    """Record a channel's threads, given as ``(id, name)``, so they follow its indexing setting
+    and go when its index is deleted. Threads already recorded keep their progress. A new
+    one's history is still to be read only if the channel's is. Returns how many were new."""
+    names = dict(threads)
+    known = await session.scalars(
+        select(GuildChannelInfo.channel_id).where(GuildChannelInfo.channel_id.in_(list(names)))
+    )
+    for thread_id in known:
+        del names[thread_id]
+    if not names:
+        return 0
+    parent = await session.get(GuildChannelInfo, parent_id)
+    done = parent is not None and (parent.backfill_done or not parent.index_enabled)
+    # A message in a thread and the backfill can both be recording it.
+    await session.execute(
+        insert(GuildChannelInfo).on_conflict_do_nothing(),
+        [
+            {
+                "channel_id": thread_id,
+                "guild_id": guild_id,
+                "name": name,
+                "category": parent_name,
+                "kind": "thread",
+                "parent_id": parent_id,
+                "backfill_done": done,
+            }
+            for thread_id, name in names.items()
+        ],
+    )
+    return len(names)
 
 
 def _channel_and_threads(guild_id: int, channel_id: int):
@@ -90,19 +141,30 @@ async def clear_search_index(session: AsyncSession, guild_id: int) -> int:
     return await purge_search_rows(session, SearchMessage.guild_id == guild_id)
 
 
+def in_search_index(guild_id: int) -> tuple[ColumnElement[bool], ...]:
+    """What a GuildChannelInfo row has to match to be in the server's index: neither it nor the
+    channel it's a thread of is set to "not indexed"."""
+    off = select(GuildChannelInfo.channel_id).where(
+        GuildChannelInfo.guild_id == guild_id,
+        GuildChannelInfo.kind != "thread",
+        GuildChannelInfo.index_enabled.is_(False),
+    )
+    return (
+        GuildChannelInfo.index_enabled.is_(True),
+        or_(GuildChannelInfo.parent_id.is_(None), GuildChannelInfo.parent_id.not_in(off)),
+    )
+
+
 async def rearm_search_index(session: AsyncSession, guild_id: int) -> int:
     """Re-walk every indexed channel's history into the search index (the console's
     **Re-index all**). Rows update in place, keyed by message id, so this is safe to run
     anytime. Returns how many channels were queued. Commits ``session``, like
     delete_channel_index."""
-    # Only channels that are actually in the index. Ones set to "not indexed" stay halted
-    # (re-enabling one re-arms it via reindex_channel).
+    # Only channels that are actually in the index. Ones set to "not indexed" stay halted, as
+    # do their threads (re-enabling one re-arms it via reindex_channel).
     result = await session.execute(
         update(GuildChannelInfo)
-        .where(
-            GuildChannelInfo.guild_id == guild_id,
-            GuildChannelInfo.index_enabled.is_(True),
-        )
+        .where(GuildChannelInfo.guild_id == guild_id, *in_search_index(guild_id))
         .values(backfill_done=False, last_indexed_message_id=None)
     )
     # DMs are their own category: clearing their rows makes the DM backfill pass rebuild

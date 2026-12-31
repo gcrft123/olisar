@@ -17,16 +17,20 @@ import asyncio
 import hashlib
 import os
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import httpx
-from sqlalchemy import func, select, text
+from sqlalchemy import delete, func, select, text
+from sqlalchemy.exc import OperationalError
 
+from bot.cogs import memory_worker
 from olisar import netguard
 from olisar.db import engine
 from olisar.db.engine import session_scope
@@ -126,6 +130,28 @@ class WhichPages(_Site):
         self.assertEqual([p.title for p in await self.crawl(max_depth=1)], ["home", "a"])
         self.assertEqual([p.title for p in await self.crawl(max_depth=2)], ["home", "a", "b"])
 
+    async def test_the_home_page_is_read_once_however_its_address_is_written(self):
+        self.pages = {"/": _html("home", ["/", SITE, "/a"]), "/a": _html("a", ["/"])}
+        for start in (SITE, f"{SITE}/", f"{SITE}/#news", f"{SITE}#news"):
+            with self.subTest(start=start):
+                self.requests.clear()
+                pages = await crawler.crawl(start, max_depth=2, public_only=True)
+                self.assertEqual([p.title for p in pages], ["home", "a"])
+                self.assertEqual(self.asked(), ["/", "/a"])
+
+    async def test_a_host_is_the_same_in_any_case_and_with_its_usual_port(self):
+        self.pages = {"/": _html("home", [f"{SITE}/a", "http://PUBLIC.test:80/b"])}
+        self.pages |= {f"/{n}": _html(n) for n in "ab"}
+        for start in ("http://Public.test/", "http://public.test:80/", f"{SITE}/"):
+            with self.subTest(start=start):
+                pages = await crawler.crawl(start, public_only=True)
+                self.assertEqual([p.title for p in pages], ["home", "a", "b"])
+
+    async def test_an_address_that_makes_no_sense_is_refused_by_name(self):
+        for start in ("https://[bad", "https://"):
+            with self.subTest(start=start), self.assertRaisesRegex(ValueError, "invalid URL"):
+                await crawler.crawl(start, public_only=True)
+
     async def test_links_remembered_from_a_deeper_crawl_are_not_followed_past_the_depth(self):
         self.pages = {"/": _html("home", ["/a"]), "/a": _html("a", ["/b"]), "/b": _html("b")}
         for self.etags in (True, False):
@@ -175,6 +201,86 @@ class WhichPages(_Site):
                 page, found = crawler._parse(html, "http://a.test/", "a.test", links=True)
                 self.assertIsNone(page)
                 self.assertEqual(found, [f"http://a.test{link}" for link in links])
+
+
+class Redirects(_Site):
+    """``moved`` maps a host to the one every address of it redirects to."""
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.moved: dict[str, str] = {}
+        self.host_robots: dict[str, str] = {}
+
+    def answer(self, request: httpx.Request) -> httpx.Response:
+        host, path = request.url.host, request.url.path
+        if host in self.moved:
+            return httpx.Response(301, headers={"location": f"{self.moved[host]}{path}"})
+        if path == "/robots.txt" and host in self.host_robots:
+            return httpx.Response(200, text=self.host_robots[host])
+        return super().answer(request)
+
+    def fetched(self) -> list[str]:
+        """The pages that were answered with, not redirected."""
+        return [
+            str(r.url) for r, status in zip(self.requests, self.statuses, strict=True)
+            if status == 200 and r.url.path != "/robots.txt"
+        ]
+
+    async def test_a_site_that_moves_to_www_is_crawled_there_and_back(self):
+        www = "http://www.public.test"
+        for start, home in ((SITE, www), (www, SITE)):
+            with self.subTest(start=start):
+                self.requests.clear()
+                self.statuses.clear()
+                self.moved = {httpx.URL(start).host: home}
+                self.pages = {"/": _html("home", [f"{home}/", f"{home}/a", "/b"])}
+                self.pages |= {f"/{n}": _html(n) for n in "ab"}
+                pages = await crawler.crawl(f"{start}/", public_only=True)
+                self.assertEqual([p.title for p in pages], ["home", "a", "b"])
+                self.assertEqual(self.fetched(), [f"{home}/", f"{home}/a", f"{home}/b"])
+                self.assertEqual(pages[0].url, f"{start}/")  # or a re-read wouldn't know it
+
+    async def test_the_robots_txt_of_the_host_it_moves_to_is_honored(self):
+        self.answers["/"] = lambda r: httpx.Response(
+            301, headers={"location": "http://www.public.test/"}
+        ) if r.url.host == "public.test" else httpx.Response(
+            200, headers={"content-type": "text/html"},
+            text=_html("home", ["/a", "/private", "/b"]),
+        )
+        self.pages = {f"/{n}": _html(n) for n in ("a", "private", "b")}
+        self.host_robots["www.public.test"] = "User-agent: *\nDisallow: /private\nCrawl-delay: 1\n"
+        started = asyncio.get_running_loop().time()
+        self.assertEqual([p.title for p in await self.crawl()], ["home", "a", "b"])
+        self.assertGreaterEqual(asyncio.get_running_loop().time() - started, 1.9)
+        self.host_robots["www.public.test"] = "User-agent: *\nDisallow: /\n"
+        self.assertEqual(await self.crawl(), [])
+
+    async def test_relative_links_start_from_where_a_page_was_found(self):
+        self.answers["/docs"] = lambda r: httpx.Response(301, headers={"location": "/docs/"})
+        self.pages = {"/docs/": _html("docs", ["a", "sub"]), "/docs/a": _html("a")}
+        self.answers["/docs/sub"] = lambda r: httpx.Response(302, headers={"location": "sub/"})
+        self.pages |= {"/docs/sub/": _html("sub", ["b"]), "/docs/sub/b": _html("b")}
+        pages = await crawler.crawl(f"{SITE}/docs", max_depth=2, public_only=True)
+        self.assertEqual([p.title for p in pages], ["docs", "a", "sub", "b"])
+
+    async def test_a_page_found_at_two_addresses_counts_once(self):
+        self.answers["/docs"] = lambda r: httpx.Response(301, headers={"location": "/docs/"})
+        self.pages = {"/docs/": _html("docs"), "/a": _html("a")}
+        for links in (["/docs", "/docs/", "/a"], ["/docs/", "/docs", "/a"], ["/docs", "/a", "/docs/"]):
+            with self.subTest(links=links):
+                self.pages["/"] = _html("home", links)
+                pages = await self.crawl(max_pages=3)
+                self.assertEqual(sorted(p.title for p in pages), ["a", "docs", "home"])
+
+    async def test_a_site_that_moves_to_another_name_does_not_take_the_crawl_with_it(self):
+        self.moved = {"public.test": "http://parked.test"}
+        self.pages = {"/": _html("parked", ["http://parked.test/a"]), "/a": _html("a")}
+        self.assertEqual([p.title for p in await self.crawl()], ["parked"])
+
+    async def test_a_site_whose_every_page_moved_to_another_name_is_still_read(self):
+        self.moved = {"public.test": "http://new-name.test"}
+        self.pages = {"/": _html("home", ["/a"]), "/a": _html("a")}
+        self.assertEqual([p.title for p in await self.crawl()], ["home", "a"])
 
 
 class Pace(_Site):
@@ -421,15 +527,92 @@ class Rereads(_Source):
         await self.read()
         self.assertIn("moved", [row[3] for row in await self.passages()])
 
+    async def test_an_unchanged_site_that_moves_to_www_keeps_its_passages(self):
+        www = "http://www.public.test"
+        self.pages = {"/": _html("home", [f"{www}/a"]), "/a": _html("a", [f"{www}/"])}
+        answer = self.answer
+        self.answer = lambda r: answer(r) if r.url.host == "www.public.test" else httpx.Response(
+            301, headers={"location": f"{www}{r.url.path}"}
+        )
+        await self.read()
+        before = await self.passages()
+        self.assertEqual([row[3] for row in before], ["home", "a"])
+        await self.read()
+        self.assertEqual((self.parsed, await self.passages()), (0, before))
+
     async def test_a_failed_read_keeps_the_passages_and_what_is_known(self):
         await self.read()
         before = await self.passages()
         self.answers["/"] = lambda r: httpx.Response(502)
         await self.read()
         self.assertEqual(await self.passages(), before)
+        self.assertIs(await self.status(), KBStatus.error)
         del self.answers["/"]
         await self.read()
         self.assertEqual((self.parsed, await self.passages()), (0, before))
+
+    async def status(self) -> KBStatus:
+        async with session_scope() as session:
+            return (await session.get(KBSource, self.sid)).status
+
+    async def test_a_page_that_fails_for_now_keeps_its_passages(self):
+        def timeout(request):
+            raise httpx.ReadTimeout("too slow", request=request)
+
+        await self.read()
+        before = await self.passages()
+        for answer in (timeout, *(lambda r, s=s: httpx.Response(s) for s in (429, 500, 503))):
+            self.answers["/a"] = answer
+            await self.read()
+            self.assertEqual(await self.passages(), before)
+            self.assertIs(await self.status(), KBStatus.ready)
+        del self.answers["/a"]
+        await self.read()
+        self.assertEqual((self.parsed, await self.passages()), (0, before))
+
+    async def test_a_failing_page_from_an_older_version_keeps_its_passages(self):
+        await self.read()
+        before = await self.passages()
+        async with session_scope() as session:  # what a database from 2.1 looks like
+            await session.execute(delete(KBPage))
+        self.answers["/a"] = lambda r: httpx.Response(500)
+        await self.read()
+        self.assertEqual(await self.passages(), before)
+        self.pages["/a"] = _html("a", extra="Ask Mara for the spare. ")
+        del self.answers["/a"]
+        await self.read()
+        self.assertIn("Ask Mara", (await self.passages())[1][1])
+
+    async def test_a_failing_page_keeps_the_pages_it_links_to(self):
+        self.pages["/a"] = _html("a", ["/deep"])
+        self.pages["/deep"] = _html("deep")
+        async with session_scope() as session:
+            (await session.get(KBSource, self.sid)).crawl_depth = 2
+        await self.read()
+        before = await self.passages()
+        self.assertEqual(len(before), 4)
+        self.answers["/a"] = lambda r: httpx.Response(500)
+        await self.read()
+        self.assertEqual(await self.passages(), before)
+
+    async def test_a_page_that_is_gone_or_closed_off_loses_its_passages(self):
+        for status in (404, 410, 401, 403):
+            with self.subTest(status=status):
+                self.answers.clear()
+                await self.read()
+                self.assertEqual(len(await self.passages()), 3)
+                self.answers["/a"] = lambda r, s=status: httpx.Response(s)
+                await self.read()
+                self.assertEqual([row[3] for row in await self.passages()], ["home", "b"])
+
+    async def test_running_out_of_time_keeps_the_pages_not_reached(self):
+        await self.read()
+        before = await self.passages()
+        self.slow["/"] = 0.6
+        with patch.object(crawler, "CRAWL_DEADLINE", 0.5), self.assertLogs(crawler.log, "WARNING"):
+            await self.read()
+        self.assertEqual(self.asked(), ["/"])
+        self.assertEqual(await self.passages(), before)
 
     async def test_deleting_a_source_leaves_nothing(self):
         await self.read()
@@ -465,6 +648,118 @@ class Moves(_Source):
             src = await session.get(KBSource, self.sid)
             src.status, src.type = KBStatus.ready, KBSourceType.website
         self.assertFalse(await ingest.process_pending_sources())
+
+
+class Interrupted(_Source):
+    async def source(self) -> tuple:
+        async with session_scope() as session:
+            src = await session.get(KBSource, self.sid)
+            return src.status, src.error
+
+    async def test_a_read_the_bot_stopped_in_is_done_again_when_it_starts(self):
+        with (
+            patch.object(ingest, "_gather", AsyncMock(side_effect=asyncio.CancelledError)),
+            self.assertRaises(asyncio.CancelledError),
+        ):
+            await self.read()
+        self.assertEqual(await self.source(), (KBStatus.crawling, None))
+        with (
+            patch.object(memory_worker, "embed_pending", AsyncMock(return_value=0)),
+            patch.object(memory_worker, "run_summaries", AsyncMock()),
+            patch.object(memory_worker, "run_glossary", AsyncMock()),
+            patch.object(memory_worker, "run_personas", AsyncMock()),
+            patch.object(memory_worker, "index_passages", AsyncMock(return_value=0)),
+        ):
+            worker = memory_worker.MemoryWorker(SimpleNamespace(wait_until_ready=AsyncMock()))
+            try:
+                for _ in range(400):
+                    if (await self.source())[0] is KBStatus.ready:
+                        break
+                    await asyncio.sleep(0.05)
+            finally:
+                worker.cog_unload()
+                await asyncio.sleep(0)
+        self.assertEqual(await self.source(), (KBStatus.ready, None))
+        self.assertEqual([row[3] for row in await self.passages()], ["home", "a", "b"])
+
+    async def test_a_read_that_keeps_stopping_the_bot_is_given_up_on(self):
+        async def stop_partway() -> None:
+            with (
+                patch.object(ingest, "_gather", AsyncMock(side_effect=asyncio.CancelledError)),
+                self.assertRaises(asyncio.CancelledError),
+            ):
+                await ingest.process_pending_sources()
+
+        await stop_partway()
+        self.assertEqual(await ingest.requeue_abandoned(), 1)
+        await stop_partway()
+        self.assertEqual(await ingest.requeue_abandoned(), 0)
+        self.assertEqual(
+            await self.source(), (KBStatus.error, "the bot stopped twice while reading this")
+        )
+        await self.read()  # as Refresh does
+        self.assertEqual(await self.source(), (KBStatus.ready, None))
+
+    async def test_passages_that_cannot_be_stored_are_the_sources_error(self):
+        await self.read()
+        before = await self.passages()
+        self.pages["/a"] = _html("a", extra="Ask Mara for the spare. ")
+        locked = OperationalError("INSERT", {}, sqlite3.OperationalError("database is locked"))
+        with (
+            patch.object(ingest, "_store_pages", AsyncMock(side_effect=locked)),
+            self.assertLogs(ingest.log, "ERROR"),
+        ):
+            await self.read()
+        status, error = await self.source()
+        self.assertIs(status, KBStatus.error)
+        self.assertIn("database is locked", error)
+        self.assertNotIn("INSERT", error)
+        self.assertEqual(await self.passages(), before)
+        await self.read()
+        self.assertEqual(await self.source(), (KBStatus.ready, None))
+
+
+class Replaced(_Source):
+    """The source being read is removed and another added, which SQLite gives the same id."""
+
+    async def read_while_replacing(self, *, fails: bool = False) -> None:
+        gather = ingest._gather
+
+        async def slow(*args):
+            pages = await gather(*args)
+            async with session_scope() as session:
+                await sources.delete_source(session, await session.get(KBSource, self.sid))
+            async with session_scope() as session:
+                src = sources.new_source(
+                    guild_id=2, type="website", uri=f"{SITE}/b", crawl_depth=1, max_pages=25,
+                    refresh_hours=0, added_by=None,
+                )
+                session.add(src)
+                await session.flush()
+                self.assertEqual(src.id, self.sid)
+            if fails:
+                raise RuntimeError("the old site is down")
+            return pages
+
+        with patch.object(ingest, "_gather", slow):
+            await self.read()
+
+    async def replacement(self) -> tuple:
+        async with session_scope() as session:
+            src = await session.get(KBSource, self.sid)
+            return src.status, src.error
+
+    async def test_the_new_source_does_not_get_the_old_ones_passages(self):
+        await self.read_while_replacing()
+        self.assertEqual(await self.replacement(), (KBStatus.pending, None))
+        self.assertEqual(await self.passages(), [])
+        self.assertTrue(await ingest.process_pending_sources())
+        self.assertEqual([row[3] for row in await self.passages()], ["b"])
+
+    async def test_the_new_source_does_not_get_the_old_ones_error(self):
+        with self.assertLogs(ingest.log, "ERROR"):
+            await self.read_while_replacing(fails=True)
+        self.assertEqual(await self.replacement(), (KBStatus.pending, None))
 
 
 if __name__ == "__main__":

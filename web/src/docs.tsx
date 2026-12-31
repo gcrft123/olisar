@@ -1818,7 +1818,7 @@ The glossary also fills in on its own:
 - Press **Mine from memory** to scan up to 400 unmined messages from conversation memory. If more remain, Olisar says how many so you can press it again.
 - Press **Deep mine from index** to scan the 600 most recent messages in the search index, including channels Olisar doesn't keep in conversation memory.
 
-Mining keeps one entry per subject, folds new details into it, and shows how often it came up ("seen 3×"). Press **Delete** to remove an entry, though Olisar may add it again if people keep bringing it up.
+Mining keeps one entry per subject for each channel it came up in, folds new details from that channel into it, and shows how often it came up ("seen 3×"). Press **Delete** to remove an entry, though Olisar may add it again if people keep bringing it up.
 
 Three rules govern what Olisar includes in a reply:
 
@@ -1841,7 +1841,7 @@ Every web source follows these rules:
 - Signed-out pages only. Olisar fetches pages without an account, so it reads only what a public visitor gets.
 - Respects \`robots.txt\` and \`Crawl-delay\` (up to 10 seconds). Sites that block crawlers return nothing.
 - HTML pages only. Olisar skips PDFs on single-page reads and crawls; upload PDFs with \`/olisar learn-doc\` instead.
-- Same host only. A crawl of \`docs.example.com\` won't follow links to \`example.com\`.
+- Same host only. A crawl of \`docs.example.com\` won't follow links to \`example.com\`. If the start page redirects between \`example.com\` and \`www.example.com\`, Olisar crawls the one it lands on.
 - No JavaScript rendering. Pages that build their text with scripts can come back empty.
 
 ## Activity
@@ -2039,7 +2039,7 @@ Because members get the same reply for all of these, check [API keys](tab:keys) 
 
 Every image uploaded to an indexed channel gets a one- or two-sentence description covering visible text, usernames, links, and logos. Olisar saves that description with the message, so a later search for "the screenshot with the 30k error" finds it.
 
-Channels set to \`off\` are included as long as indexing is on, and each image is described once. Older images are described while Olisar reads back through channel history, at about three per minute. If Gemini is busy, Olisar skips the description and indexes only the file name.
+Channels set to \`off\` are included as long as indexing is on, and each image is described once. Older images are described while Olisar reads back through channel history, at about three per minute. If Gemini can't describe a newly posted image, Olisar indexes only the file name. Older images wait and are tried again.
 
 Descriptions use your Gemini quota and appear as **Image descriptions** under **By feature** on [Usage](tab:usage). To stop descriptions in a busy image channel, set that channel to **not indexed** on [Channels](tab:channels). That also removes the channel from message search; see [Memory & search](#memory).
 `,
@@ -2411,7 +2411,7 @@ defineExtension({
 | Item | Shape or rule | Notes |
 | --- | --- | --- |
 | \`kbSources\` | \`{ type?, uri, title? }\` | \`type\` is \`"url"\` (default, single page) or \`"website"\` (crawl); existing \`uri\` in that server is skipped ([Knowledge base & glossary](#knowledge)) |
-| \`glossary\` | \`{ subject, fact }\` | One entry per subject; only the first 20 entries are applied |
+| \`glossary\` | \`{ subject, fact }\` | One entry per subject, separate from entries learned in channels; only the first 20 entries are applied |
 | Permissions | None required for \`seeds\` | \`seeds\` don't need \`kb.write\` or \`glossary.write\` |
 | When they run | Every off-to-on transition | Make \`onEnable\` idempotent; neither runs for \`defaultEnabled: true\` until toggled off and on again |
 | Restrictions and errors | No Discord actions in \`onEnable\` | If \`onEnable\` throws, the extension still turns on and the error is logged |
@@ -2551,7 +2551,7 @@ await host.kv.set("counts", counts);
 | Max keys per extension per server | 10,000 |
 | Max total storage per extension per server | 32 MB |
 | Exceeding a limit | \`set\` throws |
-| Failed runs | Writes from a slash command, button, or event handler that throws or times out are discarded |
+| Failed runs | Writes from a slash command, button, or event handler that throws or times out are discarded. Writes made before a call to \`host.fetch\`, \`host.generate\`, \`host.files.read\`, \`host.files.ingest\`, \`i.modal\`, or \`i.awaitComponent\` are kept, because each of those calls saves them first |
 | Deletion | Deleting the extension deletes its storage across every server |
 
 ## host.kb.addSource and host.glossary.add
@@ -2566,7 +2566,7 @@ host.glossary.add(fact: { subject: string; fact: string }): Promise<number>
 | Method | Permission | Return value and behavior |
 | --- | --- | --- |
 | \`host.kb.addSource(seed)\` | \`kb.write\` | Resolves to \`true\` when queued, \`false\` when \`uri\` already exists in that server; \`type\` defaults to \`"url"\` |
-| \`host.glossary.add(fact)\` | \`glossary.write\` | Resolves to \`1\` for a new subject, \`0\` when the subject exists (existing fact updates only if the new fact adds detail) |
+| \`host.glossary.add(fact)\` | \`glossary.write\` | Resolves to \`1\` for a new subject, \`0\` when the subject exists (existing fact updates only if the new fact adds detail). Entries learned in channels don't count |
 
 ## host.settings.get
 
@@ -3754,6 +3754,8 @@ Discord refused the bot. Only the operator can reconnect it. Open the drawer at 
 
 1. If it reads **intents off, tap to fix**, your **Message Content Intent** or **Server Members Intent** is off. Tap the power button beside it so Olisar turns them on and reconnects. For an app in 100 or more servers, Discord blocks that fix: turn both on under **Bot > Privileged Gateway Intents** in the [Developer Portal](https://discord.com/developers/applications), then tap again.
 2. If it reads **tap to try again**, tap the power button to reconnect. If the console then says "Discord rejected the bot token", the token was reset in Discord. Reset the bot's configuration under **Settings > Bots** and set it up with the new token. Settings and memory stay, though credentials and API keys must be entered again. See [Create your Discord application](#discord-app).
+
+If the drawer reads **Can't reach Discord** instead, Discord is down or the computer running Olisar has no internet connection. The bot keeps trying and comes online by itself once it gets through. To try right away, the operator taps the power button.
 
 ### The bot shows as offline
 

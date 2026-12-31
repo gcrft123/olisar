@@ -17,6 +17,7 @@ import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from google.genai import errors as genai_errors
+from google.genai import types
 
 import olisar.gemini.client as client_mod
 from olisar.gemini.client import GeminiClient
@@ -58,7 +59,7 @@ class ThinkingRetryTests(unittest.TestCase):
             return asyncio.run(
                 client._raw_generate(
                     contents=["hi"],
-                    config=MagicMock(),
+                    config=types.GenerateContentConfig(),
                     model=MODEL,
                     thinking_budget=budget,
                 )
@@ -90,6 +91,17 @@ class ThinkingRetryTests(unittest.TestCase):
         with self.assertRaises(genai_errors.APIError):
             self._generate(client)
         self.assertEqual(sdk.aio.models.generate_content.await_count, 2)
+
+    def test_a_400_about_something_else_leaves_thinking_alone(self):
+        """A bad key or an unreadable image is a 400 too, with or without the field. Blaming
+        the field left the model on its default thinking until a restart."""
+        client, _ = self._client([BAD_ARG, BAD_ARG])
+        with self.assertRaises(genai_errors.APIError):
+            self._generate(client)
+        client, sdk = self._client([_ok_response()])
+        self._generate(client)
+        config = sdk.aio.models.generate_content.await_args.kwargs["config"]
+        self.assertEqual(config.thinking_config, types.ThinkingConfig(thinking_budget=0))
 
     def test_models_known_to_reject_the_field_never_get_it(self):
         """The cheap pre-filter still applies — 2.0 models are never sent the field."""

@@ -162,6 +162,26 @@ def _require(inv: Invocation, perm: str) -> None:
         )
 
 
+async def _commit_before_waiting(inv: Invocation) -> None:
+    """Commit what the run has written so far. Called ahead of anything that waits on a
+    person or the network: a modal, a one-off button, a fetch, the model, an attachment.
+
+    SQLite has one writer at a time, and the run's session holds that lock from the first
+    write it sends (a kv.delete, or any call after a kv.set) until it commits. Left to the
+    end of the handler, that was through a modal someone left open, up to
+    engine.COMMAND_WALL_SECONDS in which every other write in the bot waited 5 s and failed
+    with "database is locked". A quick call (a reply, a post, more kv) doesn't commit, so a
+    handler that throws before it waits on anything still loses all its writes together."""
+    session = inv.session
+    if session is None or not session.in_transaction():
+        return
+    try:
+        await session.commit()
+    except Exception:
+        await session.rollback()
+        raise
+
+
 async def dispatch(inv: Invocation, cap: str, method: str, args: list) -> Any:
     args = args or []
     if cap == "log":
@@ -312,6 +332,7 @@ async def _fetch(inv: Invocation, url: str, init: dict | None = None) -> dict:
     max_bytes = _FETCH_BLOB_MAX_BYTES if response_blob else _FETCH_MAX_BYTES
     timeout = _FETCH_BLOB_TIMEOUT if (body_blob_id or response_blob) else _FETCH_TIMEOUT
 
+    await _commit_before_waiting(inv)
     target = httpx.URL(url)
     request: httpx.Request | None = None
     cookies = httpx.Cookies()
@@ -528,9 +549,11 @@ async def _discord(inv: Invocation, method: str, args: list) -> Any:
         return await inv.discord.follow_up(payload)
     if method == "modal":
         _require(inv, "discord.modal")
+        await _commit_before_waiting(inv)
         return await inv.discord.modal(payload)
     if method == "awaitComponent":
         _require(inv, "discord.components")
+        await _commit_before_waiting(inv)
         return await inv.discord.await_component(payload)
     if method == "update":  # edit the source message of a persistent component
         _require(inv, "discord.components")
@@ -582,6 +605,7 @@ async def _load_attachment(inv: Invocation, option_name: str) -> tuple[bytes, st
         raise RuntimeError(
             f"too many attachment operations in one command (max {_MAX_ATTACHMENT_OPS})"
         )
+    await _commit_before_waiting(inv)
     return await inv.discord.fetch_attachment_bytes(option_name)
 
 
@@ -795,6 +819,7 @@ async def _generate(inv: Invocation, opts: dict) -> str | list[str]:
         contents = [types.Content(role="user", parts=[types.Part(text=task)])]
 
     total, per_model = _generate_limits(inv)
+    await _commit_before_waiting(inv)
     try:
         result = await asyncio.wait_for(
             get_gemini().generate(

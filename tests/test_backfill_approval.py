@@ -17,6 +17,8 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock, patch
 
+import discord
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from bot.cogs import search_index
@@ -54,6 +56,7 @@ class BackfillApprovalTests(unittest.IsolatedAsyncioTestCase):
         self.cog._backfill_channel = AsyncMock(return_value=0)
         self.cog._backfill_dm_index = AsyncMock()
         self.cog._describe_waiting = AsyncMock()
+        self.cog._clear_leftover_threads = AsyncMock()
 
     async def asyncTearDown(self) -> None:
         await self.engine.dispose()
@@ -90,6 +93,30 @@ class BackfillApprovalTests(unittest.IsolatedAsyncioTestCase):
         await self.add_channels(LEFT, search_index.CHANNELS_PER_TICK + 2)
         await self.add_channels(APPROVED, 1)
         self.assertEqual(await self.walked(), {APPROVED})
+
+    async def test_channels_that_cant_be_read_dont_hold_up_the_rest(self) -> None:
+        """One Discord won't answer for keeps its place, so it's still pending next time."""
+        async with self.scope() as s:
+            s.add(Guild(id=APPROVED, approved=True))
+        await self.add_channels(APPROVED, search_index.CHANNELS_PER_TICK + 2)
+        for _ in range(100):
+            await self.walked()
+        tried = {call.args[1] for call in self.cog._backfill_channel.await_args_list}
+        self.assertEqual(len(tried), search_index.CHANNELS_PER_TICK + 2)
+
+    async def test_a_locked_database_doesnt_end_the_loop(self) -> None:
+        self.cog._describe_waiting.side_effect = OperationalError("UPDATE", {}, Exception("database is locked"))
+        with self.assertLogs("olisar.search_index", "ERROR"):
+            await search_index.SearchIndex.tick.coro(self.cog)
+
+    async def test_a_locked_database_doesnt_end_it_over_an_unreadable_channel(self) -> None:
+        locked = OperationalError("UPDATE", {}, Exception("database is locked"))
+        forbidden = discord.Forbidden(NS(status=403, reason="no"), "Missing Access")
+        self.cog._resolve = AsyncMock(side_effect=forbidden)
+        self.cog._finish = AsyncMock(side_effect=locked)
+        with self.assertLogs("olisar.search_index", "ERROR"):
+            walked = await search_index.SearchIndex._backfill_channel(self.cog, NS(id=APPROVED), 1, None, [0])
+        self.assertEqual(walked, 0)
 
     async def test_approving_a_server_starts_its_backfill(self) -> None:
         async with self.scope() as s:

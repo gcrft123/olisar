@@ -18,6 +18,7 @@ import time
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta, timezone
 
+import discord
 from discord.ext import commands, tasks
 from sqlalchemy import select
 from sqlalchemy.orm import InstrumentedAttribute
@@ -33,7 +34,7 @@ from bot.replies import (
     send_paced,
 )
 from olisar import prompt_overrides
-from olisar.context import is_own_message, name_map, persona_name, speaker_name
+from olisar.context import hang, is_own_message, name_map, persona_name, speaker_name
 from olisar.db.engine import session_scope
 from olisar.db.models import (
     ChannelAllowlist,
@@ -468,7 +469,7 @@ class Proactive(commands.Cog):
                 )
             )
             names = await name_map(session, {m.author_id for m in rows if not m.author_is_bot})
-        return "\n".join(f"{speaker_name(m, names, own=own)}: {m.content}" for m in rows)
+        return "\n".join(f"{speaker_name(m, names, own=own)}: {hang(m.content)}" for m in rows)
 
     async def _still_latest(self, channel_id: int, msg_id: int, author_id: int) -> bool:
         """Whether ``msg_id`` is still the message on the table: nothing newer in the channel
@@ -515,7 +516,7 @@ class Proactive(commands.Cog):
         room_name, room_topic = channel_identity(channel)
         async with session_scope() as session:
             display = (await name_map(session, {author_id})).get(author_id, "someone")
-            async with composing(channel):
+            async with composing(channel) as draft:
                 reply = await generate_reply(
                     session,
                     guild_id=guild_id,
@@ -540,14 +541,18 @@ class Proactive(commands.Cog):
                 )
 
         # No report button here, unlike the addressed paths: nobody asked Olisar anything,
-        # so there is no prompt of theirs to report and no failure they'd recognize. A
-        # chime that comes out blank is the bot's problem, and it's in the operator's logs.
+        # so there is no prompt of theirs to report and no failure they'd recognize.
         # A chime that ended in a reaction is a chime that decided a reaction was the whole
         # contribution — which is the same outcome as the skip below, except something
         # visible came of it. Either way there is no message to send or to record.
         if reply.silent:
             log.info("proactive answered with %s ch=%s", reply.emoji, channel_id)
             return True
+        # The operator's text for a blank or a rate limit. It explains itself to someone who
+        # asked; here nobody did, and the failure is in the operator's logs.
+        if reply.canned:
+            log.info("proactive dropped ch=%s: no reply came out", channel_id)
+            return False
         clean = (reply.text or "").strip()
         if not clean or clean.lower() in (SKIP_SENTINEL, "skip"):
             log.info("proactive self-skipped ch=%s", channel_id)
@@ -559,16 +564,19 @@ class Proactive(commands.Cog):
         if not await self._still_latest(channel_id, msg_id, author_id):
             log.info("proactive dropped ch=%s: channel moved on while composing", channel_id)
             return False
+
+        async def store(sent: discord.Message) -> None:
+            await record_bot_messages(
+                [sent], guild_id=guild_id, channel_id=channel_id, bot_user_id=self.bot.user.id,
+                trigger="proactive", answering=msg_id,
+            )
+
         # Chiming in unprompted almost always anchors: the message being answered has sat
         # for at least MIN_AGE and the room has usually moved on — which is exactly the case
         # the reply reference exists for. `anchor_for` still decides, so a chime into a
         # channel that went quiet the second before doesn't quote for no reason.
-        sent = await send_paced(
-            channel, clean, reply_to=anchor_for(self.bot, trigger), split=not reply.canned
-        )
-        await record_bot_messages(
-            sent, guild_id=guild_id, channel_id=channel_id, bot_user_id=self.bot.user.id,
-            trigger="proactive", answering=msg_id,
+        await send_paced(
+            channel, clean, reply_to=anchor_for(self.bot, trigger), typed=draft.typed, on_sent=store
         )
         return True
 

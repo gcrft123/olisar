@@ -15,6 +15,8 @@ How a run stops partway:
 * The bot shuts down: the run stays "running" and is picked up when the bot is back.
 * The server's memory is cleared (``store.RunGone``): the run was deleted, and nothing it
   read is written back.
+* A member is forgotten (``store.RunGone`` again, from ``store.scrub_user``): nothing read
+  before that is written back, and the bot starts the step again without them.
 """
 
 from __future__ import annotations
@@ -246,14 +248,15 @@ def scope_authors_hint(state: dict) -> set[int]:
 
 async def advance(run_id: int, roster: Roster, *, client=None, guild_id: int | None = None) -> str:
     """Carry a run on from the step it's at. Returns the status it ends in, or "gone" if
-    there's no such run (of ``guild_id``, when given) or it was deleted while this ran."""
+    there's no such run (of ``guild_id``, when given), or if while this ran it was deleted
+    or a member was forgotten, which leaves it to be carried on by the next call."""
     ctx = await _load(run_id, roster, client, utcnow(), guild_id)
     if ctx is None:
         return "gone"
     try:
         return await _advance(ctx)
     except store.RunGone:
-        log.info("replay %s: deleted while it was being made", run_id)
+        log.info("replay %s: deleted, or a member forgotten, while it was being made", run_id)
         return "gone"
 
 
@@ -293,7 +296,8 @@ async def _advance(ctx: Context) -> str:
     report = ctx.report
     report["people"] = ctx.people.seen
     _name_tokens(report)
-    # Anyone who opted out or was forgotten while this ran goes from what it kept.
+    # Anyone who opted out while this ran goes from what it kept. (A forget stopped it
+    # before here: store.scrub_user.)
     async with session_scope() as session:
         hidden = await hidden_users(session, ctx.guild_id, utcnow())
     report = store.redact(report, {str(u) for u in hidden}, resolve=False)

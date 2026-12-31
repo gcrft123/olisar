@@ -578,13 +578,13 @@ img.brand-logo, img.server-icon, .member-av img, .dcp-av img, .mp-who img.avatar
 .botpower.starting .power-ring, .botpower.updating .power-ring { animation: bp-spin 0.9s linear infinite; }
 .botpower.starting .power-ring circle, .botpower.updating .power-ring circle { opacity: 1; stroke: var(--accent); stroke-dasharray: 28 92; stroke-dashoffset: 0; transition: none; }
 
-/* Connected but every chat model is parked: up, and not answering. Amber, because it
-   is neither healthy nor broken, and it clears on its own. */
-.botpower.limited .power-btn {
+/* Connected but every chat model is parked, or still trying to reach Discord: up, and not
+   answering. Amber, because it is neither healthy nor broken, and it clears on its own. */
+.botpower.limited .power-btn, .botpower.retrying .power-btn {
   color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, var(--border-strong));
   box-shadow: 0 0 0 3px var(--warn-soft);
 }
-.botpower.limited .bp-status { color: var(--warn); }
+.botpower.limited .bp-status, .botpower.retrying .bp-status { color: var(--warn); }
 .botpower.offline .power-btn { color: var(--text-3); }
 .botpower.offline:not(.readonly) .power-btn:hover { color: var(--text); border-color: var(--border-strong); }
 /* A co-admin's view: the operator's switch, drawn as a status light rather than a control. */

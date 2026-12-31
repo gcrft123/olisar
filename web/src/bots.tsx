@@ -285,8 +285,9 @@ export const INTENT_NAMES: Record<string, string> = {
 }
 export const intentList = (names: string[]) => names.map((n) => INTENT_NAMES[n] || n).join(' and ')
 
-/** Why the bot stopped on its own (BotSupervisor.error on the backend). */
-export type BotError = { kind: 'intents' | 'token' | 'other'; missing?: string[]; app_id?: string; message?: string }
+/** Why the bot stopped on its own, or with `retrying`, why it isn't in yet (BotSupervisor.error
+ *  on the backend). */
+export type BotError = { kind: 'intents' | 'token' | 'other'; missing?: string[]; app_id?: string; message?: string; retrying?: boolean }
 
 // Why the bot can't connect, and the way back. A refused connection used to be a log line
 // and a bot marked "Offline", the same as one switched off on purpose. Reconnecting turns the
@@ -320,7 +321,9 @@ export function BotProblem({ error, onReconnected, pending }: {
   const text = error.kind === 'token'
     ? <>Discord rejected the bot token. Reset this bot under Settings → Bots to paste a new one.</>
     : error.kind === 'other'
-      ? <>The bot stopped: {error.message}</>
+      ? error.retrying
+        ? <>The bot is still trying. The last attempt failed: {error.message}</>
+        : <>The bot stopped: {error.message}</>
       : left
         ? <>Turn on <b>{intentList(missing)}</b> on <a href={botPage} target="_blank" rel="noreferrer">the Bot page</a>, under Privileged Gateway Intents, then try again.</>
         : missing.length

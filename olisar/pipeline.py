@@ -131,8 +131,9 @@ LOOKUP_CAP_NOTE = (
 MAX_CONTINUATIONS = 2
 CONTINUE_NUDGE = (
     "Your previous message was cut off because it hit the length limit. Continue it "
-    "EXACTLY where it stopped — pick up from the last character, do not repeat or "
-    "re-summarize anything you already wrote, and don't add a preamble."
+    "EXACTLY where it stopped — pick up from the last character, starting with the space "
+    "or line break if a new word or line comes next, do not repeat or re-summarize "
+    "anything you already wrote, and don't add a preamble."
 )
 
 _TOOLS_HEADER = (
@@ -352,6 +353,15 @@ def _response_text(resp) -> str:
         ).strip()
     except Exception:
         return ""
+
+
+def _whitespace_around(resp) -> tuple[str, str]:
+    """The whitespace a response begins and ends with, which ``_response_text`` strips."""
+    try:
+        raw = resp.text or ""
+    except Exception:
+        return "", ""
+    return raw[: len(raw) - len(raw.lstrip())], raw[len(raw.rstrip()) :]
 
 
 # A tool call the model typed as its reply instead of making it. The fallback models do
@@ -644,6 +654,7 @@ async def _complete_truncated(
         except Exception:
             break
         contents.append(types.Content(role="user", parts=[types.Part(text=CONTINUE_NUDGE)]))
+        _, before_cut = _whitespace_around(cur)
         try:
             cur = await client.generate_with_tools(
                 contents=contents,
@@ -662,7 +673,14 @@ async def _complete_truncated(
             log.info("continuation %d returned no text; sending what we have", n + 1)
             break
         log.info("continuation %d added %d chars", n + 1, len(more))
-        pieces.append(more)
+        after_cut, _ = _whitespace_around(cur)
+        # The nudge asks for whitespace the cut piece may have ended with already. Spaces after
+        # a cut in a line's indentation are the rest of it.
+        shared = 0 if "\n" in before_cut and "\n" not in after_cut else next(
+            n for n in range(min(len(before_cut), len(after_cut)), -1, -1)
+            if before_cut.endswith(after_cut[:n])
+        )
+        pieces.append(before_cut + after_cut[shared:] + more)
     stitched = "".join(pieces)
     if was_truncated(cur):
         log.warning(

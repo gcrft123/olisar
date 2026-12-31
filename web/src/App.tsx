@@ -3,9 +3,15 @@ import { api, setGuild as apiSetGuild, setOnUnauthorized, Unauthorized } from '.
 import { botName, setBotName } from './botname'
 import { Modal, confirmDialog, fromToasts, restoreFocus, toast } from './overlays'
 import { Icon, CheckMark, CloseX, CopyGlyph, DiscordLogo, type IconName } from './icons'
-import {
-  Persona, Behavior, Messages, Channels, Access, Knowledge, Members, Extensions, ApiKeys,
-} from './pages'
+import { Persona } from './pages/persona'
+import { Behavior } from './pages/behavior'
+import { Messages } from './pages/messages'
+import { Channels } from './pages/channels'
+import { Access } from './pages/access'
+import { Knowledge } from './pages/knowledge'
+import { Members } from './pages/members'
+import { Extensions } from './pages/extensions'
+import { ApiKeys } from './pages/keys'
 import { AI_STUDIO_KEYS, usd, type Billing } from './billing'
 import type { SetupStatus } from './setup'
 import { lazyPage, preloadPages } from './lazypage'
@@ -762,7 +768,7 @@ function NoServers(props: { username?: string; invite: Invite | null; onFound: (
   // Discord button for the few seconds that takes. `held` is the error it was showing.
   const [held, setHeld] = useState<BotError | null>(null)
   usePoll(() => api.botStatus().then((s: any) => {
-    const refused = !s?.running && s?.error ? s.error : null
+    const refused = s?.error && (!s.running || s.error.retrying) ? s.error : null
     setBotErr(refused)
     // Refused again: say so, with the button live. Connected: its servers come in on the next
     // guild poll, which opens the console; only if none do is "no servers" the real reason.
@@ -1046,7 +1052,7 @@ function ServerMenu({ guilds, current, onPick, invite }: { guilds: Guild[]; curr
   )
 }
 
-type BotPowerState = 'unknown' | 'online' | 'holding' | 'stopping' | 'starting' | 'updating' | 'limited' | 'offline' | 'refused'
+type BotPowerState = 'unknown' | 'online' | 'holding' | 'stopping' | 'starting' | 'updating' | 'limited' | 'offline' | 'refused' | 'retrying'
 
 // What the closed sheet shows for each state BotPower reports: a badge in DESIGN.md's Badge
 // vocabulary, and how the sheet's edge lights up. No glow for a bot switched off or a state
@@ -1061,6 +1067,7 @@ const BOT_BADGE: Record<BotPowerState, { tone: BadgeTone; glyph: BadgeGlyph; wor
   limited: { tone: 'warning', glyph: { icon: 'danger-circle' }, word: 'Rate-limited', glow: 'breathe' },
   offline: { tone: 'warning', glyph: { icon: 'stop-circle' }, word: 'Offline' },
   refused: { tone: 'danger', glyph: { icon: 'close-circle' }, word: 'Can’t connect', glow: 'steady' },
+  retrying: { tone: 'warning', glyph: { icon: 'danger-circle' }, word: 'Can’t reach Discord', glow: 'breathe' },
   unknown: { tone: 'neutral', glyph: { icon: 'minus-circle' }, word: 'Unknown' },
 }
 
@@ -1287,19 +1294,22 @@ function BotPower({ onStatus }: { onStatus?: (s: BotPowerState) => void }) {
   const updating = !!st?.updating
   const busy = phase === 'stopping' || phase === 'starting' || updating
   const online = !!st?.running && !!st?.ready && !busy
-  const starting = phase === 'starting' || (!!st?.running && !st?.ready && phase !== 'stopping')
+  // Discord or the network is down: the backend keeps signing in again until it gets through.
+  const retrying = !!st?.running && !st.ready && !!st.error?.retrying && !busy
+  const starting = phase === 'starting' || (!!st?.running && !st?.ready && !retrying && phase !== 'stopping')
   const offline = !st?.running && !busy
 
   // Up but every chat model is parked: connected and unable to answer. Amber, because it
   // clears on its own — neither healthy nor broken.
   const limited = online && exhausted
   const cls = phase === 'holding' ? 'holding' : phase === 'stopping' ? 'stopping'
-    : updating ? 'updating' : starting ? 'starting' : limited ? 'limited' : online ? 'online' : 'offline'
+    : updating ? 'updating' : retrying ? 'retrying' : starting ? 'starting' : limited ? 'limited' : online ? 'online' : 'offline'
   // Stopped on its own, not switched off: Discord refused it (intents, token) or it crashed.
   const refused = offline && !!st?.error
   const label = phase === 'holding' ? 'Keep holding…'
     : phase === 'stopping' ? 'Powering down…'
     : updating ? 'Updating…'
+    : retrying ? 'Can’t reach Discord'
     : starting ? 'Starting up…'
     : limited ? 'Offline: rate-limited'
     : online ? 'Bot online'
@@ -1331,6 +1341,7 @@ function BotPower({ onStatus }: { onStatus?: (s: BotPowerState) => void }) {
   // Someone who can see the bot but not power it: the same row, with nothing to press.
   if (!st.can_power) {
     const note = updating ? `to ${st.updating?.to}`
+      : retrying ? 'trying again'
       : refused ? 'the operator can reconnect it'
       : offline ? 'the operator can start it' : ' '
     return (
@@ -1369,15 +1380,19 @@ function BotPower({ onStatus }: { onStatus?: (s: BotPowerState) => void }) {
           setPhase('idle')
           return
         }
-      } catch (e: any) { toast(e?.message || 'Couldn’t reconnect the bot', 'danger') }
+      } catch (e: any) {
+        toast(e?.message || 'Couldn’t reconnect the bot', 'danger')
+        setPhase('idle')
+        return
+      }
     } else {
-      try { setSt(await api.botPower(true)) } catch { toast('Couldn’t start the bot', 'danger') }
+      try { setSt(await api.botPower(true)) } catch (e: any) { toast(e?.message || 'Couldn’t start the bot', 'danger') }
     }
     // poll until the gateway connection is actually ready
     for (let i = 0; i < 25; i++) {
       await new Promise((r) => setTimeout(r, 700))
       const s = await api.botStatus().catch(() => null)
-      if (s) { setSt(s); if (s.ready) { toast('Bot is online', 'success'); break } if (!s.running) break }
+      if (s) { setSt(s); if (s.ready) { toast('Bot is online', 'success'); break } if (!s.running || s.error?.retrying) break }
     }
     setPhase('idle')
   }
@@ -1408,13 +1423,14 @@ function BotPower({ onStatus }: { onStatus?: (s: BotPowerState) => void }) {
   }
   const onClick = () => {
     if (didPowerDown.current) { didPowerDown.current = false; return }  // swallow the post-hold release
-    if (offline) powerUp()
+    if (offline || retrying) powerUp()
   }
 
   const hint = phase === 'holding' ? 'release to cancel'
     : updating ? `to ${st.updating?.to}`
     : limited ? 'hold to power down'
     : online ? 'hold to power down'
+    : retrying ? 'retrying, tap to try now'
     : refused ? (st.error?.kind === 'intents' ? 'intents off, tap to fix' : 'tap to try again')
     : offline ? 'tap to power on' : ' '
 
@@ -1422,7 +1438,7 @@ function BotPower({ onStatus }: { onStatus?: (s: BotPowerState) => void }) {
     <div className={'botpower ' + cls + (refused ? ' refused' : '')}>
       <button
         className="power-btn"
-        aria-label={online ? 'Power the bot down (press and hold)' : refused ? 'Reconnect the bot' : offline ? 'Power the bot on' : label}
+        aria-label={online ? 'Power the bot down (press and hold)' : refused || retrying ? 'Reconnect the bot' : offline ? 'Power the bot on' : label}
         disabled={busy}
         onPointerDown={onPointerDown}
         onPointerUp={endHold}

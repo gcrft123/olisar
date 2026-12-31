@@ -7,22 +7,29 @@ one, so a message waited 12 to 14 seconds on average past the age it could be ju
 and a reminder went out up to 30 seconds late. Each tick also asked the database about
 every channel of every server in turn: 32 statements for two servers of 12 channels, with
 nobody talking.
+
+A reminder that came due while Discord was unreachable was marked sent anyway, so nobody
+ever got it. Up to 20 due ones were also marked in one transaction after the last had gone
+out, so when it failed or was cut off, all of them were sent again.
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import sqlite3
 import tempfile
 import time
 import unittest
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock, patch
 
+import aiohttp
+import discord
 from discord.ext import tasks
-from sqlalchemy import event, select
+from sqlalchemy import delete, event, select, update
 
 import bot.cogs.proactive as proactive
 import bot.cogs.reminders as reminders
@@ -39,6 +46,7 @@ from olisar.db.models import (
     Reminder,
     utcnow,
 )
+from olisar.tools import ToolContext, execute_tool
 
 SERVERS, CHANNELS = 3, 4
 QUESTION, CHEER = "anyone know when the patch drops?", "gg we finally shipped it lol"
@@ -246,6 +254,8 @@ class ScanTimingTest(_DbCase):
             while chimed.await_count < 2:
                 await asyncio.sleep(0.01)
             self.assertEqual([c.args[0] for c in chimed.await_args_list], [1, 2])
+            while ("_scan_guild", 2) in self.cog._turns:  # it has a little to record afterwards
+                await asyncio.sleep(0.01)
             self.assertEqual(list(self.cog._turns), [("_scan_guild", 1)])
 
             stuck.set()
@@ -307,6 +317,153 @@ class ReminderTimingTest(_DbCase):
                 self.assertLogs("olisar.reminders", "ERROR"):
             await self.cog.tick.coro(self.cog)
         sleep.assert_awaited_once_with(reminders.RETRY_SECONDS)
+
+
+def _refusal(cls: type[discord.HTTPException], status: int) -> discord.HTTPException:
+    return cls(NS(status=status, reason="refused"), "refused")
+
+
+class ReminderDeliveryTest(_DbCase):
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        self.send = AsyncMock()
+        user = NS(send=self.send)
+        with patch.object(tasks.Loop, "start"):
+            self.cog = reminders.Reminders(NS(get_user=lambda _uid: user))
+
+    async def _remind(self, *contents: str, overdue: float = 1) -> None:
+        async with session_scope() as s:
+            for i, content in enumerate(contents):
+                s.add(Reminder(guild_id=1, user_id=1, content=content,
+                               scheduled_at=utcnow() - timedelta(seconds=overdue - i / 1000)))
+
+    async def _fired(self) -> list[bool]:
+        async with session_scope() as s:
+            return list(await s.scalars(select(Reminder.fired).order_by(Reminder.scheduled_at)))
+
+    def _sent(self) -> list[str]:
+        return [c.args[0] for c in self.send.await_args_list]
+
+    async def test_one_due_while_offline_goes_out_once_back(self) -> None:
+        await self._remind("a")
+        self.send.side_effect = aiohttp.ClientConnectionError("no route")
+        with self.assertLogs("olisar.reminders", "WARNING"):
+            self.assertEqual(await self.cog._dispatch_due(), reminders.RETRY_SECONDS)
+        self.assertEqual(await self._fired(), [False])
+
+        self.send.reset_mock(side_effect=True)
+        await self.cog._dispatch_due()
+        self.assertEqual(self._sent(), ["⏰ a"])
+        self.assertEqual(await self._fired(), [True])
+
+    async def test_an_outage_with_a_full_batch_waits_before_retrying(self) -> None:
+        await self._remind(*["x"] * reminders.BATCH)
+        self.send.side_effect = aiohttp.ClientConnectionError("no route")
+        with self.assertLogs("olisar.reminders", "WARNING"):
+            self.assertEqual(await self.cog._dispatch_due(), reminders.RETRY_SECONDS)
+
+    async def test_one_failing_leaves_the_rest_sent(self) -> None:
+        await self._remind("a", "b")
+        self.send.side_effect = [_refusal(discord.DiscordServerError, 503), None]
+        with self.assertLogs("olisar.reminders", "WARNING"):
+            await self.cog._dispatch_due()
+        self.assertEqual(await self._fired(), [False, True])
+
+    async def test_closed_dms_are_not_retried(self) -> None:
+        await self._remind("a")
+        self.send.side_effect = _refusal(discord.Forbidden, 403)
+        with self.assertLogs("olisar.reminders", "WARNING"):
+            await self.cog._dispatch_due()
+        self.assertEqual(await self._fired(), [True])
+
+    async def test_discord_refusing_for_a_day_is_the_end_of_it(self) -> None:
+        for exc in (_refusal(discord.DiscordServerError, 503), _refusal(discord.HTTPException, 429)):
+            with self.subTest(status=exc.status):
+                await self._remind("a", overdue=90_000)
+                self.send.side_effect = exc
+                with self.assertLogs("olisar.reminders", "WARNING"):
+                    await self.cog._dispatch_due()
+                self.assertTrue(all(await self._fired()))
+
+    async def test_a_locked_database_doesnt_send_them_again(self) -> None:
+        await self._remind("a", "b", "c")
+        async with get_engine().connect() as conn:  # don't sit out the 5 s busy timeout
+            await conn.exec_driver_sql("PRAGMA busy_timeout=50")
+        writer = sqlite3.connect(engine.current_db_path())
+        self.addCleanup(writer.close)
+        writer.execute("BEGIN IMMEDIATE")
+        with self.assertLogs("olisar.reminders", "ERROR"):
+            self.assertEqual(await self.cog._dispatch_due(), reminders.RETRY_SECONDS)
+        self.assertEqual(self._sent(), ["⏰ a", "⏰ b", "⏰ c"])
+        self.assertEqual(await self._fired(), [False] * 3)
+
+        writer.rollback()
+        await self.cog._dispatch_due()
+        self.assertEqual(self._sent(), ["⏰ a", "⏰ b", "⏰ c"])
+        self.assertEqual(await self._fired(), [True] * 3)
+
+    async def test_stopping_partway_keeps_what_was_sent(self) -> None:
+        await self._remind("a", "b", "c")
+        self.send.side_effect = [None, asyncio.CancelledError()]
+        with self.assertRaises(asyncio.CancelledError):
+            await self.cog._dispatch_due()
+        self.assertEqual(await self._fired(), [True, False, False])
+
+    async def test_a_new_reminder_with_a_deleted_ones_id_waits_for_its_own_time(self) -> None:
+        await self._remind("a", "b")
+        later = datetime.now(timezone.utc) + timedelta(days=1)
+
+        async def send(content: str, **_kwargs) -> None:
+            async with session_scope() as s:  # what /forget-me and a new reminder come to
+                await s.execute(
+                    update(Reminder).where(Reminder.content == "b").values(content="new", scheduled_at=later)
+                )
+
+        self.send.side_effect = send
+        await self.cog._dispatch_due()
+        self.assertEqual(self._sent(), ["⏰ a"])
+        self.assertEqual(await self._fired(), [True, False])
+
+    async def test_one_deleted_or_cancelled_during_the_batch_is_not_sent(self) -> None:
+        await self._remind("a", "b", "c", "d")
+
+        async def send(content: str, **_kwargs) -> None:
+            if content == "⏰ a":
+                async with session_scope() as s:
+                    await s.execute(delete(Reminder).where(Reminder.content == "b"))
+                    await s.execute(update(Reminder).where(Reminder.content == "c").values(fired=True))
+
+        self.send.side_effect = send
+        await self.cog._dispatch_due()
+        self.assertEqual(self._sent(), ["⏰ a", "⏰ d"])
+        self.assertEqual(await self._fired(), [True] * 3)
+
+
+class ReminderTimeTest(_DbCase):
+    """The model is asked for UTC, but can write the time with an offset. The offset was
+    dropped when the time was stored."""
+
+    async def _set(self, at_iso: str) -> str:
+        async with session_scope() as s:
+            ctx = ToolContext(session=s, cfg_guild=1, channel_id=1, user_id=1, display_name="Ada")
+            return await execute_tool("add_reminder", {"content": "x", "at_iso": at_iso}, ctx)
+
+    async def _stored(self) -> list[datetime]:
+        async with session_scope() as s:
+            return list(await s.scalars(select(Reminder.scheduled_at)))
+
+    async def test_an_offset_is_converted(self) -> None:
+        self.assertIn("2077-06-01 23:30 UTC", await self._set("2077-06-01T18:30:00-05:00"))
+        self.assertEqual(await self._stored(), [datetime(2077, 6, 1, 23, 30)])
+
+    async def test_a_time_without_one_is_utc(self) -> None:
+        await self._set("2077-06-01T18:30:00")
+        await self._set("2077-06-01T18:30:00Z")
+        self.assertEqual(await self._stored(), [datetime(2077, 6, 1, 18, 30)] * 2)
+
+    async def test_a_time_past_the_calendars_end_is_refused(self) -> None:
+        self.assertIn("I need a time", await self._set("9999-12-31T23:00:00-05:00"))
+        self.assertEqual(await self._stored(), [])
 
 
 if __name__ == "__main__":

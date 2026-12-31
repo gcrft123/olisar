@@ -184,6 +184,7 @@ class UpdateScriptTests(unittest.TestCase):
             **os.environ,
             "PATH": f"{self.bin}:{os.environ['PATH']}",
             "STUB_DIR": str(self.stub_dir),
+            "TMPDIR": str(self.stub_dir),  # where it keeps the lock that makes updates take turns
             "RELEASE_TAG": TAG,
             "IMAGE_REF_DIGEST": f"{IMAGE}@{NEW_DIGEST}",
             "OLISAR_HEALTH_TIMEOUT": "6",  # keep the failure path quick

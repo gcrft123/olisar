@@ -321,7 +321,10 @@ def delete(profile_id: str) -> None:
 # with it. The database first: it's what makes the bot that bot (its token, keys, memory), and
 # a registry rebuilt from disk (see ``_rebuild``) brings the original bot back if it's there.
 _LEGACY_DATABASE = ("olisar.db", "olisar.db-wal", "olisar.db-shm", "olisar.db-journal")
-_LEGACY_REST = ("olisar.db.version", "kb_uploads", "tailscale", "state.json", "updating.json")
+_LEGACY_REST = (
+    "olisar.db.version", "olisar.db.upgrading", "olisar.db.snapshot-tmp",
+    "olisar.db.snapshot-tmp-journal", "kb_uploads", "tailscale", "state.json", "updating.json",
+)
 
 
 def _leftovers(entry: dict) -> builtins.list[Path]:

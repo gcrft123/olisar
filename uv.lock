@@ -633,7 +633,7 @@ requires-dist = [
     { name = "asyncssh", specifier = ">=2.24.0" },
     { name = "beautifulsoup4", marker = "extra == 'knowledge'", specifier = ">=4.12" },
     { name = "cryptography", specifier = ">=42" },
-    { name = "discord-py", specifier = ">=2.4" },
+    { name = "discord-py", specifier = ">=2.5" },
     { name = "fastapi", specifier = ">=0.110" },
     { name = "google-genai", specifier = ">=1.0" },
     { name = "httpx", specifier = ">=0.27" },

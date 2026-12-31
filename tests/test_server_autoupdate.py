@@ -31,6 +31,14 @@ class DecideTests(unittest.TestCase):
     def test_level_with_the_server_does_nothing(self) -> None:
         self.assertEqual(decide(client="1.6.0", server="v1.6.0", synced="1.5.0"), "")
 
+    def test_an_update_that_was_cut_off_is_finished(self) -> None:
+        """The server is on the release already, but the update that put it there ended before
+        it knew whether the bot came up. Once: this build's go at it settles that too."""
+        self.assertEqual(decide(client="1.6.0", server="v1.6.0", synced="1.5.0", unfinished=True), "unfinished")
+        self.assertEqual(decide(client="1.6.0", server="v1.6.0", synced="1.6.0", unfinished=True), "")
+        self.assertEqual(decide(client="1.6.0", server="v1.5.0", synced="1.5.0", unfinished=True), "client-ahead")
+        self.assertEqual(decide(client="1.5.0", server="v1.6.0", synced="1.4.0", unfinished=True), "", "not this build's to finish")
+
     def test_a_server_ahead_of_the_app_is_left_alone(self) -> None:
         """An operator who declined this app's update doesn't get their VM rolled back."""
         self.assertEqual(decide(client="1.5.0", server="v1.6.0", synced="1.5.0"), "")

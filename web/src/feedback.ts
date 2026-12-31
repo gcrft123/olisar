@@ -8,7 +8,7 @@
 // Whichever screen owns a Settings modal registers itself as the host, and `openFeedback`
 // asks the newest one to open Feedback with a pre-fill. A screen with no modal of its own
 // gets `false` back, which is FeedbackButton's cue to open one. No React in here, so
-// ui.tsx and pages.tsx can import it without a cycle through settings.tsx.
+// ui.tsx and the pages can import it without a cycle through settings.tsx.
 
 export type FeedbackPrefill = {
   category?: 'Feedback' | 'Bug report' | 'Question'

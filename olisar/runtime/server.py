@@ -33,6 +33,8 @@ log = logging.getLogger("olisar.runtime")
 SHUTDOWN_DEADLINE = 20.0
 # How long after it starts serving a bot runs the self-checks that nothing waits on.
 SELF_CHECKS_AFTER = 5.0
+# How long to wait before trying again to bring remote access up; the last one repeats.
+TUNNEL_RETRY_AFTER = (30.0, 60.0, 120.0, 300.0)
 
 
 def _exit_now() -> None:
@@ -62,9 +64,24 @@ async def _describe_failure(exc: Exception, token: str) -> dict:
         except Exception:  # noqa: BLE001 (Discord unreachable: name every intent it asks for)
             return {"kind": "intents", "missing": discord_app.required_intents(), "app_id": ""}
         return {"kind": "intents", "missing": app["intents_missing"], "app_id": app["id"]}
-    if isinstance(exc, discord.LoginFailure):
+    # 4004: the token stopped working while the bot was connected.
+    if isinstance(exc, discord.LoginFailure) or (isinstance(exc, discord.ConnectionClosed) and exc.code == 4004):
         return {"kind": "token"}
+    if isinstance(exc, discord.gateway.ReconnectWebSocket):  # its own text is "None"
+        return {"kind": "other", "message": "Discord closed the connection before it was ready"}
     return {"kind": "other", "message": str(exc)[:300] or type(exc).__name__}
+
+
+def _couldnt_reach_discord(exc: Exception) -> bool:
+    """Whether signing in failed over the network or on Discord's side, which passes, rather
+    than over something that would only fail again."""
+    import aiohttp
+    import discord
+
+    if isinstance(exc, discord.HTTPException):
+        return exc.status == 429 or exc.status >= 500
+    # Discord hung up before saying hello, which discord.py means to answer by reconnecting.
+    return isinstance(exc, (OSError, aiohttp.ClientError, discord.gateway.ReconnectWebSocket))
 
 
 class BotSupervisor:
@@ -84,8 +101,9 @@ class BotSupervisor:
     @property
     def error(self) -> dict | None:
         """Why the bot last stopped on its own, until a later attempt gets through (see
-        ``_describe_failure``). A crash used to be a log line and nothing else: every status
-        surface then called the bot "offline", the same as one the operator switched off."""
+        ``_describe_failure``), with ``"retrying": True`` while it's still being tried. A crash
+        used to be a log line and nothing else: every status surface then called the bot
+        "offline", the same as one the operator switched off."""
         if self._error is not None and self._bot is not None and self._bot.is_ready():
             self._error = None
         return self._error
@@ -116,23 +134,63 @@ class BotSupervisor:
         log.info("bot task started")
         await publish_bot_running(True)
 
+    # How long to wait before signing in again when Discord couldn't be reached; the last repeats.
+    retry_after = (5.0, 10.0, 20.0, 40.0, 60.0)
+
     async def _run(self, token: str) -> None:
+        """Run the bot, signing in again for as long as Discord can't be reached. discord.py
+        reconnects by itself once it's in, but its first request to Discord gets one try, and a
+        machine that has just booted may not have a network yet."""
+        from olisar import runtime_config
+
         await asyncio.to_thread(_load_bot_libraries)
+        waits = iter(self.retry_after)
+        try:
+            while await self._attempt(token):
+                wait = next(waits, self.retry_after[-1])
+                log.warning("couldn't reach Discord (%s); trying again in %.0fs", self._error.get("message"), wait)
+                await asyncio.sleep(wait)
+                if await runtime_config.hosting_mode() == "server":
+                    return  # deployed to a server meanwhile, where it runs now
+        except Exception as exc:
+            log.exception("bot task crashed")
+            self._error = await _describe_failure(exc, token)
+        finally:
+            if self._error is not None and self._error.get("retrying"):
+                self._error = None
+
+    async def _attempt(self, token: str) -> bool:
+        """Run the bot until it stops. True when it never got in and is worth another try."""
+        import discord
+
         from bot.client import OlisarBot
 
         bot = self._bot = OlisarBot()
         watch = asyncio.create_task(self._watch_connect(bot, token), name="olisar-bot-watch")
         try:
             async with bot:
-                await bot.start(token)
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
-            log.exception("bot task crashed")
-            self._error = await _describe_failure(exc, token)
+                try:
+                    await bot.start(token)
+                except Exception as exc:
+                    # Closed by stop() or the watchdog, which leaves discord.py raising whatever
+                    # it was in the middle of. It closes itself only over a ConnectionClosed.
+                    if self._bot is not bot or (
+                        bot.is_closed() and not isinstance(exc, discord.ConnectionClosed)
+                    ):
+                        return False
+                    # When the first connection to the gateway fails, discord.py's handling of it
+                    # trips over the socket it doesn't have yet. What failed is underneath.
+                    if isinstance(exc, AttributeError) and bot.ws is None and exc.__context__:
+                        exc = exc.__context__
+                    if not _couldnt_reach_discord(exc):
+                        raise
+                    self._error = {**await _describe_failure(exc, token), "retrying": True}
+                    return True
+            return False
         finally:
             watch.cancel()
-            self._bot = None
+            if self._bot is bot:
+                self._bot = None
 
     # How long a bot gets to become ready before the watchdog asks Discord why it hasn't.
     connect_grace = 20.0
@@ -279,10 +337,26 @@ async def stop_tunnel(app) -> None:
 
 
 def start_tunnel(app) -> None:
-    """Bring remote access back up, if it's on, without waiting for it."""
+    """Bring remote access up, if it's on, without waiting for it. ``tunnel_start`` is the
+    first try, and ``tunnel_retry`` the ones after it, if that fails."""
     tunnel = getattr(app.state, "tunnel", None) if app is not None else None
     if tunnel is not None:
-        app.state.tunnel_start = asyncio.create_task(_auto_start_tunnel(tunnel), name="olisar-tunnel-start")
+        first = asyncio.create_task(_auto_start_tunnel(tunnel), name="olisar-tunnel-start")
+        app.state.tunnel_start = first
+        app.state.tunnel_retry = asyncio.create_task(_retry_tunnel(tunnel, first), name="olisar-tunnel-retry")
+
+
+async def _retry_tunnel(tunnel, first: asyncio.Task) -> None:
+    """Keep trying to bring the Funnel up after ``first`` couldn't, until it's up or something
+    stops it: the console, or a move, which copies the device and can't have it running."""
+    stops = tunnel.stops
+    waits = iter(TUNNEL_RETRY_AFTER)
+    again = await first
+    while again:
+        await asyncio.sleep(next(waits, TUNNEL_RETRY_AFTER[-1]))
+        if tunnel.running or tunnel.stops != stops:
+            return
+        again = await _auto_start_tunnel(tunnel)
 
 
 async def init_database() -> None:
@@ -472,10 +546,11 @@ async def run_worker(profile_id: str) -> None:
     )
 
 
-async def _auto_start_tunnel(tunnel) -> None:
+async def _auto_start_tunnel(tunnel) -> bool:
     """Bring the Funnel up when the operator enabled it, or in a headless server deployment
     given a Tailscale auth key, so a cloud VM publishes its …ts.net URL without the
-    loopback-only /api/tunnel/enable call. Then publish how that went.
+    loopback-only /api/tunnel/enable call. Then publish how that went. Returns whether it
+    failed in a way that's worth another try.
 
     Runs beside the bot and the console rather than ahead of them: with Tailscale unreachable
     it takes up to 100 seconds to give up, and neither of them needs it."""
@@ -483,8 +558,9 @@ async def _auto_start_tunnel(tunnel) -> None:
     from olisar.config import settings
     from olisar.runtime import state
     from olisar.runtime.paths import tailscale_state_dir
-    from olisar.runtime.tunnel import STOPPED
+    from olisar.runtime.tunnel import STOPPED, may_pass
 
+    stops = tunnel.stops
     try:
         # On a server the key and the device name live in the VM's .env, which is where the
         # control panel replaces a dead key or renames the device. A copy in the database (a
@@ -493,18 +569,20 @@ async def _auto_start_tunnel(tunnel) -> None:
         token = (settings.tunnel_token if settings.headless else "") or await runtime_config.tunnel_token()
         node = (settings.tunnel_node if settings.headless else "") or await runtime_config.tunnel_node()
         if not (await runtime_config.tunnel_enabled() or (settings.headless and token)):
-            return
+            return False
+        if tunnel.stops != stops:
+            return False
         ok, result = await tunnel.start(
             token, node or "olisar", runtime_config.listen_url(), str(tailscale_state_dir())
         )
         if result == STOPPED:
-            return  # the console turned it off meanwhile, and recorded that itself
+            return False  # the console turned it off meanwhile, and recorded that itself
         if not ok:
             # The URL already published is then the loopback one, or a stale …ts.net host from
             # a boot where the Funnel did come up, and neither reaches the console.
             log.warning("Funnel auto-start skipped: %s", result)
             state.write(tunnel_error=result)
-            return
+            return may_pass(result)
         # Persist so public_base_url() / the OAuth redirect resolve to the public …ts.net host.
         # Headless, nothing else ever records that it's on. Elsewhere it already says so, unless
         # it was turned off a moment ago, which this mustn't undo.
@@ -514,9 +592,11 @@ async def _auto_start_tunnel(tunnel) -> None:
         )
         if tunnel.running:
             state.write(public_url=await runtime_config.public_base_url(), tunnel_error="")
+        return False
     except Exception as exc:  # the bot and the console carry on without it
         log.exception("couldn't bring up the Funnel")
         state.write(tunnel_error=str(exc) or type(exc).__name__)
+        return False
 
 
 async def serve_instance(
@@ -596,8 +676,9 @@ async def serve_instance(
             public_url=await runtime_config.public_base_url(),
             vec_ok=vec_ok,
         )
-        tunnel_up = asyncio.create_task(_auto_start_tunnel(tunnel), name="olisar-tunnel-start")
-        background.append(tunnel_up)
+        start_tunnel(app)
+        tunnel_up = app.state.tunnel_start
+        background += [tunnel_up, app.state.tunnel_retry]
 
         loop = asyncio.get_running_loop()
         for sig in (signal.SIGINT, signal.SIGTERM):

@@ -133,6 +133,17 @@ class ConsoleQueryTests(unittest.IsolatedAsyncioTestCase):
                 for step in touching:
                     self.assertIn("COVERING INDEX", step)
 
+    async def test_threads_of_a_channel_thats_not_indexed_arent_listed_as_indexed(self):
+        async with session_scope() as s:
+            s.add_all([
+                GuildChannelInfo(channel_id=50, guild_id=HOME, name="general"),
+                GuildChannelInfo(channel_id=51, guild_id=HOME, name="diary", kind="forum", index_enabled=False),
+                GuildChannelInfo(channel_id=500, guild_id=HOME, name="chat", kind="thread", parent_id=50),
+                GuildChannelInfo(channel_id=510, guild_id=HOME, name="entry", kind="thread", parent_id=51),
+            ])
+        status = await knowledge.reindex_status(HERE)
+        self.assertEqual({c["name"] for c in status["channels"]}, {"general", "chat"})
+
     async def test_an_older_database_swaps_its_indexes_and_keeps_its_rows(self):
         await self._seed_messages()
         new = {"ix_message_author_guild", "ix_search_message_guild_channel", "ix_search_message_author_guild"}

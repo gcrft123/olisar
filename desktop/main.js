@@ -532,6 +532,7 @@ async function boot(backendUp, lastVersion) {
     if (app.isQuitting) return  // it stopped because it was told to
     if (win) win.destroy()  // nothing to show in it
     dialog.showErrorBox('Olisar', `The backend didn't start.\n\n${err.message}`)
+    app.quit()  // or it would stay in the tray, and opening it again would only bring this one back
     return
   }
   if (app.isQuitting) return

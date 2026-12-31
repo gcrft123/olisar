@@ -17,7 +17,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections import Counter
 
+import aiohttp
 import discord
 from discord.ext import commands, tasks
 from sqlalchemy import delete, func, select, update
@@ -27,9 +29,15 @@ from bot.content import download_images, image_attachments, message_text
 from olisar.context import name_map
 from olisar.db.engine import session_scope
 from olisar.db.models import Guild, GuildChannelInfo, ImageBacklog, Message, SearchMessage
-from olisar.gemini.vision import describe_images
+from olisar.gemini.vision import cant_describe_now, describe_images
 from olisar.memory.media import store_image_description
-from olisar.memory.writer import Indexable, dm_index_backlog, record_search_messages
+from olisar.memory.purge import purge_search_rows
+from olisar.memory.writer import (
+    Indexable,
+    dm_index_backlog,
+    record_search_messages,
+    roster_threads,
+)
 from olisar.peers import is_member_author
 
 log = logging.getLogger("olisar.search_index")
@@ -48,13 +56,30 @@ CAPTIONS_PER_TICK = 2   # historical images described per tick: 3 a minute while
 # Posts with images put aside for describing (ImageBacklog) per tick. Describing them is far
 # slower than reading history, so it goes on after a server's text is all searchable.
 IMAGES_PER_TICK = 20
+CAPTION_TRIES = 3       # times an image that fails by itself is tried before it's given up on
+# While Gemini or Discord can't be used, the ticks skipped between tries double up to an hour.
+CAPTION_TICKS_OFF = 3600 // TICK_SECONDS
 ARCHIVE_LIMIT = 100     # archived threads/posts discovered per parent channel
+LEFTOVERS_PER_TICK = 20 # possible leftover threads looked up per tick (_clear_leftover_threads)
 DM_INDEX_PER_TICK = 2_000 # DM messages copied from the message table into the index per tick
+
+
+def _out_of_reach(exc: Exception) -> bool:
+    """Whether Discord couldn't be reached or couldn't answer, which says nothing about what
+    was asked for: no network, a timeout, a 5xx or a rate limit."""
+    if isinstance(exc, discord.HTTPException):
+        return exc.status == 429 or exc.status >= 500
+    return isinstance(exc, (OSError, aiohttp.ClientError))
 
 
 class SearchIndex(commands.Cog):
     def __init__(self, bot: commands.Bot) -> None:
         self.bot = bot
+        self._caption_failures: Counter[int] = Counter()  # by message, for CAPTION_TRIES
+        self._caption_failed = 0  # the last message that failed: it goes to the back of the line
+        self._caption_ticks_off = self._caption_next_off = 0
+        self._off: set[int] = set()  # the not-indexed channels leftovers were looked for under
+        self._leftovers: dict[int, int] = {}  # channel id -> server id, still to look up
         self.tick.start()
 
     def cog_unload(self) -> None:
@@ -71,7 +96,11 @@ class SearchIndex(commands.Cog):
     async def _describe_waiting(self) -> None:
         """Describe a few of the historical images the backfill came across and add the
         descriptions to their messages' searchable text (best-effort). The post is fetched
-        again: its image links expire, and it may have been deleted since."""
+        again: its image links expire, and it may have been deleted since. A post stays in
+        the backlog until its images are described, or can't ever be."""
+        if self._caption_ticks_off:
+            self._caption_ticks_off -= 1
+            return
         try:
             async with session_scope() as session:
                 if await session.scalar(select(ImageBacklog.message_id).limit(1)) is None:
@@ -91,7 +120,11 @@ class SearchIndex(commands.Cog):
                         .join(SearchMessage, SearchMessage.message_id == ImageBacklog.message_id)
                         .join(Guild, Guild.id == SearchMessage.guild_id)
                         .where(Guild.approved.is_(True))
-                        .order_by(ImageBacklog.message_id.desc())
+                        # Newest first, going on from the last failure and then round again.
+                        .order_by(
+                            ImageBacklog.message_id >= self._caption_failed,
+                            ImageBacklog.message_id.desc(),
+                        )
                         .limit(CAPTIONS_PER_TICK * 2)
                     )
                 ).all()
@@ -104,11 +137,25 @@ class SearchIndex(commands.Cog):
             try:
                 message = await self.bot.get_partial_messageable(channel_id).fetch_message(message_id)
                 images = await download_images(message)
-                caption = await describe_images(images) if images else ""
+                if not images and image_attachments(message):
+                    raise RuntimeError("none of its images could be read")
+                caption = await describe_images(images, raises=True)
+                self._caption_next_off = 0
             except (discord.NotFound, discord.Forbidden):
                 pass
-            except Exception:
+            except Exception as exc:
+                self._caption_failed = message_id
+                if _out_of_reach(exc) or await cant_describe_now(exc):
+                    log.warning("older images are waiting to be described: %r", exc)
+                    self._caption_ticks_off = self._caption_next_off
+                    self._caption_next_off = min(self._caption_next_off * 2 + 1, CAPTION_TICKS_OFF)
+                    return
+                self._caption_failures[message_id] += 1
+                if self._caption_failures[message_id] < CAPTION_TRIES:
+                    log.warning("couldn't describe the images in message %s yet: %r", message_id, exc)
+                    continue
                 log.exception("couldn't describe the images in message %s", message_id)
+            self._caption_failures.pop(message_id, None)
             async with session_scope() as session:
                 await store_image_description(session, message_id=message_id, caption=caption)
                 await session.execute(
@@ -122,7 +169,8 @@ class SearchIndex(commands.Cog):
         self, guild: discord.Guild, channel_id: int
     ) -> discord.abc.GuildChannel | discord.Thread | None:
         """A channel or thread by id, fetching from the API for uncached (e.g.
-        archived) threads. None if it's gone or unreadable."""
+        archived) threads. None if it's gone or unreadable. Raises when Discord can't be
+        reached, since the channel may well be there."""
         ch = guild.get_channel_or_thread(channel_id)
         if ch is not None:
             return ch
@@ -130,63 +178,111 @@ class SearchIndex(commands.Cog):
             return await self.bot.fetch_channel(channel_id)
         except (discord.NotFound, discord.Forbidden):
             return None
-        except Exception:
+        except Exception as exc:
+            if _out_of_reach(exc):
+                raise
             log.exception("couldn't resolve channel %s", channel_id)
             return None
 
     async def _discover_threads(self, guild: discord.Guild, parent) -> None:
         """Roster a parent's threads (active + recent archived) so the backfill
-        reaches them. New rows only — existing thread rows keep their progress."""
+        reaches them. New rows only — existing thread rows keep their progress. Raises when
+        Discord can't be reached: the parent has to stay pending, because its threads are
+        looked for only once."""
         threads = list(getattr(parent, "threads", []) or [])
         try:
             async for t in parent.archived_threads(limit=ARCHIVE_LIMIT):
                 threads.append(t)
         except discord.Forbidden:
             pass
-        except Exception:
+        except Exception as exc:
+            if _out_of_reach(exc):
+                raise
             log.exception("couldn't list archived threads for %s", parent.id)
         if not threads:
             return
-        added = 0
         async with session_scope() as session:
-            for t in threads:
-                if await session.get(GuildChannelInfo, t.id) is not None:
-                    continue
-                session.add(
-                    GuildChannelInfo(
-                        channel_id=t.id,
-                        guild_id=guild.id,
-                        name=t.name,
-                        category=getattr(parent, "name", ""),
-                        kind="thread",
-                        parent_id=parent.id,
-                    )
-                )
-                added += 1
+            added = await roster_threads(
+                session, guild.id, parent.id, getattr(parent, "name", ""), [(t.id, t.name) for t in threads]
+            )
         if added:
             log.info("rostered %d threads under #%s", added, getattr(parent, "name", parent.id))
+
+    async def _clear_leftover_threads(self) -> None:
+        """Delete what's indexed from threads whose channel isn't. A thread first met through
+        a message used to go unrecorded, so it was indexed whatever its channel's setting, and
+        stayed when that was turned off. Discord has to say which channel each one is under.
+        They're looked for once per run for each channel that's not indexed."""
+        try:
+            is_off = (GuildChannelInfo.kind != "thread") & GuildChannelInfo.index_enabled.is_(False)
+            async with session_scope() as session:
+                off = {
+                    channel_id: guild_id
+                    for channel_id, guild_id in await session.execute(
+                        select(GuildChannelInfo.channel_id, GuildChannelInfo.guild_id).where(
+                            is_off, GuildChannelInfo.guild_id.in_([g.id for g in self.bot.guilds])
+                        )
+                    )
+                }
+                for guild_id in {off[channel_id] for channel_id in off.keys() - self._off}:
+                    indexed = select(SearchMessage.channel_id).where(SearchMessage.guild_id == guild_id)
+                    # A leftover thread may have been recorded since, by a new message in it.
+                    fine = select(GuildChannelInfo.channel_id).where(
+                        GuildChannelInfo.guild_id == guild_id,
+                        func.coalesce(GuildChannelInfo.parent_id, 0).not_in(
+                            select(GuildChannelInfo.channel_id).where(is_off)
+                        ),
+                    )
+                    for channel_id in set(await session.scalars(indexed.distinct())) - set(
+                        await session.scalars(fine)
+                    ):
+                        self._leftovers[channel_id] = guild_id
+                self._off = set(off)
+            for channel_id, guild_id in list(self._leftovers.items())[:LEFTOVERS_PER_TICK]:
+                guild = self.bot.get_guild(guild_id)
+                thread = await self._resolve(guild, channel_id) if guild else None
+                if isinstance(thread, discord.Thread) and thread.parent_id:
+                    async with session_scope() as session:
+                        if await session.scalar(
+                            select(GuildChannelInfo.channel_id).where(
+                                is_off, GuildChannelInfo.channel_id == thread.parent_id
+                            )
+                        ):
+                            gone = await purge_search_rows(
+                                session,
+                                SearchMessage.guild_id == guild_id,
+                                SearchMessage.channel_id == channel_id,
+                            )
+                            log.info("search-index: removed %d message(s) from a not-indexed channel's thread", gone)
+                        await roster_threads(
+                            session, guild_id, thread.parent_id, getattr(thread.parent, "name", ""),
+                            [(thread.id, thread.name)],
+                        )
+                del self._leftovers[channel_id]
+        except Exception:
+            log.exception("couldn't clear out threads that aren't meant to be indexed")
 
     async def _backfill_channel(
         self, guild: discord.Guild, channel_id: int, last_id: int | None, budget: list[int]
     ) -> int:
         """Index the next pages of a channel's history. ``budget`` is how many more posts with
         images this tick may put aside for describing."""
-        channel = await self._resolve(guild, channel_id)
-        # Forums hold no messages of their own — roster their posts (threads) instead.
-        if isinstance(channel, discord.ForumChannel):
-            await self._discover_threads(guild, channel)
-        if not isinstance(channel, (discord.TextChannel, discord.Thread)):
-            await self._finish(channel_id)
-            return 0
-        # Discover a text channel's threads once, at the start of its backfill.
-        if isinstance(channel, discord.TextChannel) and last_id is None:
-            await self._discover_threads(guild, channel)
-
         cursor = last_id
         total = 0
         added = 0  # exact number of messages indexed this pass (new rows written)
         done = False
         try:
+            channel = await self._resolve(guild, channel_id)
+            # Forums hold no messages of their own — roster their posts (threads) instead.
+            if isinstance(channel, discord.ForumChannel):
+                await self._discover_threads(guild, channel)
+            if not isinstance(channel, (discord.TextChannel, discord.Thread)):
+                await self._finish(channel_id)
+                return 0
+            # Discover a text channel's threads once, at the start of its backfill.
+            if isinstance(channel, discord.TextChannel) and last_id is None:
+                await self._discover_threads(guild, channel)
+
             for n in range(PAGES_PER_TICK):
                 if n:
                     await asyncio.sleep(PAGE_GAP)
@@ -202,8 +298,11 @@ class SearchIndex(commands.Cog):
                 if done:
                     break
             await self._log_progress(channel_id, channel.name, added, done=done)
-        except discord.Forbidden:
-            await self._finish(channel_id)  # unreadable
+        except discord.Forbidden:  # unreadable
+            try:
+                await self._finish(channel_id)
+            except Exception:
+                log.exception("couldn't mark channel %s done", channel_id)
         except Exception:
             log.exception("search backfill failed for channel %s", channel_id)
         return total
@@ -319,6 +418,7 @@ class SearchIndex(commands.Cog):
 
     @tasks.loop(seconds=TICK_SECONDS)
     async def tick(self) -> None:
+        await self._clear_leftover_threads()
         # Scan pending channels across every guild the bot is in (capped per tick), and only
         # those the operator has approved: reading a waiting server's history and describing
         # its images spends the operator's Gemini quota on a server they haven't let in. A
@@ -338,6 +438,8 @@ class SearchIndex(commands.Cog):
                             GuildChannelInfo.backfill_done.is_(False),
                             GuildChannelInfo.index_enabled.is_(True),  # never walk "not indexed" channels
                         )
+                        # Any of them, so a few that can't be read don't hold up the rest.
+                        .order_by(func.random())
                         .limit(CHANNELS_PER_TICK)
                     )
                 ).all()
@@ -353,7 +455,10 @@ class SearchIndex(commands.Cog):
         # DMs can't be paged from Discord, but they're already in the message table —
         # copy any not-yet-indexed DM messages (guild 0) into the search index.
         await self._backfill_dm_index()
-        await self._describe_waiting()
+        try:
+            await self._describe_waiting()
+        except Exception:  # raised out of here, it would end the loop
+            log.exception("describing older images failed")
 
     @tick.before_loop
     async def _before(self) -> None:

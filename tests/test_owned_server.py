@@ -15,15 +15,19 @@ and docker saw it.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import functools
 import io
 import json
 import logging
 import os
+import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import asyncssh
@@ -62,6 +66,27 @@ exec shared-docker "$@"
 USERMOD_STUB = r"""#!/bin/bash
 [ -n "$AS_ROOT" ] || exit 1
 echo "$*" >> "$GROUP_FILE"
+"""
+
+# An update partway through its pull: it holds the lock that makes updates take turns, and ends
+# when it's told to. In place of olisar-update.sh.
+UPDATE_IN_ITS_PULL = r"""#!/bin/bash
+! command -v flock >/dev/null 2>&1 || { exec 9>"${TMPDIR:-/tmp}/olisar-update.lock" && flock 9; }
+sleep 30 9>&- >/dev/null 2>&1 &
+trap 'kill $!; echo "update ended" >> "$STUB_LOG"; exit 143' TERM
+: > "$HOME/pulling"
+wait
+"""
+
+# The fake machine has a docker group, and its Docker socket is the group's. Whoever runs the
+# tests may have neither, and the step that asks must not go on to change this computer.
+GETENT_STUB = r"""#!/bin/bash
+[ "$*" = "group docker" ] || exec /usr/bin/getent "$@"
+"""
+
+STAT_STUB = r"""#!/bin/bash
+[ "${!#}" = /var/run/docker.sock ] || exec /usr/bin/stat "$@"
+echo "socket 996"
 """
 
 # The groups are the fake account's. Whoever runs the tests may be in the docker group.
@@ -135,6 +160,10 @@ class OwnedServerTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
         from tests.schema import create_schema
 
+        # A lock that something waited for belongs to that test's event loop.
+        gate = mock.patch.object(remote, "_gate", asyncio.Lock())
+        gate.start()
+        self.addCleanup(gate.stop)
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name)
@@ -149,7 +178,7 @@ class OwnedServerTests(unittest.IsolatedAsyncioTestCase):
         for name, body in (
             ("docker", DOCKER_GATE), ("shared-docker", shared.DOCKER_STUB), ("curl", shared.CURL_STUB), ("sudo", SUDO_STUB),
             ("uname", shared.UNAME_STUB), ("df", shared.DF_STUB), ("usermod", USERMOD_STUB),
-            ("id", ID_STUB),
+            ("id", ID_STUB), ("getent", GETENT_STUB), ("stat", STAT_STUB),
             ("pgrep", "#!/bin/sh\n"),  # dockerd is running
         ):
             (stubs / name).write_text(body)
@@ -303,7 +332,7 @@ class OwnedServerTests(unittest.IsolatedAsyncioTestCase):
         got = await self.check()
         self.assertEqual((got["ok"], got["stage"], got["needs_password"]), (False, "access", True), got)
         self.assertEqual(got["will"], ["docker_group"])
-        self.assertTrue(got["fix"].startswith("sudo usermod -aG docker "), got["fix"])
+        self.assertTrue(got["fix"].startswith("sudo groupadd -f docker && sudo usermod -aG docker "), got["fix"])
         self.assertEqual((got["host"], got["user"], got["port"], got["bots"]), ("127.0.0.1", "sam", self.port, 0))
         self.assertEqual((got["machine"]["arch"], got["machine"]["docker"]), ("arm64", "28.1.1"))
 
@@ -493,6 +522,80 @@ class OwnedServerTests(unittest.IsolatedAsyncioTestCase):
                         (after.hosting_mode, after.server_host, after.server_ssh_port, after.server_ssh_privkey),
                         ("server", before.server_host, self.port, before.server_ssh_privkey),
                     )
+
+    async def test_a_bot_isnt_moved_while_its_server_is_being_updated(self) -> None:
+        """An update that found the bot running starts it again once the release is there, so
+        a bot stopped for a move partway through one comes back up: under the copy of its
+        database, or as a second bot on the same token once the move has started it here."""
+        async with self.coming_home() as started:
+            async with remote._gate:  # what an automatic update holds while the server's script runs
+                got = await asyncio.wait_for(migrate.move(None, "local", "", ""), 30)
+            self.assertEqual(got["ok"], False, got)
+            self.assertIn("updating", got["error"])
+            started.assert_not_awaited()
+            self.assertEqual((await remote._load()).hosting_mode, "server")
+            self.assertFalse([c for c in self.docker_calls() if "compose stop" in c], "it was stopped under the update")
+
+    async def test_an_update_waits_for_a_move_to_finish(self) -> None:
+        async with self.coming_home():
+            export, during = remote.export_data, []
+            reconcile = mock.AsyncMock(return_value={})
+
+            async def with_an_update(src, staging, app_dir) -> None:
+                update = asyncio.create_task(remote.autoupdate())  # a launch, or a reconnect in another window
+                await asyncio.sleep(0.05)
+                during.append((reconcile.await_count, update))
+                await export(src, staging, app_dir)
+
+            with mock.patch.object(remote, "export_data", with_an_update), mock.patch.object(remote, "_reconcile", reconcile):
+                got = await migrate.move(None, "local", "", "")
+                self.assertTrue(got["ok"], got)
+                ((ran, update),) = during
+                self.assertEqual(ran, 0, "an update started on a server whose bot was being moved")
+                await update
+            reconcile.assert_awaited_once()
+
+    async def test_a_setting_saved_during_a_move_goes_to_where_the_bot_is_now(self) -> None:
+        """It waits its turn, and by then the bot can be on another server."""
+        config = SimpleNamespace(server_host="old.example")
+        connect = mock.AsyncMock(side_effect=OSError("that's enough"))
+        with mock.patch.object(remote, "_load", mock.AsyncMock(return_value=config)), \
+                mock.patch.object(remote, "_connect", connect):
+            async with remote._gate:
+                saving = asyncio.create_task(remote.set_tunnel_key("tskey-new"))
+                await asyncio.sleep(0.05)
+                config.server_host = "new.example"
+            await saving
+        self.assertEqual([call.args[0].host for call in connect.await_args_list], ["new.example"])
+
+    async def test_an_update_the_app_lost_track_of_is_ended_before_the_data_is_copied(self) -> None:
+        """Closed during an update, or cut off from the server, the app leaves the script
+        running there, about to start the bot again: under the copy, if a move stopped it."""
+        self.authorize()
+        self.group.touch()
+        self.assertTrue((await self.deploy())["ok"])
+        script = self.home / "olisar" / "olisar-update.sh"
+        script.write_text(UPDATE_IN_ITS_PULL)
+        self.addCleanup(subprocess.run, ["pkill", "-f", str(script).replace(".sh", "[.]sh")])
+        server = remote.server_of(await remote._load())
+        conn = await remote._connect(server)
+        try:
+            update = await conn.create_process("bash ~/olisar/olisar-update.sh")
+            update.stdin.write_eof()
+            async with asyncio.timeout(20):
+                while not (self.home / "pulling").exists():
+                    await asyncio.sleep(0.05)
+            with mock.patch.object(remote, "_volume_name", mock.AsyncMock(return_value="olisar_olisar-data")):
+                await remote.export_data(server, self.home.parent / "staging")
+            calls = self.docker_calls()
+            self.assertIn("update ended", calls, "the update was left running")
+            self.assertEqual((await asyncio.wait_for(update.wait(), 20)).exit_status, 143)
+        finally:
+            conn.close()
+        if shutil.which("flock"):  # without it there's nothing to wait on, as for the script itself
+            ended = calls.index("update ended")
+            self.assertEqual([c for c in calls[:ended] if "compose stop" in c], [], "the bot was stopped under the update")
+            self.assertIn("compose stop", calls[ended + 1])
 
     async def test_a_deploy_that_fails_is_told_in_a_sentence(self) -> None:
         self.authorize()

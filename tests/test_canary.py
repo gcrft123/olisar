@@ -145,6 +145,11 @@ class CanaryTests(unittest.TestCase):
                 result, _ = _run([_resp_with_call(), _Api(code, "overloaded")])
                 self.assertEqual(result.status, "inconclusive")
 
+    def test_a_model_that_doesnt_answer_in_time_is_inconclusive(self):
+        """Overloaded, the same as a 503. Nothing in the chain needs editing."""
+        result, _ = _run([_resp_with_call(), TimeoutError("gemini-3.8-flash didn't answer")])
+        self.assertEqual(result.status, "inconclusive")
+
     def test_a_retired_model_is_still_a_failure(self):
         """Permanent and actionable — the chain needs editing, so this must not be muted."""
         result, _ = _run([_Api(404, "This model is no longer available.")])

@@ -62,6 +62,7 @@ async def replace_context_items(
                 guild_id=guild_id,
                 channel_id=channel_id,
                 channel_name=channel_name,
+                author_id=it.get("author_id"),
                 author_name=(it.get("author_name") or "")[:128],
                 content=content,
                 message_id=it.get("message_id"),

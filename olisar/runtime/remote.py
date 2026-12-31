@@ -235,17 +235,22 @@ async def _list_installs(conn) -> list[dict]:
 
 
 def remembered_app_dir(cfg: AppConfig | None, server: Target) -> str:
-    """The install this bot remembers running as, for a deploy onto ``server``, or "".
+    """The install this bot remembers running as on ``server``, or "".
 
-    ``server_app_dir`` once it's set, which a reset keeps. Blank is what every bot deployed
-    before one VM could run several has, and means ``~/olisar``, but it's also what a bot
-    that never deployed has: so it only counts while the bot still points at ``server``."""
-    name = ((getattr(cfg, "server_app_dir", "") or "") if cfg is not None else "").strip()
-    if valid_app_dir(name):
-        return name
-    if cfg is not None and server_of(cfg).key == server.key:
-        return APP_DIR
-    return ""
+    ``server_app_dir`` is a directory on the server the bot points at, or, after a reset,
+    on the one ``server_app_dir_at`` names. It says nothing about any other server: the first
+    bot on every one of them is in ``~/olisar``. Blank is what every bot deployed before one
+    VM could run several has, and means ``~/olisar``, but it's also what a bot that never
+    deployed has: so it only counts while the bot still points at ``server``."""
+    if cfg is None:
+        return ""
+    name = (getattr(cfg, "server_app_dir", "") or "").strip()
+    if (cfg.server_host or "").strip():
+        if server_of(cfg).key != server.key:
+            return ""
+        return name if valid_app_dir(name) else APP_DIR
+    was_on = getattr(cfg, "server_app_dir_at", "") or ""
+    return name if valid_app_dir(name) and was_on == server.key else ""
 
 
 def choose_app_dir(
@@ -683,11 +688,14 @@ async def _install_managed(conn, app_dir: str) -> None:
 
 async def deploy(
     host: str, user: str, env_text: str, *, port: object = None, password: str = "", node_follows: bool = False,
+    switch: bool = True,
 ) -> dict:
     """Get the server ready the way ``check`` said (Docker, on Linux), install the updater,
     write the .env, then let the updater put the newest release on the VM and start it (or
     start the newer one an existing install already runs; see ``hold``). On success, persist
-    the connection and switch the app into server-hosting mode.
+    the connection and switch the app into server-hosting mode. A move passes ``switch=False``
+    and gets what would have been saved back as ``config``: the bot it deployed has none of
+    its data yet (see ``import_data``).
 
     The install goes wherever ``choose_app_dir`` says: over this bot's own install if the VM
     has one, else alongside whatever other bots are there. Returns ``app_dir`` so a move can
@@ -791,20 +799,22 @@ async def deploy(
             "app_dir": app_dir, "log": "\n".join(log_lines),
         }
     conn.close()
-    await runtime_config.save(
+    config = dict(
         server_host=server.host, server_ssh_user=server.user, server_ssh_port=server.port, server_app_dir=app_dir,
-        hosting_mode="server", configured=True,
+        server_app_dir_at="", hosting_mode="server", configured=True,
         # The VM is on the newest release as of this build, so the launch after this one
         # has nothing to reconcile (see ``autoupdate``). One that kept its own release
         # wasn't brought level with anything, so the next launch looks again.
         server_synced_version=current_version() if tag == target else "",
     )
+    if switch:
+        await runtime_config.save(**config)
     await runtime_config.session_secret()
     # Still ``ok``: the bot is installed and running, and saved as this app's server, so the
     # control panel can replace the key. The wizard shows ``console_error`` instead of moving on.
     return {
         "ok": True, "platform": platform, "app_dir": app_dir, "console_error": console_error, "notes": notes,
-        "log": "\n".join(log_lines),
+        "log": "\n".join(log_lines), **({} if switch else {"config": config}),
     }
 
 
@@ -848,12 +858,12 @@ async def connect(host: str, user: str, app_dir: str = "", *, port: object = Non
     cfg = await _load()
     owner = owner_of(cfg)
     if not app_dir:
-        remembered = (getattr(cfg, "server_app_dir", "") or "") if cfg is not None else ""
+        remembered = remembered_app_dir(cfg, server)
         mine = [i["dir"] for i in installs if owner and i.get("owner") == owner]
         if len(mine) == 1:
             app_dir = mine[0]  # the one this bot deployed
-        elif any(i["dir"] == remembered for i in installs):
-            app_dir = remembered  # the one this bot ran as before a reset
+        elif any(i["dir"] == remembered and i.get("owner", "") in ("", owner) for i in installs):
+            app_dir = remembered  # the one this bot ran as here, unless another bot's mark is on it
         elif len(installs) == 1:
             app_dir = installs[0]["dir"]
         else:
@@ -878,7 +888,7 @@ async def connect(host: str, user: str, app_dir: str = "", *, port: object = Non
     _forget_vm_token(server, app_dir)
     await runtime_config.save(
         server_host=server.host, server_ssh_user=server.user, server_ssh_port=server.port, server_app_dir=app_dir,
-        hosting_mode="server", configured=True,
+        server_app_dir_at="", hosting_mode="server", configured=True,
         # The stamp describes a *particular* VM (``_apply_update`` only writes it while the
         # app is still pointed at the one it updated), and this is a different one — or the
         # same one reset behind our back, which is what Reconnect is for. Either way what we
@@ -1097,16 +1107,16 @@ async def _apply_env(key: str, value: str, *, check=None) -> dict:
 
     Recreated, not restarted: a restarted container keeps the environment it was created
     with, the old value included."""
-    cfg = await _load()
-    if not (cfg and cfg.server_host):
-        return {"ok": False, "error": "No server configured yet."}
-    try:
-        conn = await _connect(server_of(cfg))
-    except Exception as exc:  # noqa: BLE001
-        return {"ok": False, "error": str(exc)}
-    app_dir = app_dir_of(cfg)
-    try:
-        async with _gate:  # not while an update is recreating the same container
+    async with _gate:  # not while an update is recreating the same container
+        cfg = await _load()
+        if not (cfg and cfg.server_host):
+            return {"ok": False, "error": "No server configured yet."}
+        try:
+            conn = await _connect(server_of(cfg))
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "error": str(exc)}
+        app_dir = app_dir_of(cfg)
+        try:
             refused = await check(conn, app_dir) if check else ""
             if refused:
                 return {"ok": False, "error": refused}
@@ -1116,10 +1126,10 @@ async def _apply_env(key: str, value: str, *, check=None) -> dict:
             await _on(conn).write_env(conn, app_dir, _set_env_line(env_text, key, value) + "\n")
             await _on(conn).recreate(conn, app_dir)
             probe = await _settled_probe(conn, app_dir)
-    except Exception as exc:  # noqa: BLE001
-        return {"ok": False, "error": str(exc)}
-    finally:
-        conn.close()
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "error": str(exc)}
+        finally:
+            conn.close()
     if probe["url"]:
         return {"ok": True, "url": probe["url"]}
     if probe["health"] == "starting":
@@ -1487,7 +1497,9 @@ async def _apply_update(conn, server: Target, app_dir: str, server_version: str)
 
 _auto: dict = {"running": False, "reason": ""}
 _tasks: set[asyncio.Task] = set()
-_gate = asyncio.Lock()  # one reconcile at a time — a boot and an adopt can land together
+# One reconcile at a time — a boot and an adopt can land together. A move holds it too
+# (``migrate._move``): it stops the container an update would start again.
+_gate = asyncio.Lock()
 
 
 # Statuses ``olisar-update.sh`` emits when it never reached a release at all: GitHub or
@@ -1508,7 +1520,7 @@ def decided(result: dict) -> bool:
     return bool(status) and status not in _UNDECIDED_STATUSES
 
 
-def decide(*, client: str, server: str, synced: str) -> str:
+def decide(*, client: str, server: str, synced: str, unfinished: bool = False) -> str:
     """Why the VM should be updated right now, or ``""`` to leave it alone.
 
     ``client``  the version of this build        ``server``  the version the VM is running
@@ -1529,8 +1541,11 @@ def decide(*, client: str, server: str, synced: str) -> str:
     if synced and not is_newer(client, synced):
         return ""
     if server:
-        # The VM's version is readable, so it answers the question on its own.
-        return "client-ahead" if is_newer(client, server) else ""
+        # The VM's version is readable, so it answers the question on its own. ``unfinished``:
+        # it's on this build's release, by an update that was cut off before the bot came up.
+        if is_newer(client, server):
+            return "client-ahead"
+        return "unfinished" if unfinished and not is_newer(server, client) else ""
     # No readable version (a container that has never started, or an image from before the
     # OCI labels). Fall back to the app's own history: this build is newer than the one that
     # last reconciled the VM, which is what a relaunch after a self-update looks like.
@@ -1589,6 +1604,7 @@ async def _reconcile() -> dict:
             client=client,
             server=state.get("version") or "",
             synced=cfg.server_synced_version or "",
+            unfinished=bool(state.get("applying")),
         )
         if not reason:
             return {"skipped": "up-to-date", "version": state.get("version") or ""}
@@ -2009,11 +2025,14 @@ async def _download_docs(sftp, remote_dir: str, local_dir: Path) -> None:
         await sftp.get(remote, str(local_dir / name), follow_symlinks=True)
 
 
-async def import_data(server: Target, src_dir: Path, app_dir: str = APP_DIR, *, tunnel_key: str = "") -> None:
+async def import_data(
+    server: Target, src_dir: Path, app_dir: str = APP_DIR, *, tunnel_key: str = "", before_start=None,
+) -> None:
     """Load a staged `olisar.db` (+ `kb_uploads/` and `tailscale/`) from `src_dir` into ``~/<app_dir>``'s data
     and (re)start the bot. It must already be deployed there. Removes any stale WAL/SHM so the
     replaced DB opens clean. ``tunnel_key`` is the Tailscale key a deploy with ``node_follows``
-    left out."""
+    left out. ``before_start`` is awaited once the data is in place: until then the copy it
+    came from is the bot's, and from then on this one is, started yet or not."""
     conn = await _connect(server)
     try:
         await _on(conn).stop_for_import(conn, app_dir)
@@ -2032,6 +2051,9 @@ async def import_data(server: Target, src_dir: Path, app_dir: str = APP_DIR, *, 
                 raise RuntimeError("Couldn't read this bot's configuration on the server.")
             await _on(conn).write_env(conn, app_dir, _set_env_line(env_text, "TAILSCALE_AUTH", tunnel_key) + "\n")
         await _on(conn).load_import(conn, app_dir)
+        if before_start is not None:
+            await before_start()
+        await _on(conn).power(conn, app_dir, "up")
     finally:
         conn.close()
 
@@ -2128,11 +2150,13 @@ class _Linux:
 
     @staticmethod
     async def logs(conn, app_dir: str, which: str, lines: int) -> str:
-        cmd = f"cd ~/{app_dir} && dk compose logs --tail {lines} --no-color 2>/dev/null || true"
+        cmd = f"cd ~/{app_dir} && dk compose logs --tail {lines} --no-color 2>/dev/null"
         if which == "funnel":
             # Match the local funnel-log filter: tunnel loggers + the sidecar URL/error markers.
             cmd += " | grep -Ei 'olisar\\.tunnel|olisar\\.api\\.tunnel|tailscale|funnel|ts\\.net|OLISAR_FUNNEL_(URL|ERROR)'"
-        return await _run(conn, cmd, timeout=40)
+        # Last: ahead of the grep, ``true`` was all the grep was given to filter. Here it also
+        # covers a tail with no funnel lines in it, which grep alone reports as a failure.
+        return await _run(conn, f"{cmd} || true", timeout=40)
 
     @staticmethod
     async def activity(conn, app_dir: str, timeout: float) -> tuple[str, str]:
@@ -2142,7 +2166,9 @@ class _Linux:
     @staticmethod
     async def stop_for_export(conn, app_dir: str) -> str:
         """Stop the bot and return the folder in ``~/<app_dir>`` its data can be copied from."""
-        await _run(conn, f"cd ~/{app_dir} && dk compose stop", timeout=120)
+        # An update this app isn't waiting on any more (it was closed during one, or cut off
+        # from it) is still running here, and would start the bot again under the copy.
+        await _Linux.stop_if_there(conn, app_dir)
         vol = await _volume_name(conn, app_dir)
         await _empty_staging(conn, app_dir, "export")
         await _run(
@@ -2166,7 +2192,7 @@ class _Linux:
 
     @staticmethod
     async def load_import(conn, app_dir: str) -> None:
-        """Replace the bot's data with what's in ``~/<app_dir>/import``, and start it."""
+        """Replace the bot's data with what's in ``~/<app_dir>/import``."""
         vol = await _volume_name(conn, app_dir)
         await _run(
             conn,
@@ -2181,7 +2207,6 @@ class _Linux:
             "if [ -d /v/tailscale ]; then chown -R $(stat -c %u:%g /v) /v/tailscale; chmod -R u+rwX,go= /v/tailscale; fi'",
             timeout=600,
         )
-        await _run(conn, f"cd ~/{app_dir} && dk compose up -d", timeout=180)
 
 
 _LINUX = _Linux()

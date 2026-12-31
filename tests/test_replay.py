@@ -382,6 +382,42 @@ class RedactionTests(_Case):
         self.assertNotIn("promised snacks", text)
         self.assertNotIn(f'"{BRAM}"', text)
 
+    async def forgotten_before(self, patch, real) -> dict:
+        """The report of a run bram ran /forget-me during, just before ``real`` was first
+        called (``patch`` puts a stand-in in its place). Advanced to its end, as the bot's
+        tick would."""
+        from olisar.memory.purge import forget_user
+
+        rid, forgotten = await self.new_run(), []
+
+        async def forget_first(*args):
+            if not forgotten:
+                forgotten.append(BRAM)
+                async with session_scope() as s:
+                    await forget_user(s, guild_ids=[HOME], user_id=BRAM)
+            return await real(*args)
+
+        with patch(forget_first):
+            for _ in range(3):
+                if await runner.advance(rid, FakeRoster()) != "gone":
+                    break
+        run = await self.run_row(rid)
+        self.assertEqual(run.status, "done")
+        return run.report
+
+    async def test_forget_me_reaches_a_replay_that_had_saved_their_words(self) -> None:
+        report = await self.forgotten_before(
+            lambda fn: mock.patch.dict(runner.STEP_FN, {"moments": fn}), runner.STEP_FN["moments"])
+        self.assertNotIn("promised snacks", json.dumps(report, ensure_ascii=False))
+        self.assertNotIn(str(BRAM), report["people"])
+
+    async def test_forget_me_reaches_a_replay_that_had_only_read_their_words(self) -> None:
+        # The last thing the count step looks up, with the messages it read still unsaved.
+        report = await self.forgotten_before(
+            lambda fn: mock.patch.object(runner, "_last_answer", fn), runner._last_answer)
+        self.assertNotIn("promised snacks", json.dumps(report, ensure_ascii=False))
+        self.assertNotIn(str(BRAM), report["people"])
+
 
 class ClearMemoryTests(_Case):
     async def clear(self) -> dict:

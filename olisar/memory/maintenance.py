@@ -19,7 +19,7 @@ from sqlalchemy import and_, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from olisar.config import settings
-from olisar.context import name_map
+from olisar.context import hang, name_map
 from olisar.db.engine import session_scope
 from olisar.db.models import (
     ChannelAllowlist,
@@ -277,7 +277,7 @@ async def run_glossary() -> None:
                     continue
                 names = await name_map(session, {m.author_id for m in msgs})
                 transcript = "\n".join(
-                    f"{names.get(m.author_id, str(m.author_id))}: {m.content}" for m in msgs
+                    f"{names.get(m.author_id, str(m.author_id))}: {hang(m.content)}" for m in msgs
                 )
                 await extract_and_store_facts(
                     session, guild_id=guild_id, channel_id=channel_id, transcript=transcript
@@ -333,7 +333,7 @@ async def mine_glossary_now(guild_id: int) -> dict:
     added_total = mined_total = 0
     for channel_id, batch in _channel_batches(items, lambda it: it[3]):
         transcript = "\n".join(
-            f"{names.get(aid, str(aid))}: {content}" for (_id, aid, content, _ch) in batch
+            f"{names.get(aid, str(aid))}: {hang(content)}" for (_id, aid, content, _ch) in batch
         )
         async with session_scope() as session:
             added_total += await extract_and_store_facts(
@@ -392,7 +392,7 @@ async def deep_mine_glossary_now(guild_id: int) -> dict:
 
     added_total = 0
     for channel_id, batch in _channel_batches(items, lambda it: it[2]):
-        transcript = "\n".join(f"{name}: {content}" for (name, content, _ch) in batch)
+        transcript = "\n".join(f"{name}: {hang(content)}" for (name, content, _ch) in batch)
         async with session_scope() as session:
             added_total += await extract_and_store_facts(
                 session, guild_id=guild_id, channel_id=channel_id, transcript=transcript

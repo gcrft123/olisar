@@ -81,45 +81,6 @@ def message_text(message: discord.Message) -> str:
     return "\n".join(chunks).strip()
 
 
-def _raw_embed_text(embed: dict) -> str:
-    """``_embed_text`` for a raw gateway embed dict (used by raw edit events,
-    where we only have the JSON payload, not a parsed ``discord.Embed``)."""
-    parts: list[str] = []
-    for key in ("title", "description", "url"):
-        if embed.get(key):
-            parts.append(embed[key])
-    author = (embed.get("author") or {}).get("name")
-    if author:
-        parts.append(author)
-    for field in embed.get("fields", []) or []:
-        name = (field.get("name") or "").strip()
-        value = (field.get("value") or "").strip()
-        joined = f"{name}: {value}".strip(": ").strip()
-        if joined:
-            parts.append(joined)
-    footer = (embed.get("footer") or {}).get("text")
-    if footer:
-        parts.append(footer)
-    return " — ".join(p for p in parts if p)
-
-
-def raw_message_text(data: dict) -> str:
-    """``message_text`` for the raw payload in a ``RawMessageUpdateEvent`` — the
-    edited message often isn't in the cache, so we rebuild from the gateway dict."""
-    chunks: list[str] = []
-    if data.get("content"):
-        chunks.append(data["content"])
-    for embed in data.get("embeds", []) or []:
-        text = _raw_embed_text(embed)
-        if text:
-            chunks.append(f"[embed: {text}]")
-    for att in data.get("attachments", []) or []:
-        filename = att.get("filename", "file")
-        is_image = (att.get("content_type") or "").startswith("image/")
-        chunks.append(f"[image: {filename}]" if is_image else f"[file: {filename}]")
-    return "\n".join(chunks).strip()
-
-
 async def resolve_reply(message: discord.Message) -> tuple[str, str] | None:
     """The ``(author display name, text)`` of the message this one replies to, or
     ``None`` when it isn't a reply / the target was deleted / can't be fetched.
@@ -226,7 +187,10 @@ _GIF_FETCH_TIMEOUT = 6.0
 
 
 def _host_allowed(url: str) -> bool:
-    host = (urlparse(url).hostname or "").lower()
+    try:
+        host = (urlparse(url).hostname or "").lower()
+    except ValueError:  # brackets around something that isn't an IPv6 address
+        return False
     return any(host == s or host.endswith("." + s) for s in _GIF_HOST_SUFFIXES)
 
 

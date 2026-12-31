@@ -16,7 +16,7 @@ import { AI_STUDIO_KEYS, usd, type Billing } from './billing'
 import { botName } from './botname'
 import { Icon } from './icons'
 import { modelName } from './models'
-import { Loading, PageHead } from './pages'
+import { Loading, PageHead } from './pages/page-parts'
 import { Badge, Section, Segmented, useAsync, usePoll } from './ui'
 
 type ChainModel = {

@@ -36,7 +36,10 @@ from olisar.db.models import (
     GuildChannelInfo,
     GuildConfig,
     Message,
+    SearchMessage,
+    UserProfile,
     snowflake_time,
+    utcnow,
 )
 from olisar.gemini.embeddings import embed_query
 from olisar.gemini.rate_limiter import RateLimitExceeded
@@ -278,6 +281,11 @@ async def _vec_pass(
                 Message.id.in_(list(dist.keys())),
                 _scope_orm(Message, guilds, dm_channels),
                 Message.author_is_bot == False,  # noqa: E712
+                # Memory holds messages the index was told to leave out: a channel that
+                # isn't indexed, or an author who turned search off.
+                select(SearchMessage.id)
+                .where(SearchMessage.message_id == Message.message_id)
+                .exists(),
             )
         )
     ).all()
@@ -308,7 +316,24 @@ async def _context_pass(
     rows = (
         await session.scalars(
             select(ChannelContextItem)
-            .where(_scope_orm(ChannelContextItem, guilds, dm_channels))
+            .where(
+                _scope_orm(ChannelContextItem, guilds, dm_channels),
+                # By channel, not by message: a snapshot has posts from while Olisar was
+                # offline, which the index doesn't.
+                ChannelContextItem.channel_id.not_in(
+                    select(GuildChannelInfo.channel_id).where(
+                        GuildChannelInfo.index_enabled.is_(False)
+                    )
+                ),
+                # The snapshot itself has these authors' posts, for replies to read.
+                ~select(UserProfile.user_id)
+                .where(
+                    UserProfile.user_id == ChannelContextItem.author_id,
+                    UserProfile.guild_id == ChannelContextItem.guild_id,
+                    or_(UserProfile.search_opt_out.is_(True), UserProfile.pause_until > utcnow()),
+                )
+                .exists(),
+            )
             .order_by(ChannelContextItem.id.desc())
             .limit(400)
         )

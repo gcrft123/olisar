@@ -24,6 +24,9 @@ An install is a folder in the account's home, with the same names and rules as o
                     is how anything here knows whether it's up: a pid means nothing after a
                     reboot, and Windows has no way to ask about one without risk.
   last-update.json  what the last update did, as olisar-update.sh writes it
+  applying.json     {"tag", "before"}: an update moved the bot to ``tag``, and nothing has seen
+                    it healthy there yet. ``before`` is what server.json said until then.
+  apply.lock        locked by an update for as long as it runs, so there's one at a time
 
 ``status`` is polled, so only the standard library is imported until an operation needs more.
 """
@@ -55,6 +58,7 @@ HEALTH_TIMEOUT = 420   # seconds a release gets to pass its health check, as oli
 UP_TIMEOUT = 60        # for the supervisor to start a bot (it waits 10 s between starts of one)
 STOP_TIMEOUT = 30      # for a bot to exit by itself
 SERVICE_DOWN = "Olisar's service isn't running on that computer, so the bot can't start. Restart the computer, or set the server up again."
+BUSY = "The server is in the middle of another update. Try again in a few minutes."
 STOPPED = "was stopped"
 
 # The file a Tailscale device's keys are in, in its state directory.
@@ -168,20 +172,20 @@ class Install:
             port += 1
         return port
 
-    def prune(self) -> None:
-        """Delete every release but the current one, the one before it, and the one this runs
-        from: Windows keeps the files that are in use, which leaves half a release behind."""
+    def prune(self, keep: str = "") -> None:
+        """Delete every release but the current one, the one before it, ``keep`` and the one this
+        runs from: Windows keeps the files that are in use, which leaves half a release behind."""
         cfg, own = self.config(), _bundle()
         for path in (self.dir / "app").iterdir():
-            if path.name not in (cfg.get("tag"), cfg.get("previous")) and path != own:
+            if path.name not in (cfg.get("tag"), cfg.get("previous"), keep) and path != own:
                 shutil.rmtree(path, ignore_errors=True)
 
     # ── the running bot ──────────────────────────────────────────────────────────
 
-    def lock(self):
+    def lock(self, name: str = "run.lock"):
         """The running bot's lock, held until the returned file is closed (which the end of the
-        process does), or None when a running bot has it."""
-        f = open(self.dir / "run.lock", "ab")  # noqa: SIM115 — returned open
+        process does), or None when a running bot has it. ``apply.lock`` is an update's."""
+        f = open(self.dir / name, "ab")  # noqa: SIM115 — returned open
         try:
             if os.name == "nt":
                 import msvcrt
@@ -256,21 +260,25 @@ class Install:
             time.sleep(0.5)
         return "The bot stops as soon as it starts." if self._tried_since(wall) else SERVICE_DOWN
 
-    def wait_healthy(self, tag: str, restart: str) -> str:
-        """"" once the run asked for as ``restart`` is up on ``tag`` and healthy, else why not."""
+    def wait_healthy(self, tag: str, restart: str | None) -> str:
+        """"" once the run asked for as ``restart`` (None: any run) is up on ``tag`` and healthy,
+        else why not."""
         began, wall, starts = time.monotonic(), time.time(), set()
         while (waited := time.monotonic() - began) < HEALTH_TIMEOUT:
             if self.off.exists():
                 return STOPPED
             run = self.run_info()
-            if run.get("tag") == tag and run.get("restart") == restart:
+            there = run.get("tag") == tag and restart in (None, run.get("restart"))
+            if there:
                 starts.add((run.get("started_at"), run.get("pid")))
                 up = self.running()
                 if up and self.answers():
                     return ""
                 if len(starts) >= 3 and not up:
                     return "keeps stopping"
-            elif waited > UP_TIMEOUT:
+                # With no run asked for, this one may have ended before the wait began.
+                there = restart is not None or up or self._tried_since(wall)
+            if not there and waited > UP_TIMEOUT:
                 return "stops as soon as it starts" if self._tried_since(wall) else SERVICE_DOWN
             time.sleep(1)
         return f"didn't start within {HEALTH_TIMEOUT // 60} minutes"
@@ -326,7 +334,19 @@ class Install:
             "ok": True, "state": state, "health": health, "started_at": run.get("started_at", ""),
             "health_at": _now() if healthy else "", "version": run.get("tag") or cfg.get("tag") or "",
             "published": _read_json(self.data / "state.json"), "logs": "\n".join(log),
+            "applying": self._unfinished(cfg),
         }
+
+    def _unfinished(self, cfg: dict) -> str:
+        """The release an update moved the bot to and was cut off before finishing, or "". An
+        update that's still running will finish it."""
+        if not self._cut_off(cfg):
+            return ""
+        held = self.lock("apply.lock")
+        if held is None:
+            return ""
+        held.close()
+        return cfg.get("tag") or ""
 
     def _console(self, lines: int) -> list[str]:
         """The end of what the latest run printed, after the end of what the one before it did:
@@ -416,7 +436,24 @@ class Install:
         """Move the bot onto ``tag``, which is already unpacked in ``app/``, and go back to the
         release it was on if the new one isn't healthy. The counterpart of olisar-update.sh,
         with its statuses and its rules: never to an older release, and a stopped bot is moved
-        but stays stopped, unless ``start``."""
+        but stays stopped, unless ``start``.
+
+        One at a time. A second one would start the bot again, and the first, waiting for the
+        run it had asked for, would take that for a release that doesn't start and undo it."""
+        held = self.lock("apply.lock")
+        for _ in range(20):  # a status check takes the lock for an instant
+            if held is not None:
+                break
+            time.sleep(0.25)
+            held = self.lock("apply.lock")
+        if held is None:
+            return {"ok": False, "error": BUSY}
+        try:
+            return self._apply(tag, start)
+        finally:
+            held.close()
+
+    def _apply(self, tag: str, start: bool) -> dict:
         cfg = self.config()
         current = cfg.get("tag") or ""
         on = bool(current) and not self.off.exists()
@@ -425,20 +462,82 @@ class Install:
                 return self._stay(tag, current, "server-ahead", start, on,
                                   f"the server is on {display(current)}, which is newer than {display(tag)}")
             if current and same_version(current, tag):
+                if cut_off := self._cut_off(cfg):
+                    return self._finish(current, cut_off["before"], start)
                 return self._stay(tag, current, "up-to-date", start, on, f"already on {tag}")
+            waits = on or start
+            if current and waits:
+                # Before server.json, so that there's no moment it says ``tag`` without this.
+                before = {"tag": current, "previous": cfg.get("previous") or ""}
+                _write(self.dir / "applying.json", json.dumps({"tag": tag, "before": before}) + "\n")
+            else:
+                self._settle()
             self.save(tag=tag, previous=current)
-            if not on and not start:
+            if not waits:
                 return self._report(tag, True, "staged", f"set to {tag}; the bot is stopped, so it wasn't started", updated=True)
-            why = self.wait_healthy(tag, self.bounce())
-            if not why:
-                self.prune()
-                return self._report(tag, True, "updated", f"updated to {tag} and healthy", updated=True)
-            if why == STOPPED:
-                return self._report(tag, False, "stopped", f"set to {tag}, but the bot was stopped before it was up", updated=True)
-            return self._roll_back(tag, cfg, why)
+            return self._conclude(tag, cfg, self.wait_healthy(tag, self.bounce()))
         finally:
             # Written by the app before the download, for the console's "Updating…".
             (self.data / "updating.json").unlink(missing_ok=True)
+
+    def _conclude(self, tag: str, before: dict, why: str, keep: str = "") -> dict:
+        """What an update does once it knows how the bot's start on ``tag`` went. Only then is
+        it no longer under way: ended anywhere before this, the next one picks it up."""
+        if not why:
+            self.prune()
+            report = self._report(tag, True, "updated", f"updated to {tag} and healthy", updated=True)
+        elif why == STOPPED:
+            report = self._report(tag, False, "stopped", f"set to {tag}, but the bot was stopped before it was up", updated=True)
+        else:
+            report = self._roll_back(tag, before, why, keep)
+        self._settle()
+        return report
+
+    # ── an update that was cut off ───────────────────────────────────────────────
+    # The tool was killed while it waited for the bot, or the computer went down. server.json
+    # already names the new release, so without a record every later update would find the
+    # bot on it and leave it there, started or not.
+
+    def _cut_off(self, cfg: dict) -> dict:
+        """``applying.json``, when it's about the release in ``cfg``, else {}. One about
+        another release is left from an update that was cut off while it went back."""
+        record = _read_json(self.dir / "applying.json")
+        before = record.get("before")
+        about = record.get("tag") and record.get("tag") == cfg.get("tag")
+        return record if about and isinstance(before, dict) and before.get("tag") else {}
+
+    def _settle(self) -> None:
+        """Nothing is under way any more. Windows refuses to delete a file while another
+        process reads it, which is only ever for a moment."""
+        for _ in range(20):
+            try:
+                (self.dir / "applying.json").unlink(missing_ok=True)
+                return
+            except OSError:
+                time.sleep(0.1)
+
+    def confirm(self, tag: str) -> None:
+        """For the bot running ``tag``, over and over: once it's healthy, an update to ``tag``
+        is over, whether or not its tool lived to see it. Without this, a bot that stopped
+        weeks later for another reason would be taken back to the release before."""
+        if _read_json(self.dir / "applying.json").get("tag") == tag and self.answers():
+            self._settle()
+
+    def _finish(self, tag: str, before: dict, start: bool) -> dict:
+        """Finish the update to ``tag`` that was cut off, as it would have: the bot hasn't been
+        healthy on ``tag`` yet (see ``confirm``). A bot that's up isn't started again, since it
+        may be about to be, and any run of it will do."""
+        if self.off.exists() and not start:
+            why = STOPPED
+        else:
+            why = self.wait_healthy(tag, self.bounce() if start else None)
+        if why == SERVICE_DOWN:  # nothing can start, so nothing was learned about ``tag``
+            return self._report(tag, False, "unhealthy", why, why=why, log=self._last_log())
+        if not (self.dir / "app" / before["tag"]).is_dir():
+            before = {}
+        # This may run from the release before, and ``tag`` is left whole as it is when it
+        # goes back by itself: its bot may not have let go of every file yet.
+        return self._conclude(tag, before, why, keep=tag)
 
     def _stay(self, tag: str, current: str, status: str, start: bool, on: bool, message: str) -> dict:
         if not start:
@@ -451,13 +550,13 @@ class Install:
             return self._report(tag, True, status, f"{message}; applied its configuration")
         return self._report(tag, True, "started", f"{message}; started the bot")
 
-    def _roll_back(self, tag: str, before: dict, why: str) -> dict:
+    def _roll_back(self, tag: str, before: dict, why: str, keep: str = "") -> dict:
         log = self._last_log()
         if not before.get("tag"):
             return self._report(tag, False, "unhealthy", f"{tag} {why}, and there's no earlier release to go back to", why=why, log=log)
         self.save(tag=before["tag"], previous=before.get("previous") or "")
         still = self.wait_healthy(before["tag"], self._new_run())
-        self.prune()
+        self.prune(keep)
         status, message = (
             ("rollback-unhealthy", f"{tag} {why}, and going back to {before['tag']} didn't fix it") if still not in ("", STOPPED)
             else ("rolled-back", f"{tag} {why}; went back to {before['tag']}")
@@ -554,6 +653,8 @@ def serve(path: str, setup_logging) -> None:
 
         def watch() -> None:
             while not install.told_to_stop(tag, restart):
+                with contextlib.suppress(Exception):  # this thread is also how the bot is stopped
+                    install.confirm(tag)
                 time.sleep(1)
             loop.call_soon_threadsafe(stop.set)
             # ``stop`` is only looked at once the database is ready, and closing down can hang.

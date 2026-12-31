@@ -1,13 +1,14 @@
 """Gateway listeners that keep Olisar's stored copies honest when Discord changes.
 
-* **edit** — recompute the message's text (content + embeds + attachments) and
+* **edit** — recompute the message's text (content + embeds + attachments + stickers) and
   overwrite it in memory, the search index, and context snapshots.
 * **delete / bulk delete** — purge the message(s) from all three, pruning vectors.
 
 These use the *raw* events so they fire even for messages not in the bot's cache
 (anything older than the current session), which is most of what gets edited or
-deleted. Editing only updates text — a re-added image isn't re-captioned (rare);
-a full re-description happens on the next ``/olisar reindex``.
+deleted. Editing only updates text: an image keeps the description it was given, and one
+added by an edit gets none. ``/olisar reindex`` describes only messages it adds, so the
+channel's index has to be cleared first to describe its images again.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ import logging
 import discord
 from discord.ext import commands
 
-from bot.content import raw_message_text
+from bot.content import message_text
 from olisar.db.engine import session_scope
 from olisar.memory.revisions import apply_delete, apply_edit
 
@@ -31,10 +32,10 @@ class Events(commands.Cog):
     @commands.Cog.listener()
     async def on_raw_message_edit(self, payload: discord.RawMessageUpdateEvent) -> None:
         data = payload.data or {}
-        # Ignore partial updates that carry no visible payload (pins, flags, etc.).
+        # Ignore partial updates that carry no visible payload.
         if not any(k in data for k in ("content", "embeds", "attachments")):
             return
-        new_text = raw_message_text(data)
+        new_text = message_text(payload.message)
         if not new_text:
             return
         try:

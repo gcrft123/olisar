@@ -9,7 +9,7 @@ requires-python = ">=3.11"
 # (web crawler, document parsers) are added in the `knowledge` optional group so
 # the base install stays fast.
 dependencies = [
-    "discord.py>=2.4",          # Discord gateway + slash commands
+    "discord.py>=2.5",          # Discord gateway + slash commands
     "google-genai>=1.0",        # Gemini SDK: chat, embeddings, search grounding
     "SQLAlchemy[asyncio]>=2.0",  # async ORM
     "aiosqlite>=0.20",          # async SQLite driver

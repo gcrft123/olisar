@@ -160,6 +160,34 @@ class SplitMessagesTest(unittest.TestCase):
         fence = "`" * 3
         self.assertEqual(split_messages(f"{fence}\nx = '💀a'\n{fence}"), [f"{fence}\nx = '💀a'\n{fence}"])
 
+    def test_an_emoji_that_belongs_to_the_next_word_stays_with_it(self) -> None:
+        for body in (
+            "ask in #💬general",
+            "ask in 🤖bot-commands",
+            "go read #💀deaths first",
+            "the 💬general channel is better",
+            "that was so ✨special✨",
+            "that was so 😎cool😎 of you",
+            "that was 😎very cool😎 of you",
+            "ok ||💀snape dies||",
+            "nah ||he 💀dies|| lol",
+            "[📖docs](https://x.y)",
+            "see [the 😭saddest docs](https://x.y)",
+            "`🔥fire`",
+            "run `echo 💀could swear` now",
+            "that's **so 😭sad** honestly",
+            "gg ★Nova",
+            "gg 💀Reaper",
+            "ask dark💀knight about it",
+            "💀could swear nyx had that",
+            "🎉Game night is on friday",
+        ):
+            with self.subTest(body=body):
+                self.assertEqual(split_messages(body), [body])
+
+    def test_a_jammed_face_breaks_before_an_i(self) -> None:
+        self.assertEqual(split_messages("oh no 💀I forgot"), ["oh no 💀", "I forgot"])
+
     def test_marker_and_blank_lines_combine(self) -> None:
         self.assertEqual(split_messages("a[[break]]b\n\nc"), ["a", "b", "c"])
 
@@ -169,6 +197,11 @@ class SplitMessagesTest(unittest.TestCase):
 
     def test_strip_breaks_keeps_line_breaks(self) -> None:
         self.assertEqual(strip_breaks("first line\nsecond line"), "first line\nsecond line")
+
+    def test_strip_breaks_adds_no_line_breaks_at_an_emoji(self) -> None:
+        for body in ("yellow dustballs 💀could swear nyx had that tint", "ask in #💬general"):
+            with self.subTest(body=body):
+                self.assertEqual(strip_breaks(body), body)
 
 
 class SendPacedTest(unittest.IsolatedAsyncioTestCase):

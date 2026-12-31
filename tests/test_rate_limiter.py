@@ -39,6 +39,22 @@ class ChatExhaustedTests(unittest.TestCase):
         self.assertFalse(limiter.chat_exhausted())
 
 
+class RestTests(unittest.TestCase):
+    def test_a_short_rest_doesnt_replace_a_longer_one(self):
+        """A 503 rests a model and its aliases for 15 seconds. One of them could still be
+        two minutes from the end of a rate limit, or an hour from being retried as retired."""
+        limiter = RateLimiter()
+        limiter.penalize("m")
+        limiter.penalize("m", seconds=15)
+        self.assertGreater(limiter.back_in("m"), 100)
+
+    def test_a_longer_rest_replaces_a_short_one(self):
+        limiter = RateLimiter()
+        limiter.penalize("m", seconds=15)
+        limiter.penalize("m")
+        self.assertGreater(limiter.back_in("m"), 100)
+
+
 class UnionChainTests(unittest.TestCase):
     def test_every_model_any_server_replies_through_best_first(self):
         chains = [model_chain("gemini-2.5-flash"), model_chain("gemini-3.6-flash")]

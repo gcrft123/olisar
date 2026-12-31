@@ -89,17 +89,25 @@ async def _purge(session: AsyncSession, model, *where, vectors: str | None = Non
     together with its vectors (``vectors`` names the vec0 table) and committed on its own.
     A purge cut off partway leaves every row either gone with its vector or still there
     with it, and running it again finishes the job. Returns how many rows went."""
+    # The ids are read before the batch's transaction starts, and SQLite gives a deleted
+    # newest row's id to the next row stored. By id alone, a message deleted on Discord just
+    # then took the next message stored with it, anyone's, in any server. So the delete
+    # applies ``where`` again (inside a CASE, as in purge_search_rows), and only the rows it
+    # took lose their vectors.
+    still = case((and_(*where), 1), else_=0) == 1
     total = 0
     busy_since = time.monotonic()
     while True:
         ids = list(await session.scalars(select(model.id).where(*where).limit(PURGE_BATCH)))
         if not ids:
             return total
+        gone = list(await session.scalars(
+            delete(model).where(model.id.in_(ids), still).returning(model.id)
+        ))
         if vectors:
-            await delete_embedding(session, vectors, *ids)
-        await session.execute(delete(model).where(model.id.in_(ids)))
+            await delete_embedding(session, vectors, *gone)
         await session.commit()
-        total += len(ids)
+        total += len(gone)
         if time.monotonic() - busy_since >= _WORK_BEFORE_YIELD:
             await asyncio.sleep(_YIELD)
             busy_since = time.monotonic()

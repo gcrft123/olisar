@@ -19,6 +19,7 @@ import logging
 import discord
 from discord.ext import commands
 
+from olisar import guild_approval
 from olisar.db.engine import session_scope
 from olisar.db.models import Guild, utcnow
 from olisar.memory.writer import extract_roles, upsert_profile, upsert_roster
@@ -46,8 +47,9 @@ class Members(commands.Cog):
         self.bot = bot
 
     async def _sync_member(self, member: discord.Member) -> bool:
-        """Store one member's profile. False for a bot, which gets none."""
-        if not is_member_author(member):
+        """Store one member's profile. False when there's none to store: for a bot, or in a
+        server waiting for the operator's approval."""
+        if not is_member_author(member) or guild_approval.is_pending(member.guild.id):
             return False
         async with session_scope() as session:
             await upsert_profile(session, guild_id=member.guild.id, **_profile(member))
@@ -56,7 +58,7 @@ class Members(commands.Cog):
     async def _sync_guild(self, guild: discord.Guild) -> int:
         """Store every member's profile. Returns how many there are, bots left out."""
         # discord.py loads the full list before on_ready. It's fetched again only when that
-        # came up short (a server that's down, or too slow to send it).
+        # came up short (a server too slow to send it).
         members = guild.members if guild.chunked else [m async for m in guild.fetch_members(limit=None)]
         people = [m for m in members if is_member_author(m)]
         for start in range(0, len(people), BATCH):
@@ -72,21 +74,33 @@ class Members(commands.Cog):
                 row.roster_synced_at = utcnow()
                 row.roster_count = count
 
+    async def _backfill(self, guild: discord.Guild) -> None:
+        if guild.unavailable:
+            return  # its roles aren't known, and would be stored as none; it's done once it's back
+        if guild_approval.is_pending(guild.id):
+            return  # nothing is stored there yet; it's done once it's approved
+        try:
+            count = await self._sync_guild(guild)
+        except Exception:
+            log.exception("member backfill failed for guild %s", guild.id)
+            return
+        try:
+            await self._record_sync(guild.id, count)
+        except Exception:  # noqa: BLE001 — the roster itself is already stored
+            log.exception("couldn't record the roster sync for guild %s", guild.id)
+        log.info("synced %d members for guild %s", count, guild.id)
+
     @commands.Cog.listener()
     async def on_provisioned(self) -> None:
         """Backfill the roster for every guild the bot is in, once connected and the guilds
         cog has recorded them (on every ``on_ready``)."""
         for guild in self.bot.guilds:
-            try:
-                count = await self._sync_guild(guild)
-            except Exception:
-                log.exception("member backfill failed for guild %s", guild.id)
-                continue
-            try:
-                await self._record_sync(guild.id, count)
-            except Exception:  # noqa: BLE001 — the roster itself is already stored
-                log.exception("couldn't record the roster sync for guild %s", guild.id)
-            log.info("synced %d members for guild %s", count, guild.id)
+            await self._backfill(guild)
+
+    @commands.Cog.listener()
+    async def on_guild_provisioned(self, guild: discord.Guild) -> None:
+        """The same for one the guilds cog recorded later: added, back up, or approved."""
+        await self._backfill(guild)
 
     @commands.Cog.listener()
     async def on_member_join(self, member: discord.Member) -> None:

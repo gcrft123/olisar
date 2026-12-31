@@ -21,6 +21,10 @@ the new host's first start, before the data is there, is without Tailscale (``re
 A destination VM that already runs other bots gets this one alongside them (see
 ``remote.deploy``); the data goes into whichever install directory the deploy chose.
 
+The profile says the bot runs on the destination only once its data is there, just before it
+starts on it. A move that's cut short (the app quit, a crash, a power cut) then leaves one copy
+with the data that the profile points at: the old one until that save, the new one after.
+
 Integrity: the source writer is always stopped first — a local bot via ``server.stop_bot`` +
 ``engine.reset_engine`` (which disposes the pool and flushes the WAL into the ``.db``), a VM
 via ``docker compose stop`` — so the SQLite file is self-contained before it's copied.
@@ -56,7 +60,13 @@ _moving = False
 
 
 def is_moving() -> bool:
+    """Whether a move is under way. The bot and its Tailscale device are stopped here for one,
+    and until its data has arrived this is still where the profile says it runs: started
+    again from the console or the tray, it would run beside the copy on the server."""
     return _moving
+
+
+MOVING = "This bot is being moved. Try again when the move has finished."
 
 
 # ── local file / sqlite helpers ─────────────────────────────────────────────────
@@ -196,10 +206,13 @@ async def _snapshot_config() -> dict:
             "discord_client_secret": _g(c, "discord_client_secret"),
             "target_guild_id": int((c.target_guild_id or 0) if c else 0),
             "session_secret": _g(c, "session_secret"),
+            "tunnel_enabled": bool(c.tunnel_enabled) if c else False,
+            "tunnel_hostname": _g(c, "tunnel_hostname"),
             "tunnel_node": _g(c, "tunnel_node"),
             "tunnel_token": _g(c, "tunnel_token"),
             "server_host": _g(c, "server_host"),
             "server_app_dir": _g(c, "server_app_dir"),
+            "server_app_dir_at": _g(c, "server_app_dir_at"),
             "server_synced_version": _g(c, "server_synced_version"),
             "hosting_mode": _g(c, "hosting_mode") or "local",
             "server_ssh_user": _g(c, "server_ssh_user") or "ubuntu",
@@ -286,6 +299,7 @@ async def _restore_config(snap: dict, env: dict[str, str]) -> None:
         hosting_mode="local",
         server_host="",
         server_app_dir="",
+        server_app_dir_at="",
         configured=True,
     )
     async with session_scope() as s:
@@ -343,21 +357,31 @@ async def _move(app, target: str, host: str, user: str, port: object, password: 
 
     if _moving:
         return {"ok": False, "error": "A move is already in progress."}
+    # An update that found the bot running starts it again once the release is there, whatever
+    # stopped it in between: under the copy of its data, or beside the copy the move started.
+    # So neither begins while the other runs. The lock is also held for the look at the
+    # server every launch starts with, which is over in seconds.
+    if remote._gate.locked():
+        return {
+            "ok": False,
+            "error": "Olisar is still checking or updating this bot’s server. Try again in a few minutes.",
+        }
     _moving = True
     try:
-        if dest is not None:
-            # Before the bot is stopped where it runs now: a server that would turn the deploy
-            # away does it here, with the bot still up.
-            found = await remote.check(dest.host, dest.user, port=dest.port, password=password)
-            if not found["ok"]:
-                return {k: found[k] for k in ("ok", "platform", "error", "needs_password", "fix", "stage")}
-        if cur_mode == "local" and target == "server":
-            return {**await _local_to_server(app, dest, password, snap), "platform": found["platform"]}
-        if cur_mode == "server" and target == "local":
-            return await _server_to_local(app, current, snap)
-        if cur_mode == "server" and target == "server":
-            return {**await _server_to_server(app, current, dest, password, snap), "platform": found["platform"]}
-        return {"ok": False, "error": f"Unsupported move: {cur_mode} → {target}."}
+        async with remote._gate:
+            if dest is not None:
+                # Before the bot is stopped where it runs now: a server that would turn the
+                # deploy away does it here, with the bot still up.
+                found = await remote.check(dest.host, dest.user, port=dest.port, password=password)
+                if not found["ok"]:
+                    return {k: found[k] for k in ("ok", "platform", "error", "needs_password", "fix", "stage")}
+            if cur_mode == "local" and target == "server":
+                return {**await _local_to_server(app, dest, password, snap), "platform": found["platform"]}
+            if cur_mode == "server" and target == "local":
+                return await _server_to_local(app, current, snap)
+            if cur_mode == "server" and target == "server":
+                return {**await _server_to_server(app, current, dest, password, snap), "platform": found["platform"]}
+            return {"ok": False, "error": f"Unsupported move: {cur_mode} → {target}."}
     except Exception as exc:  # noqa: BLE001 — surfaced to the operator
         log.exception("bot move %s → %s failed", cur_mode, target)
         return {"ok": False, "error": str(exc)}
@@ -365,9 +389,11 @@ async def _move(app, target: str, host: str, user: str, port: object, password: 
         _moving = False
 
 
-# Where a bot runs, among what ``_snapshot_config`` reads.
+# Where a bot runs, and whether this computer publishes its console, among what
+# ``_snapshot_config`` reads: what a move to a server changes once the data is there.
 _WHERE = (
-    "hosting_mode", "server_host", "server_ssh_user", "server_ssh_port", "server_app_dir", "server_synced_version",
+    "hosting_mode", "server_host", "server_ssh_user", "server_ssh_port", "server_app_dir", "server_app_dir_at",
+    "server_synced_version", "tunnel_enabled", "tunnel_hostname",
 )
 
 
@@ -425,16 +451,24 @@ async def _local_to_server(app, dest: Target, password: str, snap: dict) -> dict
         await asyncio.to_thread(_finalize_db, str(staging / "olisar.db"), remote.VM_KB)
 
         steps.append(f"Deploying Olisar to {dest.host} (this takes a few minutes)…")
-        dep = await remote.deploy(  # flips this profile to server mode on success
-            dest.host, dest.user, env, port=dest.port, password=password, node_follows=node,
+        dep = await remote.deploy(
+            dest.host, dest.user, env, port=dest.port, password=password, node_follows=node, switch=False,
         )
         app_dir = dep.get("app_dir") or ""
         if not dep.get("ok"):
             steps.append(dep.get("log", ""))
             raise RuntimeError(dep.get("error") or "Deploy failed.")
 
+        async def switch() -> None:
+            # Not before its data is there: a move cut short until then (the app quit, a crash)
+            # leaves the bot this computer's, and the next launch runs it here. Its device
+            # goes in the same save, or that launch would bring it up here beside the server's.
+            await runtime_config.save(**dep["config"], tunnel_enabled=False, tunnel_hostname="")
+
         steps.append("Uploading your bot’s data to the server…")
-        await remote.import_data(dest, staging, app_dir, tunnel_key=snap.get("tunnel_token") or "")
+        await remote.import_data(
+            dest, staging, app_dir, tunnel_key=snap.get("tunnel_token") or "", before_start=switch,
+        )
     except Exception as exc:  # noqa: BLE001 — surfaced to the operator
         # The local bot was stopped for the copy: start it again, so a failed move doesn't
         # strand the operator with a dead bot.
@@ -448,7 +482,6 @@ async def _local_to_server(app, dest: Target, password: str, snap: dict) -> dict
 
     # The device is the server's now. A copy left here could be started again, by the tray's
     # switch or by setting the bot up afresh, and take the address from the server.
-    await runtime_config.save(tunnel_enabled=False, tunnel_hostname="")
     if node:
         shutil.rmtree(paths.tailscale_state_dir(), ignore_errors=True)
     steps.append("Done — the bot now runs on your server. The old local copy is kept as a backup.")
@@ -506,6 +539,7 @@ async def _server_to_local(app, src: Target, snap: dict) -> dict:
 
 
 async def _server_to_server(app, src: Target, dest: Target, password: str, snap: dict) -> dict:
+    from olisar import runtime_config
     from olisar.runtime import remote
 
     src_dir = remote.app_dir_of_name(snap.get("server_app_dir"))
@@ -526,8 +560,8 @@ async def _server_to_server(app, src: Target, dest: Target, password: str, snap:
         node = _stage_node(staging)
 
         steps.append(f"Deploying Olisar to {dest.host}…")
-        dep = await remote.deploy(  # updates this profile's server_host
-            dest.host, dest.user, env, port=dest.port, password=password, node_follows=node,
+        dep = await remote.deploy(
+            dest.host, dest.user, env, port=dest.port, password=password, node_follows=node, switch=False,
         )
         app_dir = dep.get("app_dir") or ""
         if not dep.get("ok"):
@@ -537,6 +571,8 @@ async def _server_to_server(app, src: Target, dest: Target, password: str, snap:
         steps.append(f"Uploading data to {dest.host}…")
         await remote.import_data(
             dest, staging, app_dir, tunnel_key=remote.parse_env(env).get("TAILSCALE_AUTH", ""),
+            # Until its data is there, this bot's server is still the old one.
+            before_start=lambda: runtime_config.save(**dep["config"]),
         )
     except Exception as exc:  # noqa: BLE001 — surfaced to the operator
         left = await _undo(snap, dest, app_dir)

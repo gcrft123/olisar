@@ -15,7 +15,9 @@ that needs it most.
 from __future__ import annotations
 
 import functools
+import os
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -41,6 +43,25 @@ def row_count(path: Path) -> int:
         return int(conn.execute("SELECT count(*) FROM t").fetchone()[0])
     finally:
         conn.close()
+
+
+# A boot whose process ends halfway through copying the database, as a power cut would end it.
+DIES_MID_COPY = """
+import os, sqlite3, sys
+from olisar.runtime import dbbackup
+
+class Dying(sqlite3.Connection):
+    def backup(self, target):
+        def progress(status, remaining, total):
+            if remaining * 2 < total:
+                os._exit(9)
+        super().backup(target, pages=1, progress=progress)
+
+connect = sqlite3.connect
+sqlite3.connect = lambda *args, **kwargs: connect(*args, factory=Dying, **kwargs)
+dbbackup._clone_snapshot = lambda src, dst: False
+dbbackup.before_migration(sys.argv[1], "1.3.1")
+"""
 
 
 class DbBackupTests(unittest.TestCase):
@@ -120,6 +141,72 @@ class DbBackupTests(unittest.TestCase):
         self.assertFalse((self.dir / "olisar.db.version").exists())
         dbbackup.record_version(self.db, "1.3.1")
         self.assertEqual((self.dir / "olisar.db.version").read_text("utf-8"), "1.3.1")
+
+    def test_a_second_boot_keeps_the_copy_from_before_the_upgrade(self) -> None:
+        """A boot that dies partway through the migration is started again within seconds, and
+        by then the database is half migrated. The copy from before must not be replaced by it."""
+        make_db(self.db, rows=3)
+        dbbackup.record_version(self.db, "1.3.0")
+        out = dbbackup.before_migration(self.db, "1.3.1")
+        with sqlite3.connect(self.db) as con:
+            con.execute("DROP TABLE t")
+        self.assertEqual(dbbackup.before_migration(self.db, "1.3.1"), out)
+        self.assertEqual(row_count(Path(str(out))), 3)
+
+    def test_a_second_boot_keeps_the_copy_of_a_database_with_no_marker(self) -> None:
+        make_db(self.db, rows=3)
+        out = dbbackup.before_migration(self.db, "1.3.1")
+        with sqlite3.connect(self.db) as con:
+            con.execute("DROP TABLE t")
+        dbbackup.before_migration(self.db, "1.3.1")
+        self.assertEqual(row_count(Path(str(out))), 3)
+
+    def test_an_old_copy_is_replaced_once_the_upgrade_finished(self) -> None:
+        """Going back to the old version and upgrading again is a new upgrade, and what was
+        written in between is only in a new copy."""
+        make_db(self.db, rows=2)
+        dbbackup.record_version(self.db, "1.3.0")
+        dbbackup.before_migration(self.db, "1.3.1")
+        dbbackup.record_version(self.db, "1.3.1")
+        dbbackup.record_version(self.db, "1.3.0")
+        with sqlite3.connect(self.db) as con:
+            con.execute("INSERT INTO t (id) VALUES (100)")
+        out = dbbackup.before_migration(self.db, "1.3.1")
+        self.assertEqual(row_count(Path(str(out))), 3)
+
+    def test_an_old_copy_is_replaced_after_a_build_without_this_guard_ran(self) -> None:
+        """A failed update goes back to the release before it. A release from before this was
+        fixed only writes the marker again when it has started."""
+        make_db(self.db, rows=2)
+        marker = self.dir / "olisar.db.version"
+        dbbackup.record_version(self.db, "1.3.0")
+        os.utime(marker, (1_700_000_000, 1_700_000_000))
+        dbbackup.before_migration(self.db, "1.3.1")
+        marker.write_text("1.3.0", encoding="utf-8")
+        os.utime(marker, (1_700_000_500, 1_700_000_500))
+        with sqlite3.connect(self.db) as con:
+            con.execute("INSERT INTO t (id) VALUES (100)")
+        out = dbbackup.before_migration(self.db, "1.3.1")
+        self.assertEqual(row_count(Path(str(out))), 3)
+
+    def test_an_old_unknown_copy_is_replaced(self) -> None:
+        make_db(self.db, rows=3)
+        make_db(self.dir / "olisar.db.pre-unknown", rows=1)
+        out = dbbackup.before_migration(self.db, "1.3.1")
+        self.assertEqual(row_count(Path(str(out))), 3)
+
+    def test_a_copy_that_dies_partway_is_not_left_as_the_snapshot(self) -> None:
+        make_db(self.db, rows=5000)
+        dbbackup.record_version(self.db, "1.3.0")
+        died = subprocess.run(
+            [sys.executable, "-c", DIES_MID_COPY, str(self.db)],
+            cwd=Path(__file__).resolve().parent.parent, capture_output=True, text=True,
+        )
+        self.assertEqual(died.returncode, 9, died.stderr)
+        self.assertFalse((self.dir / "olisar.db.pre-1.3.0").exists())
+        out = dbbackup.before_migration(self.db, "1.3.1")
+        self.assertEqual(row_count(Path(str(out))), 5000)
+        self.assertEqual([p.name for p in self.dir.glob("*snapshot-tmp*")], [])
 
     def test_version_with_path_characters_cannot_escape_the_directory(self) -> None:
         make_db(self.db)

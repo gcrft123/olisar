@@ -325,8 +325,11 @@ class RateLimiter:
     def penalize(
         self, model: str, seconds: float = COOLDOWN_SECONDS, reason: str = "a rate limit"
     ) -> None:
-        self._cooldown_until[model] = time.monotonic() + seconds
-        log.info("model %s parked for %.0fs after %s", model, seconds, reason)
+        """Rest ``model`` for ``seconds``, or for what's left of a longer rest it's already on."""
+        now = time.monotonic()
+        until = max(self._cooldown_until.get(model, 0.0), now + seconds)
+        self._cooldown_until[model] = until
+        log.info("model %s parked for %.0fs after %s", model, until - now, reason)
 
     def spare(self, model: str, share: float = 0.5) -> int:
         """How many more requests background work can send ``model`` this minute while leaving

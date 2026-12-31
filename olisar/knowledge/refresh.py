@@ -33,10 +33,10 @@ REFRESHABLE_TYPES = (KBSourceType.url, KBSourceType.website)
 MIN_INTERVAL_HOURS = 1
 MAX_INTERVAL_HOURS = 8760
 
-# A source is claimed by flipping it to ``crawling``; if the process dies before it writes
-# the result, the row is stranded there and its schedule stops forever. Anything still
-# claimed after this long is treated as abandoned and re-queued. The ceiling is deliberately
-# far above a real crawl, which starts no page after an hour (CRAWL_DEADLINE in
+# A source is claimed by flipping it to ``crawling``; if neither the result nor an error can
+# be written, the row is stranded there, schedule and all, until the bot starts again. One
+# still claimed after this long is treated as abandoned and re-queued. The ceiling is
+# deliberately far above a real crawl, which starts no page after an hour (CRAWL_DEADLINE in
 # olisar.knowledge.crawler), so this can only fire on a claim nobody is holding.
 STALE_CLAIM_HOURS = 2
 

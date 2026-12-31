@@ -2,7 +2,8 @@
 
 Run:  uv run python -m unittest tests.test_activity_recording -v
 
-Covered: each of Olisar's own replies keeps how it was reached and what it answered; a member
+Covered: each of Olisar's own replies keeps how it was reached and what it answered, and each
+of its messages is stored as it's sent; a member
 keeps when they joined and the guild when its roster was last synced (bots not counted); a
 fact the ``remember`` tool saves keeps its server message but never a DM's; and the status it
 sets and the images it posts are noted in ``bot_activity``, which keeps only the newest.
@@ -22,11 +23,22 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from bot import replies
+from bot.cogs import conversation
 from bot.cogs import members as members_cog
 from bot.cogs import presence as presence_cog
 from olisar import tools
-from olisar.db.models import BotActivity, Guild, Message, UserMemory, UserProfile
+from olisar.db.models import (
+    BotActivity,
+    ChannelAllowlist,
+    ChannelMode,
+    Guild,
+    Message,
+    UserMemory,
+    UserProfile,
+)
+from olisar.guild_setup import ensure_guild_defaults
 from olisar.memory import writer
+from olisar.pipeline import Reply
 from olisar.tools import STATUS_OK, ToolContext
 from tests.schema import create_tables
 
@@ -91,6 +103,76 @@ class ReplyTriggerTests(_Db):
         self.assertIsNone(m.trigger)
 
 
+class ReplyPartsTests(_Db):
+    """A reply's messages were stored together after the last had gone out: one that failed
+    lost the ones already in the channel, and something posted between two of them was filed
+    before both."""
+
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        async with self.scope() as session:
+            await ensure_guild_defaults(session, GUILD, name="Home")
+            session.add(ChannelAllowlist(guild_id=GUILD, channel_id=CHANNEL, mode=ChannelMode.both))
+
+    async def _answer(self, text: str, *, send=None, pace=None) -> None:
+        """Have the cog answer Ada with ``text``."""
+        me = SimpleNamespace(id=BOT)
+        ids = iter(range(5101, 5200))
+
+        async def post(content: str, **_kwargs):
+            return SimpleNamespace(id=next(ids), content=content)
+
+        guild = SimpleNamespace(id=GUILD)
+        channel = SimpleNamespace(id=CHANNEL, name="general", topic="", guild=guild, send=send or post)
+        cog = conversation.Conversation(
+            SimpleNamespace(user=me, get_guild=lambda _gid: None, guilds=[], cached_messages=[])
+        )
+        with patch.object(conversation, "session_scope", self.scope), \
+                patch.object(replies, "session_scope", self.scope), \
+                patch.object(conversation, "generate_reply", AsyncMock(return_value=Reply(text))), \
+                patch.object(conversation, "prefetch_query"), \
+                patch.object(replies, "BREAK_PAUSE", (0, 0)), \
+                patch.object(replies, "_pace", pace or AsyncMock()):
+            await cog.on_message(SimpleNamespace(
+                id=5100, author=SimpleNamespace(id=ADA, bot=False, display_name="Ada", roles=[]),
+                guild=guild, channel=channel, content=f"<@{BOT}> where is it?", embeds=[],
+                attachments=[], stickers=[], reference=None, mentions=[me],
+                created_at=datetime.now(timezone.utc),
+            ))
+
+    async def _transcript(self) -> list[str]:
+        async with self.Session() as session:
+            return list(await session.scalars(select(Message.content).order_by(Message.created_at)))[1:]
+
+    async def test_what_went_out_is_kept_when_the_rest_fails(self) -> None:
+        for text in ("one\ntwo", "a" * replies.DISCORD_LIMIT + "b"):  # two messages, and one cut in two
+            with self.subTest(text=text[-3:]):
+                first = SimpleNamespace(id=6000 + len(text), content=text[:3])
+                with self.assertRaises(RuntimeError):
+                    await self._answer(text, send=AsyncMock(side_effect=[first, RuntimeError("gone")]))
+                self.assertEqual((await self._transcript())[-1], text[:3])
+
+    async def test_a_message_posted_between_two_parts_stays_between_them(self) -> None:
+        async def interrupt(_channel, _seconds) -> None:
+            if pace.await_count == 2:
+                async with self.scope() as session:
+                    await writer.record_message(
+                        session, guild_id=GUILD, channel_id=CHANNEL, message_id=5150, author_id=302,
+                        author_is_bot=False, content="me too", display_name="Ben",
+                    )
+
+        pace = AsyncMock(side_effect=interrupt)
+        await self._answer("one\ntwo", pace=pace)
+        self.assertEqual(await self._transcript(), ["one", "me too", "two"])
+
+    async def test_a_part_that_cant_be_stored_doesnt_stop_the_rest(self) -> None:
+        send = AsyncMock(side_effect=lambda content, **_: SimpleNamespace(id=5160, content=content))
+        with patch.object(replies, "record_message", AsyncMock(side_effect=RuntimeError("database is locked"))), \
+                self.assertLogs("olisar.replies", "ERROR"):
+            await self._answer("one\ntwo", send=send)
+        self.assertEqual([c.args[0] for c in send.await_args_list], ["one", "two"])
+
+
 def _member(uid: int, name: str, *, bot: bool = False, joined: datetime | None = None, guild=None):
     return SimpleNamespace(
         id=uid, bot=bot, display_name=name, guild=guild, roles=[],
@@ -103,7 +185,7 @@ class RosterTests(_Db):
     async def test_the_sync_keeps_join_dates_and_records_itself(self) -> None:
         async with self.scope() as session:
             session.add(Guild(id=GUILD, name="Home", active=True))
-        guild = SimpleNamespace(id=GUILD)
+        guild = SimpleNamespace(id=GUILD, unavailable=False)
         joined = datetime(2024, 3, 1, 12, 0, tzinfo=timezone.utc)
         people = [
             _member(ADA, "Ada", joined=joined, guild=guild),
