@@ -11,17 +11,22 @@ The opt-out is now kept per person as well as on each profile. A profile made af
 starts opted out, a writer with no profile to read checks the per-person record, and the
 snapshots and remember respect it. A profile that exists still decides for its own server,
 so turning memory back on for one server in the member portal still works.
+
+An impression being written when they ask is covered too (Impressions): the model takes
+seconds to answer, and its answer used to be saved after everything else had been deleted.
 """
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from olisar.db.models import (
@@ -34,6 +39,7 @@ from olisar.db.models import (
     UserProfile,
 )
 from olisar.memory.channels import replace_context_items
+from olisar.memory.personas import build_persona_now, maybe_build_user_persona
 from olisar.memory.purge import forget_user
 from olisar.memory.writer import (
     opted_out,
@@ -197,6 +203,80 @@ class Remember(_Db):
         out = await self.remember(is_dm=False)
         self.assertTrue(out.startswith("Saved"), out)
         self.assertEqual(await self.count(UserMemory), 1)
+
+
+class _SlowModel:
+    """Stands in for Gemini: says when it has been asked, and answers when it's told to."""
+
+    def __init__(self) -> None:
+        self.asked, self.answer = asyncio.Event(), asyncio.Event()
+
+    async def generate(self, **_):
+        self.asked.set()
+        await self.answer.wait()
+        return SimpleNamespace(text="Works nights at the port in Lisbon.")
+
+
+class Impressions(_Db):
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        async with self.scope() as s:
+            await s.execute(update(UserProfile).values(messages_since_persona=20))
+            for n in range(12):
+                s.add(Message(guild_id=HOME, channel_id=CHANNEL, message_id=100 + n, author_id=USER,
+                              author_name="m", content=f"night shift {n} at the port"))
+
+    async def automatic(self, s) -> bool:
+        return await maybe_build_user_persona(s, guild_id=HOME, user_id=USER, threshold=15)
+
+    async def build(self, meanwhile=None, *, how=None):
+        """Build their impression, running ``meanwhile`` while the model is still answering."""
+        model = _SlowModel()
+
+        async def build():
+            async with self.scope() as s:
+                return await (how or self.automatic)(s)
+
+        with patch("olisar.memory.personas.get_gemini", return_value=model):
+            task = asyncio.create_task(build())
+            await asyncio.wait_for(model.asked.wait(), 10)
+            if meanwhile is not None:
+                await meanwhile()
+            model.answer.set()
+            return await task
+
+    async def forget(self) -> None:
+        with patch("olisar.memory.purge.delete_embedding", AsyncMock()):
+            async with self.scope() as s:
+                await forget_user(s, guild_ids=[HOME, 0], user_id=USER)
+
+    async def impression(self) -> str:
+        async with self.Session() as s:
+            return await s.scalar(
+                select(UserProfile.persona_summary).where(UserProfile.user_id == USER, UserProfile.guild_id == HOME)
+            )
+
+    async def test_an_impression_is_saved_when_nothing_changes_meanwhile(self):
+        self.assertTrue(await self.build())
+        self.assertEqual(await self.impression(), "Works nights at the port in Lisbon.")
+
+    async def test_forget_me_while_one_is_being_written_leaves_none(self):
+        async def forget_then_post_again():
+            await self.forget()
+            for n in range(12):
+                await self.store(HOME, CHANNEL, 200 + n)
+
+        built = await self.build(forget_then_post_again)
+        self.assertEqual((built, await self.impression()), (False, ""))
+
+    async def test_nor_does_stop_remembering(self):
+        built = await self.build(self.stop_remembering)
+        self.assertEqual((built, await self.impression()), (False, ""))
+
+    async def test_create_impression_says_why_it_saved_nothing(self):
+        result = await self.build(self.forget, how=lambda s: build_persona_now(s, guild_id=HOME, user_id=USER))
+        self.assertEqual((result["ok"], await self.impression()), (False, ""))
+        self.assertIn("deleted", result["error"])
 
 
 if __name__ == "__main__":
