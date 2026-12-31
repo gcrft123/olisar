@@ -13,12 +13,14 @@ import unittest
 from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace as NS
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import discord
 from sqlalchemy import event, func, select, text
 
 from bot.cogs import search_index
+from bot.cogs.events import Events
+from bot.content import message_text
 from olisar.config import settings
 from olisar.db import engine as engine_mod
 from olisar.db.engine import get_engine, pin_database, reset_engine, session_scope
@@ -328,6 +330,25 @@ class EditsAndDeletes(_Db):
             await s.execute(text("UPDATE message SET embedded = 1"))
             await store_image_description(s, message_id=2, caption="a red fox")
         self.assertEqual(await self.all(waiting), [])
+
+    async def test_a_pin_keeps_stickers_and_embeds_as_they_were_stored(self) -> None:
+        """The update Discord sends for a pin, read the way the message was when it was posted."""
+        data = {
+            "id": "2", "type": 0, "channel_id": str(CHANNEL), "content": "look", "pinned": True,
+            "timestamp": "2026-01-01T00:00:00+00:00", "edited_timestamp": None, "tts": False,
+            "mention_everyone": False, "mentions": [], "mention_roles": [], "attachments": [],
+            "author": {"id": "1", "username": "a", "discriminator": "0", "avatar": None},
+            "embeds": [{"type": "rich", "title": "Patch", "url": "https://x.example",
+                        "author": {"name": "Dev"}, "description": "notes"}],
+            "sticker_items": [{"id": "5", "name": "Wave", "format_type": 1}],
+        }
+        message = discord.Message(state=MagicMock(), channel=NS(id=CHANNEL, guild=None), data=data)
+        async with session_scope() as s:
+            await apply_edit(s, message_id=2, content=message_text(message))
+        stored = await self.copies()
+        self.assertIn("[sticker: Wave]", *stored)
+        await Events(NS()).on_raw_message_edit(discord.RawMessageUpdateEvent(data, message))
+        self.assertEqual(await self.copies(), stored)
 
     async def test_a_bulk_delete_takes_the_vectors_in_one_go(self) -> None:
         with patch.object(maintenance, "embed_documents", AsyncMock(side_effect=lambda t: [vector(i) for i in range(len(t))])):
