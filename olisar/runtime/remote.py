@@ -1520,7 +1520,7 @@ def decided(result: dict) -> bool:
     return bool(status) and status not in _UNDECIDED_STATUSES
 
 
-def decide(*, client: str, server: str, synced: str) -> str:
+def decide(*, client: str, server: str, synced: str, unfinished: bool = False) -> str:
     """Why the VM should be updated right now, or ``""`` to leave it alone.
 
     ``client``  the version of this build        ``server``  the version the VM is running
@@ -1541,8 +1541,11 @@ def decide(*, client: str, server: str, synced: str) -> str:
     if synced and not is_newer(client, synced):
         return ""
     if server:
-        # The VM's version is readable, so it answers the question on its own.
-        return "client-ahead" if is_newer(client, server) else ""
+        # The VM's version is readable, so it answers the question on its own. ``unfinished``:
+        # it's on this build's release, by an update that was cut off before the bot came up.
+        if is_newer(client, server):
+            return "client-ahead"
+        return "unfinished" if unfinished and not is_newer(server, client) else ""
     # No readable version (a container that has never started, or an image from before the
     # OCI labels). Fall back to the app's own history: this build is newer than the one that
     # last reconciled the VM, which is what a relaunch after a self-update looks like.
@@ -1601,6 +1604,7 @@ async def _reconcile() -> dict:
             client=client,
             server=state.get("version") or "",
             synced=cfg.server_synced_version or "",
+            unfinished=bool(state.get("applying")),
         )
         if not reason:
             return {"skipped": "up-to-date", "version": state.get("version") or ""}

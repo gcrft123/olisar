@@ -302,6 +302,7 @@ class _Native:
             "console_error": tunnel_problem(error) if running and not url else "",
             "logs": str(found.get("logs") or "").strip()[-4000:],
             "bot_running": on if running and isinstance(on, bool) else None,
+            "applying": str(found.get("applying") or ""),
         }
 
     async def power(self, conn, app_dir: str, action: str) -> None:
@@ -361,6 +362,7 @@ class _Native:
             current = str(parse_json(await self._get(sftp, f"{app_dir}/server.json")).get("tag") or "")
             on = bool(current) and not await sftp.exists(f"{app_dir}/off")
             release = "" if current and not is_newer(tag, current) else tag
+            cut_off = {} if release else parse_json(await self._get(sftp, f"{app_dir}/applying.json"))
             if release:
                 try:
                     if on:  # the console it's still serving says "Updating…"
@@ -378,6 +380,13 @@ class _Native:
                         "message": (why := str(exc) or "The server took too long to download Olisar."), "tag": tag,
                         "reason": why,
                     }
+        # An update to the release it's on that was cut off is finished by the release before
+        # it when that one knows how, since the new one may be too broken to run even its tool.
+        before = cut_off.get("before") if cut_off.get("tag") == current else None
+        if isinstance(before, dict) and before.get("tag"):
+            with contextlib.suppress(Exception):
+                if ((await self._tool(conn, app_dir, "status", timeout=45, release=str(before["tag"]))) or {}).get("applying"):
+                    release = str(before["tag"])
         args = ["apply", "--tag", tag, *(["--start"] if start else [])]
         result = await self._tool(conn, app_dir, *args, timeout=timeout, release=release)
         if result is None:
