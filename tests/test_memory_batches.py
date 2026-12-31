@@ -20,7 +20,7 @@ from discord.ext import tasks
 from google.genai import errors as genai_errors
 from sqlalchemy import event, func, select, text
 
-from bot.cogs import search_index
+from bot.cogs import conversation, search_index
 from bot.cogs.events import Events
 from bot.content import message_text
 from olisar.config import settings
@@ -48,6 +48,8 @@ from olisar.memory.revisions import apply_delete, apply_edit
 from olisar.memory.writer import (
     Indexable,
     clear_search_index,
+    delete_channel_index,
+    rearm_search_index,
     record_message,
     record_search_message,
     record_search_messages,
@@ -252,6 +254,116 @@ class Searching(_Db):
         self.assertIn("open launch news", block)
         self.assertIn("new launch news", block)
         self.assertNotIn("hidden", block)
+
+
+class _Thread(discord.Thread):
+    def __init__(self, tid: int, parent_id: int, name: str = "a post") -> None:
+        self.id, self.name, self.parent_id = tid, name, parent_id
+        self.guild = NS(id=HOME, get_channel=lambda _c: NS(name="help"))
+
+
+class NewThreads(_Db):
+    """A thread the roster doesn't have yet, met through a message posted in it."""
+
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        async with session_scope() as s:
+            s.add_all([
+                Guild(id=HOME, name="g", approved=True),
+                GuildChannelInfo(channel_id=CHANNEL, guild_id=HOME, backfill_done=True),
+                GuildChannelInfo(channel_id=OFF, guild_id=HOME, kind="forum", index_enabled=False),
+            ])
+        self.cog = conversation.Conversation(NS(user=None))
+
+    async def post(self, message_id: int, channel) -> None:
+        await self.cog._handle(NS(
+            id=message_id, author=NS(id=1, bot=False, display_name="a", roles=[]), guild=NS(id=HOME),
+            channel=channel, content=f"message {message_id}", embeds=[], attachments=[], stickers=[],
+            reference=None, mentions=[],
+        ))
+
+    async def indexed(self) -> list[int]:
+        return await self.all(select(SearchMessage.message_id).order_by(SearchMessage.message_id))
+
+    async def test_a_new_post_in_a_forum_thats_not_indexed_stays_out(self) -> None:
+        await self.post(1, _Thread(700, OFF))
+        self.assertEqual(await self.indexed(), [])
+
+    async def test_turning_a_channel_off_deletes_its_newer_threads_too(self) -> None:
+        await self.post(1, _Thread(800, CHANNEL))
+        await self.post(2, _Thread(800, CHANNEL))
+        self.assertEqual(await self.indexed(), [1, 2])
+        async with session_scope() as s:
+            await delete_channel_index(s, HOME, CHANNEL)
+        self.assertEqual(await self.indexed(), [])
+
+    async def test_a_threads_history_is_read_only_if_its_channels_still_is(self) -> None:
+        async with session_scope() as s:
+            s.add(GuildChannelInfo(channel_id=50, guild_id=HOME))
+        for n, parent in enumerate((CHANNEL, OFF, 50, 51)):  # 51 isn't recorded yet itself
+            await self.post(n + 1, _Thread(700 + n, parent))
+        async with session_scope() as s:
+            rows = (await s.execute(
+                select(GuildChannelInfo.parent_id, GuildChannelInfo.backfill_done, GuildChannelInfo.category)
+                .where(GuildChannelInfo.kind == "thread")
+            )).all()
+        self.assertEqual({p: done for p, done, _ in rows}, {CHANNEL: True, OFF: True, 50: False, 51: False})
+        self.assertEqual({c for *_, c in rows}, {"help"})
+
+    async def test_reindexing_leaves_a_channel_thats_off_and_its_threads_alone(self) -> None:
+        async with session_scope() as s:
+            s.add_all([
+                GuildChannelInfo(channel_id=700, guild_id=HOME, kind="thread", parent_id=OFF, backfill_done=True),
+                GuildChannelInfo(channel_id=800, guild_id=HOME, kind="thread", parent_id=CHANNEL, backfill_done=True),
+            ])
+        async with session_scope() as s:
+            self.assertEqual(await rearm_search_index(s, HOME), 2)
+        armed = select(GuildChannelInfo.channel_id).where(
+            GuildChannelInfo.index_enabled.is_(True), GuildChannelInfo.backfill_done.is_(False)
+        )
+        self.assertEqual(set(await self.all(armed)), {CHANNEL, 800})
+
+    async def leftovers(self) -> search_index.SearchIndex:
+        """What an earlier version left in the index: posts from threads it never recorded."""
+        async with session_scope() as s:
+            for mid, channel in ((1, 700), (2, 700), (3, 701), (4, 800), (5, 900), (6, CHANNEL)):
+                s.add(SearchMessage(guild_id=HOME, channel_id=channel, message_id=mid, author_id=1, content="hi"))
+        cached = {700: _Thread(700, OFF), 800: _Thread(800, CHANNEL)}
+        guild = NS(id=HOME, get_channel_or_thread=cached.get)
+        gone = discord.NotFound(NS(status=404, reason="gone"), "gone")
+
+        async def fetch(channel_id: int):  # archived, so it isn't cached
+            if channel_id == 701:
+                return _Thread(701, OFF)
+            raise gone
+
+        with patch.object(tasks.Loop, "start"):
+            return search_index.SearchIndex(
+                NS(guilds=[guild], get_guild=lambda _g: guild, fetch_channel=AsyncMock(side_effect=fetch))
+            )
+
+    async def test_threads_an_earlier_version_indexed_are_cleared_out(self) -> None:
+        cog = await self.leftovers()
+        await self.post(7, _Thread(700, OFF))  # one gets a new post first
+        await cog._clear_leftover_threads()
+        self.assertEqual(await self.indexed(), [4, 5, 6])
+        # Its channel is indexed, so it stays, and now goes when that's turned off.
+        async with session_scope() as s:
+            await delete_channel_index(s, HOME, CHANNEL)
+        self.assertEqual(await self.indexed(), [5])
+
+        cog.bot.fetch_channel.reset_mock()
+        await cog._clear_leftover_threads()
+        cog.bot.fetch_channel.assert_not_awaited()
+
+    async def test_leftover_threads_wait_while_discord_is_down(self) -> None:
+        cog = await self.leftovers()
+        fetch, cog.bot.fetch_channel = cog.bot.fetch_channel, AsyncMock(side_effect=OSError("no network"))
+        with self.assertLogs("olisar.search_index", "ERROR"):
+            await cog._clear_leftover_threads()
+        cog.bot.fetch_channel = fetch
+        await cog._clear_leftover_threads()
+        self.assertEqual(await self.indexed(), [4, 5, 6])
 
 
 class EditsAndDeletes(_Db):
@@ -660,6 +772,28 @@ class Backfill(_Db):
         await self.walk(forum)
         self.assertEqual(await self.place(), (None, True))
         self.assertEqual(await self.all(select(GuildChannelInfo.name).where(GuildChannelInfo.kind == "thread")), ["old post"])
+
+    async def test_a_thread_recorded_by_a_message_meanwhile_doesnt_stop_the_forum(self) -> None:
+        added = []
+
+        def meanwhile(_c, _cur, statement, *_a) -> None:
+            if statement.startswith("INSERT INTO guild_channel_info") and not added:
+                added.append(900)
+                with sqlite3.connect(self.path) as con:
+                    con.execute(
+                        "INSERT INTO guild_channel_info (channel_id, guild_id, name, category, topic, index_enabled,"
+                        " position, kind, parent_id, backfill_done, updated_at)"
+                        " VALUES (900, ?, 'mine', '', '', 1, 0, 'thread', ?, 0, '2026-01-01')", (HOME, CHANNEL),
+                    )
+                con.close()
+
+        sync = get_engine().sync_engine
+        event.listen(sync, "before_cursor_execute", meanwhile)
+        self.addCleanup(event.remove, sync, "before_cursor_execute", meanwhile)
+        await self.walk(_Forum(CHANNEL))
+        self.assertEqual(await self.place(), (None, True))
+        names = select(GuildChannelInfo.name).where(GuildChannelInfo.kind == "thread")
+        self.assertEqual(await self.all(names), ["mine"])
 
     async def test_a_channel_isnt_read_until_its_old_threads_can_be_listed(self) -> None:
         channel = _Channel(CHANNEL, 10)

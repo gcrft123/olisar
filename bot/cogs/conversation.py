@@ -54,6 +54,7 @@ from olisar.memory.writer import (
     record_message,
     record_reaction_ack,
     record_search_message,
+    roster_threads,
 )
 from olisar.messages import render_message
 from olisar.pipeline import generate_reply
@@ -103,6 +104,13 @@ class Conversation(commands.Cog):
             else (getattr(message.channel, "name", "") or "")
         )
         async with session_scope() as session:
+            thread = message.channel
+            if isinstance(thread, discord.Thread) and thread.parent_id:
+                # The index goes by the parent's setting, which it finds through this row.
+                await roster_threads(
+                    session, guild_id, thread.parent_id, getattr(thread.parent, "name", ""),
+                    [(thread.id, thread.name)],
+                )
             indexed = await record_search_message(
                 session,
                 guild_id=guild_id,

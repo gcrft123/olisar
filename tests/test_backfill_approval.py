@@ -54,6 +54,7 @@ class BackfillApprovalTests(unittest.IsolatedAsyncioTestCase):
         self.cog._backfill_channel = AsyncMock(return_value=0)
         self.cog._backfill_dm_index = AsyncMock()
         self.cog._describe_waiting = AsyncMock()
+        self.cog._clear_leftover_threads = AsyncMock()
 
     async def asyncTearDown(self) -> None:
         await self.engine.dispose()

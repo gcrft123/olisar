@@ -31,7 +31,13 @@ from olisar.db.engine import session_scope
 from olisar.db.models import Guild, GuildChannelInfo, ImageBacklog, Message, SearchMessage
 from olisar.gemini.vision import cant_describe_now, describe_images
 from olisar.memory.media import store_image_description
-from olisar.memory.writer import Indexable, dm_index_backlog, record_search_messages
+from olisar.memory.purge import purge_search_rows
+from olisar.memory.writer import (
+    Indexable,
+    dm_index_backlog,
+    record_search_messages,
+    roster_threads,
+)
 from olisar.peers import is_member_author
 
 log = logging.getLogger("olisar.search_index")
@@ -54,6 +60,7 @@ CAPTION_TRIES = 3       # times an image that fails by itself is tried before it
 # While Gemini or Discord can't be used, the ticks skipped between tries double up to an hour.
 CAPTION_TICKS_OFF = 3600 // TICK_SECONDS
 ARCHIVE_LIMIT = 100     # archived threads/posts discovered per parent channel
+LEFTOVERS_PER_TICK = 20 # possible leftover threads looked up per tick (_clear_leftover_threads)
 DM_INDEX_PER_TICK = 2_000 # DM messages copied from the message table into the index per tick
 
 
@@ -71,6 +78,8 @@ class SearchIndex(commands.Cog):
         self._caption_failures: Counter[int] = Counter()  # by message, for CAPTION_TRIES
         self._caption_failed = 0  # the last message that failed: it goes to the back of the line
         self._caption_ticks_off = self._caption_next_off = 0
+        self._off: set[int] = set()  # the not-indexed channels leftovers were looked for under
+        self._leftovers: dict[int, int] = {}  # channel id -> server id, still to look up
         self.tick.start()
 
     def cog_unload(self) -> None:
@@ -192,24 +201,66 @@ class SearchIndex(commands.Cog):
             log.exception("couldn't list archived threads for %s", parent.id)
         if not threads:
             return
-        added = 0
         async with session_scope() as session:
-            for t in threads:
-                if await session.get(GuildChannelInfo, t.id) is not None:
-                    continue
-                session.add(
-                    GuildChannelInfo(
-                        channel_id=t.id,
-                        guild_id=guild.id,
-                        name=t.name,
-                        category=getattr(parent, "name", ""),
-                        kind="thread",
-                        parent_id=parent.id,
-                    )
-                )
-                added += 1
+            added = await roster_threads(
+                session, guild.id, parent.id, getattr(parent, "name", ""), [(t.id, t.name) for t in threads]
+            )
         if added:
             log.info("rostered %d threads under #%s", added, getattr(parent, "name", parent.id))
+
+    async def _clear_leftover_threads(self) -> None:
+        """Delete what's indexed from threads whose channel isn't. A thread first met through
+        a message used to go unrecorded, so it was indexed whatever its channel's setting, and
+        stayed when that was turned off. Discord has to say which channel each one is under.
+        They're looked for once per run for each channel that's not indexed."""
+        try:
+            is_off = (GuildChannelInfo.kind != "thread") & GuildChannelInfo.index_enabled.is_(False)
+            async with session_scope() as session:
+                off = {
+                    channel_id: guild_id
+                    for channel_id, guild_id in await session.execute(
+                        select(GuildChannelInfo.channel_id, GuildChannelInfo.guild_id).where(
+                            is_off, GuildChannelInfo.guild_id.in_([g.id for g in self.bot.guilds])
+                        )
+                    )
+                }
+                for guild_id in {off[channel_id] for channel_id in off.keys() - self._off}:
+                    indexed = select(SearchMessage.channel_id).where(SearchMessage.guild_id == guild_id)
+                    # A leftover thread may have been recorded since, by a new message in it.
+                    fine = select(GuildChannelInfo.channel_id).where(
+                        GuildChannelInfo.guild_id == guild_id,
+                        func.coalesce(GuildChannelInfo.parent_id, 0).not_in(
+                            select(GuildChannelInfo.channel_id).where(is_off)
+                        ),
+                    )
+                    for channel_id in set(await session.scalars(indexed.distinct())) - set(
+                        await session.scalars(fine)
+                    ):
+                        self._leftovers[channel_id] = guild_id
+                self._off = set(off)
+            for channel_id, guild_id in list(self._leftovers.items())[:LEFTOVERS_PER_TICK]:
+                guild = self.bot.get_guild(guild_id)
+                thread = await self._resolve(guild, channel_id) if guild else None
+                if isinstance(thread, discord.Thread) and thread.parent_id:
+                    async with session_scope() as session:
+                        if await session.scalar(
+                            select(GuildChannelInfo.channel_id).where(
+                                is_off, GuildChannelInfo.channel_id == thread.parent_id
+                            )
+                        ):
+                            gone = await purge_search_rows(
+                                session,
+                                SearchMessage.guild_id == guild_id,
+                                SearchMessage.channel_id == channel_id,
+                            )
+                            log.info("search-index: removed %d message(s) from a not-indexed channel's thread", gone)
+                        await roster_threads(
+                            session, guild_id, thread.parent_id, getattr(thread.parent, "name", ""),
+                            [(thread.id, thread.name)],
+                        )
+                del self._leftovers[channel_id]
+        except Exception:
+            log.exception("couldn't clear out threads that aren't meant to be indexed")
 
     async def _backfill_channel(
         self, guild: discord.Guild, channel_id: int, last_id: int | None, budget: list[int]
@@ -364,6 +415,7 @@ class SearchIndex(commands.Cog):
 
     @tasks.loop(seconds=TICK_SECONDS)
     async def tick(self) -> None:
+        await self._clear_leftover_threads()
         # Scan pending channels across every guild the bot is in (capped per tick), and only
         # those the operator has approved: reading a waiting server's history and describing
         # its images spends the operator's Gemini quota on a server they haven't let in. A
