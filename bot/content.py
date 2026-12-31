@@ -226,7 +226,10 @@ _GIF_FETCH_TIMEOUT = 6.0
 
 
 def _host_allowed(url: str) -> bool:
-    host = (urlparse(url).hostname or "").lower()
+    try:
+        host = (urlparse(url).hostname or "").lower()
+    except ValueError:  # brackets around something that isn't an IPv6 address
+        return False
     return any(host == s or host.endswith("." + s) for s in _GIF_HOST_SUFFIXES)
 
 

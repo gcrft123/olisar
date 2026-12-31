@@ -53,6 +53,20 @@ class DownloadImages(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(out, [b"a", b"c", b"d"])
         self.assertNotIn("e", self.read)
 
+    async def test_a_link_that_isnt_an_address_is_passed_over(self):
+        """A Markdown link titled with a bare domain, and a placeholder in brackets. Both
+        raised, and the message got no reply."""
+        for text in (
+            "[https://example.com](https://example.com)",
+            "(source: [https://example.com])",
+            "https://[your-domain]/callback",
+        ):
+            with self.subTest(text):
+                message = NS(id=1, attachments=[], embeds=[], content=text)
+                self.assertEqual(await content.download_images(message), [])
+                message.content = f"{text} https://tenor.com/view/cat-1"
+                self.assertEqual(content._gif_urls_in(message), ["https://tenor.com/view/cat-1"])
+
 
 if __name__ == "__main__":
     unittest.main()
