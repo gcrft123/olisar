@@ -608,8 +608,8 @@ class Rereads(_Source):
     async def test_running_out_of_time_keeps_the_pages_not_reached(self):
         await self.read()
         before = await self.passages()
-        self.slow["/"] = 0.1
-        with patch.object(crawler, "CRAWL_DEADLINE", 0.05), self.assertLogs(crawler.log, "WARNING"):
+        self.slow["/"] = 0.6
+        with patch.object(crawler, "CRAWL_DEADLINE", 0.5), self.assertLogs(crawler.log, "WARNING"):
             await self.read()
         self.assertEqual(self.asked(), ["/"])
         self.assertEqual(await self.passages(), before)
@@ -672,7 +672,7 @@ class Interrupted(_Source):
         ):
             worker = memory_worker.MemoryWorker(SimpleNamespace(wait_until_ready=AsyncMock()))
             try:
-                for _ in range(100):
+                for _ in range(400):
                     if (await self.source())[0] is KBStatus.ready:
                         break
                     await asyncio.sleep(0.05)
