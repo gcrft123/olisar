@@ -41,7 +41,7 @@ class _Case(unittest.IsolatedAsyncioTestCase):
         Session = async_sessionmaker(self.engine, expire_on_commit=False)
 
         @contextlib.asynccontextmanager
-        async def run(ext_key: str = "polls", guild_id: int = 1, *, also: tuple[str, ...] = (), discord=None):
+        async def run(ext_key: str = "polls", guild_id: int = 1, *, also=(), discord=None):
             """One handler run: an invocation over a session committed at the end, as
             ``session_scope`` does for a handler that didn't throw."""
             async with Session() as session:
@@ -125,7 +125,7 @@ class WaitingCallTests(_Case):
     """What the rest of the bot finds in the database while a handler's host call is out."""
 
     def elsewhere(self) -> dict | str:
-        """The store as another connection reads it, or "locked" if it couldn't write just now."""
+        """The store as another connection reads it, or "locked" if it can't write just now."""
         con = sqlite3.connect(self.db, timeout=0, isolation_level=None)
         try:
             con.execute("BEGIN IMMEDIATE")
@@ -149,19 +149,22 @@ class WaitingCallTests(_Case):
             seen.append(self.elsewhere())
             raise RuntimeError("Discord refused it")
 
-        return SimpleNamespace(modal=waits, await_component=waits, fetch_attachment_bytes=downloads, reply=refuses)
+        return SimpleNamespace(
+            modal=waits, await_component=waits, fetch_attachment_bytes=downloads, reply=refuses,
+        )
 
     async def test_writes_are_saved_before_a_call_that_waits(self) -> None:
         seen: list = []
 
         async def client(*_):
             seen.append(self.elsewhere())
-            return httpx.AsyncClient(transport=httpx.MockTransport(lambda request: httpx.Response(200, text="ok")))
+            return httpx.AsyncClient(transport=httpx.MockTransport(lambda _: httpx.Response(200)))
 
         async def generate(**_):
             seen.append(self.elsewhere())
             return SimpleNamespace(text="hi")
 
+        gemini = SimpleNamespace(generate=generate)
         calls = (
             ("discord", "modal", [{}]),
             ("discord", "awaitComponent", [{}]),
@@ -174,7 +177,7 @@ class WaitingCallTests(_Case):
         for call in calls:
             with self.subTest(call=call[:2]), \
                     mock.patch.object(capabilities, "_vetted_client", client), \
-                    mock.patch("olisar.gemini.client.get_gemini", return_value=SimpleNamespace(generate=generate)):
+                    mock.patch("olisar.gemini.client.get_gemini", return_value=gemini):
                 seen.clear()
                 async with self.run(also=grants, discord=self.bridge(seen)) as inv:
                     await self.set(inv, "draft", call[1])
@@ -185,10 +188,14 @@ class WaitingCallTests(_Case):
 
     async def test_a_handler_that_fails_before_waiting_still_loses_its_writes(self) -> None:
         # An ordinary reply, and a call that's refused, don't save anything on the way.
-        for call in (("discord", "reply", [{"content": "saved!"}]), ("fetch", "request", ["https://example.com/", {}])):
+        calls = (
+            ("discord", "reply", [{"content": "saved!"}]),
+            ("fetch", "request", ["https://example.com/", {}]),
+        )
+        for call in calls:
             with self.subTest(call=call[:2]):
                 seen: list = []
-                with self.assertRaises(Exception):
+                with self.assertRaisesRegex(Exception, "refused it|isn't allowed to use"):
                     async with self.run(also=("discord.reply",), discord=self.bridge(seen)) as inv:
                         await self.set(inv, "event:1", {"title": "raid"})
                         await dispatch(inv, "kv", "get", ["index"])

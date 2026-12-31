@@ -252,9 +252,9 @@ class Impressions(_Db):
 
     async def impression(self) -> str:
         async with self.Session() as s:
-            return await s.scalar(
-                select(UserProfile.persona_summary).where(UserProfile.user_id == USER, UserProfile.guild_id == HOME)
-            )
+            return await s.scalar(select(UserProfile.persona_summary).where(
+                UserProfile.user_id == USER, UserProfile.guild_id == HOME,
+            ))
 
     async def test_an_impression_is_saved_when_nothing_changes_meanwhile(self):
         self.assertTrue(await self.build())
@@ -274,7 +274,9 @@ class Impressions(_Db):
         self.assertEqual((built, await self.impression()), (False, ""))
 
     async def test_create_impression_says_why_it_saved_nothing(self):
-        result = await self.build(self.forget, how=lambda s: build_persona_now(s, guild_id=HOME, user_id=USER))
+        result = await self.build(
+            self.forget, how=lambda s: build_persona_now(s, guild_id=HOME, user_id=USER),
+        )
         self.assertEqual((result["ok"], await self.impression()), (False, ""))
         self.assertIn("deleted", result["error"])
 
