@@ -65,6 +65,18 @@ _SERVER_ERROR_COOLDOWN = 15.0  # short skip of a model that just returned a 5xx
 # replies use the same models.
 _LONG_WAIT = 15.0
 
+# The longest any request to Google may take, whoever made it: the SDK sets no limit, and some
+# were never answered. Longer than any limit set below or by a caller; the longest is the 120
+# seconds a replay's judge gets.
+REQUEST_TIMEOUT = 180.0
+# How long each model gets for a line or two that a member or another server is waiting on,
+# and to describe an image.
+QUICK_TIMEOUT = 30.0
+CAPTION_TIMEOUT = 60.0
+# How long a whole web search gets, every model it asks included. One takes 30 to 60 seconds
+# on a billed key.
+SEARCH_TIMEOUT = 90.0
+
 
 # How long an idle connection to Google is kept for the next request. The SDK's default is 15
 # seconds, so on most servers every reply opened a new one. Measured on 2026-12-26: a request
@@ -328,7 +340,10 @@ class GeminiClient:
                 trust_env=True,
             )
             self._client = genai.Client(
-                api_key=key, http_options=types.HttpOptions(aiohttp_client=self._session)
+                api_key=key,
+                http_options=types.HttpOptions(
+                    aiohttp_client=self._session, timeout=int(REQUEST_TIMEOUT * 1000),  # ms
+                ),
             )
             self._key = key
         get_rate_limiter().use_key(key_id(key))
@@ -384,9 +399,10 @@ class GeminiClient:
 
         ``timeout`` gives each model that many seconds to answer before it's treated like a
         5xx: briefly skipped, and the next model asked. Background work that would rather
-        have a lesser model's answer than wait out an overload passes it; None waits. After a
-        timeout of _LONG_WAIT or more the skip is as long as after a 429: at 15 seconds, a slow
-        model was asked again, and waited out again, by nearly every reply.
+        have a lesser model's answer than wait out an overload passes it; None waits for
+        REQUEST_TIMEOUT. After a timeout of _LONG_WAIT or more the skip is as long as after a
+        429: at 15 seconds, a slow model was asked again, and waited out again, by nearly
+        every reply.
 
         ``hedge_after`` is for a reply someone is waiting on: when a model hasn't answered in
         that many seconds, the next one is asked as well, and whichever answers first is used.
@@ -418,12 +434,11 @@ class GeminiClient:
 
         async def ask(candidate: str, cfg):
             call = client.aio.models.generate_content(model=candidate, contents=contents, config=cfg)
-            if timeout is None:
-                return await call
             try:
                 return await asyncio.wait_for(call, timeout)
             except TimeoutError:
-                raise TimeoutError(f"{candidate} didn't answer within {timeout:.0f}s") from None
+                waited = timeout or REQUEST_TIMEOUT
+                raise TimeoutError(f"{candidate} didn't answer within {waited:.0f}s") from None
 
         untried = iter(chain)
         # Models being asked now, oldest first: one, or two once the first is overdue.
@@ -488,7 +503,7 @@ class GeminiClient:
                 # Google gave up on the request.
                 last_error = exc
                 log.warning("gemini %s; falling back to next model", exc)
-                long = (timeout or 0) >= _LONG_WAIT
+                long = (timeout or REQUEST_TIMEOUT) >= _LONG_WAIT
                 _rest_overloaded(
                     limiter, candidate, "a timeout",
                     COOLDOWN_SECONDS if long else _SERVER_ERROR_COOLDOWN,
@@ -838,6 +853,7 @@ class GeminiClient:
             model=chain[0],
             chain=chain,
             source="vision",
+            timeout=CAPTION_TIMEOUT,
         )
         return safe_text(resp)
 
@@ -895,15 +911,18 @@ class GeminiClient:
         )
         chain = model_chain(model) if get_rate_limiter().paid else list(SEARCH_FREE_CHAIN)
         try:
-            resp = await self._raw_generate(
-                contents=query,
-                config=config,
-                model=chain[0],
-                chain=chain,
-                source="grounding",
-                grounding=1,  # counts toward the per-guild grounding cap
-                fall_back_on=(400,),  # a model that won't take the search tool
-            )
+            # Over the whole search, not per model: a model that ran out its own timeout would
+            # be skipped for replies too.
+            async with asyncio.timeout(SEARCH_TIMEOUT):
+                resp = await self._raw_generate(
+                    contents=query,
+                    config=config,
+                    model=chain[0],
+                    chain=chain,
+                    source="grounding",
+                    grounding=1,  # counts toward the per-guild grounding cap
+                    fall_back_on=(400,),  # a model that won't take the search tool
+                )
         except RateLimitExceeded as exc:
             # Every model in the chain was already parked — same user-visible outcome.
             log.warning("grounded search: no model in the chain was available (%s)", exc)

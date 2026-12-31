@@ -118,7 +118,7 @@ def _verdict_for(exc: Exception) -> str:
     only to projects that used it before): the chain is fine and nothing needs editing, and
     calling it a failure put a false alarm in every newer project's log once a day.
     """
-    if isinstance(exc, RateLimitExceeded):
+    if isinstance(exc, (RateLimitExceeded, TimeoutError)):
         return "inconclusive"
     code = getattr(exc, "code", None)
     if code == 404 and NOT_FOR_THIS_PROJECT in str(getattr(exc, "message", None) or exc).lower():

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import time
 import unittest
 
 from google.genai import errors as genai_errors
@@ -281,6 +282,105 @@ class ChainWalkTests(unittest.IsolatedAsyncioTestCase):
     async def test_without_a_timeout_a_slow_model_is_waited_for(self):
         served, _ = await self._walk({"slow": 0.05, "alive": None})
         self.assertEqual(served, "slow")
+
+    async def test_google_never_answering_ends_the_request(self):
+        """Through the real SDK, to a server that takes the request and says nothing. With no
+        limit of its own, a call like this kept its place in line until a restart."""
+        from unittest.mock import AsyncMock, patch
+
+        from olisar.gemini.client import GeminiClient
+        from olisar.gemini.rate_limiter import RateLimiter
+
+        asked: list[str] = []
+
+        async def say_nothing(reader, writer):
+            with contextlib.suppress(asyncio.IncompleteReadError):
+                asked.append((await reader.readuntil(b"\r\n\r\n")).decode().lower())
+                await reader.read()
+            writer.close()
+
+        server = await asyncio.start_server(say_nothing, "127.0.0.1", 0)
+        self.addAsyncCleanup(server.wait_closed)
+        self.addCleanup(server.close)
+        port = server.sockets[0].getsockname()[1]
+        limiter = RateLimiter()
+        client = GeminiClient()
+        with patch.dict("os.environ", {"GOOGLE_GEMINI_BASE_URL": f"http://127.0.0.1:{port}"}), \
+                patch("olisar.gemini.client.runtime_keys.gemini_api_key", AsyncMock(return_value="k")), \
+                patch("olisar.gemini.client.tier.refresh_soon"), \
+                patch("olisar.gemini.client.get_rate_limiter", return_value=limiter), \
+                patch("olisar.gemini.client.REQUEST_TIMEOUT", 0.5):
+            self.addAsyncCleanup(client.aclose)
+            with self.assertRaisesRegex(TimeoutError, "also-stuck didn't answer within"):
+                async with asyncio.timeout(5):
+                    await client.generate(
+                        contents=["hi"], system_instruction="", chain=["stuck", "also-stuck"],
+                    )
+        self.assertEqual(len(asked), 2)
+        self.assertIn("x-server-timeout: 1\r\n", asked[0])  # Google is told in whole seconds
+
+    async def test_a_model_waited_on_to_the_limit_isnt_asked_by_the_next_request(self):
+        from olisar.gemini.rate_limiter import RateLimiter
+
+        limiter = RateLimiter()
+        served, _ = await self._walk({"stuck": TimeoutError(), "alive": None}, limiter=limiter)
+        self.assertEqual(served, "alive")
+        self.assertGreater(limiter.back_in("stuck"), 60)
+
+    async def test_a_quick_task_moves_on_from_a_model_that_doesnt_answer(self):
+        """Judging whether to join in, or picking a reaction, holds a place other servers are
+        waiting for, and a member waits on a catch-up or a picture being described."""
+        from unittest.mock import AsyncMock, MagicMock, patch
+
+        from types import SimpleNamespace as NS
+
+        from olisar import catchup, proactivity
+        from olisar.gemini import client as client_mod
+
+        said = NS(author_id=1, author_is_bot=False, author_name="Ana", content="hi", summary="hi")
+        session = AsyncMock()
+        session.scalar.return_value = None
+        session.scalars.side_effect = lambda *_: MagicMock(**{"all.return_value": [said]})
+        tasks = {
+            "classify": (proactivity, "QUICK_TIMEOUT", lambda _c: proactivity.classify("hi")),
+            "react": (proactivity, "QUICK_TIMEOUT", lambda _c: proactivity.pick_reaction_emoji("hi")),
+            "catch-up": (catchup, "QUICK_TIMEOUT", lambda _c: catchup.generate_catchup(
+                session, guild_id=1, channel_id=1, user_id=1)),
+            "caption": (client_mod, "CAPTION_TIMEOUT",
+                        lambda c: c.caption_images([(b"x", "image/png")], instruction="look")),
+        }
+        for name, (module, limit, ask) in tasks.items():
+            with self.subTest(name):
+                attempted: list[str] = []
+                chain = ["stuck", "alive"]
+                with self._scripted({"stuck": SLOW, "alive": None}, attempted) as client, \
+                        patch.object(module, limit, 0.05), \
+                        patch("olisar.gemini.client.model_chain", return_value=chain), \
+                        patch("olisar.gemini.client.image_model_chain", return_value=chain), \
+                        patch.object(proactivity, "get_gemini", return_value=client), \
+                        patch.object(catchup, "get_gemini", return_value=client), \
+                        patch.object(catchup, "name_map", AsyncMock(return_value={})), \
+                        patch.object(catchup, "persona_name", AsyncMock(return_value="Olisar")):
+                    await asyncio.wait_for(ask(client), 2)
+                self.assertEqual(attempted, chain)
+
+    async def test_a_search_that_doesnt_finish_costs_no_model(self):
+        """A slow search says nothing about how the model does at replies, which use it too."""
+        from unittest.mock import patch
+
+        from olisar.gemini.models import SEARCH_FREE_CHAIN
+        from olisar.gemini.rate_limiter import RateLimiter
+
+        limiter = RateLimiter()
+        attempted: list[str] = []
+        with self._scripted(dict.fromkeys(SEARCH_FREE_CHAIN, SLOW), attempted, limiter=limiter) as client, \
+                patch("olisar.gemini.client.SEARCH_TIMEOUT", 0.05):
+            started = time.monotonic()
+            with self.assertRaises(TimeoutError):
+                await asyncio.wait_for(client.search("q"), 2)
+            self.assertLess(time.monotonic() - started, 1)
+        self.assertEqual(attempted, [SEARCH_FREE_CHAIN[0]])
+        self.assertEqual(limiter.state(SEARCH_FREE_CHAIN[0]), "ok")
 
     async def test_a_chain_where_nobody_answers_in_time_says_so(self):
         with self.assertRaisesRegex(TimeoutError, "didn't answer within"):

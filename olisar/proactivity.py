@@ -21,7 +21,7 @@ import re
 from olisar.addressing import SECOND_PERSON
 from olisar.config import settings
 from olisar.db.models import ProactivityLevel
-from olisar.gemini.client import get_gemini
+from olisar.gemini.client import QUICK_TIMEOUT, get_gemini
 from olisar.persona import DEFAULT_PERSONA_NAME
 
 log = logging.getLogger("olisar.proactivity")
@@ -200,6 +200,7 @@ async def classify(
         temperature=0.1,
         max_output_tokens=120,
         source="proactivity",
+        timeout=QUICK_TIMEOUT,
     )
     data = _parse_json(result.text)
     return (
@@ -304,6 +305,7 @@ async def pick_reaction_emoji(transcript: str, *, name: str = DEFAULT_PERSONA_NA
         temperature=0.4,
         max_output_tokens=12,
         source="proactivity",
+        timeout=QUICK_TIMEOUT,
     )
     text = (result.text or "").strip()
     if not text or text.lower().startswith("none"):
