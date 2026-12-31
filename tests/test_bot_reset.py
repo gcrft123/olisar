@@ -91,8 +91,16 @@ class ResetTests(unittest.IsolatedAsyncioTestCase):
         # Its identity stays, so it can still connect back to the VM it ran on.
         self.assertEqual(cfg.server_ssh_pubkey, "ssh-ed25519 AAAA")
         self.assertEqual(cfg.server_ssh_privkey, "PRIV")
+        # And which server its install directory is on, to find it there and on no other.
+        self.assertEqual((cfg.server_app_dir, cfg.server_app_dir_at), ("olisar-beta", "[203.0.113.9]:2222"))
         async with session_scope() as session:
             self.assertEqual((await session.get(AppSecret, 1)).gemini_api_key, "")
+
+    async def test_a_second_reset_still_knows_where_the_bot_ran(self) -> None:
+        await self._server_bot()
+        for _ in range(2):
+            await instance.reset(_request(tunnel=_Tunnel()))
+        self.assertEqual((await self._config()).server_app_dir_at, "[203.0.113.9]:2222")
 
     async def test_a_reset_stops_the_funnel(self) -> None:
         await self._server_bot()

@@ -47,7 +47,7 @@ router = APIRouter(
 # setup wizard from the top, like a new one. Deliberately KEEPS the SSH keypair
 # (server_ssh_pubkey/privkey — the app's identity, so connecting back to its VM works),
 # session_secret and server_app_dir (so that connect finds this bot's install on a VM that
-# runs several).
+# runs several; ``reset`` records which VM, since server_host goes).
 _RESET_CONFIG = dict(
     discord_token="", discord_client_id="", discord_client_secret="",
     target_guild_id=0, public_base_url="",
@@ -100,9 +100,15 @@ async def reset(request: Request) -> dict:
     """Clear this bot's deployment config (Discord creds, hosting, remote access, API keys →
     unconfigured), keeping its learned data + SSH key, and take its bot offline. Returns the
     hosting mode it had."""
+    from olisar.runtime import remote
+
     hosting = await runtime_config.hosting_mode()
+    async with session_scope() as session:
+        cfg = await session.get(AppConfig, 1)
+    # None leaves what an earlier reset recorded.
+    was_on = remote.server_of(cfg).key if cfg is not None and cfg.server_host else None
     runtime_config.invalidate()
-    await runtime_config.save(**_RESET_CONFIG)
+    await runtime_config.save(**_RESET_CONFIG, server_app_dir_at=was_on)
     # Clearing tunnel_enabled only stops the Funnel at the next launch; until then it would
     # keep publishing this machine for a bot that no longer asks for it.
     tunnel = getattr(request.app.state, "tunnel", None)

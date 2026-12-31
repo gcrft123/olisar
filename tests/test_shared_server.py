@@ -264,6 +264,13 @@ class SharedServerTests(unittest.IsolatedAsyncioTestCase):
     def read_env(self, app_dir: str) -> dict:
         return remote.parse_env((self.home / app_dir / ".env").read_text())
 
+    async def reset(self) -> None:
+        """Reset this bot, as the gateway asks it to."""
+        from api.routers import instance
+
+        with mock.patch("olisar.runtime.state.write"):
+            await instance.reset(SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace())))
+
     # ── the scenario ─────────────────────────────────────────────────────────
 
     async def test_two_bots_share_one_vm(self) -> None:
@@ -341,10 +348,37 @@ class SharedServerTests(unittest.IsolatedAsyncioTestCase):
         await self.as_bot("beta")
         self.authorize(await remote.public_key())
         await remote.deploy("127.0.0.1", "tester", self.env_file("222"))
-        await runtime_config.save(hosting_mode="local", server_host="", configured=False)  # what a reset leaves
+        await self.reset()
         back = await remote.connect("127.0.0.1", "tester")
         self.assertTrue(back["ok"], back)
         self.assertEqual(back["app_dir"], "olisar-beta")
+        # With no mark to go by either: the name it ran as here.
+        self.unmark("olisar-beta")
+        await self.reset()
+        back = await remote.connect("127.0.0.1", "tester")
+        self.assertEqual((back["ok"], back.get("app_dir")), (True, "olisar-beta"), back)
+
+    async def test_reconnecting_never_takes_another_bot_s_install_by_its_name(self) -> None:
+        """Every server's first bot is in ``~/olisar``, so the name a bot ran as on one server
+        says nothing about another, and nothing about an install marked as another bot's."""
+        await self.as_bot("alpha")
+        self.authorize(await remote.public_key())
+        await remote.deploy("127.0.0.1", "tester", self.env_file("111"))
+        await self.as_bot("beta")
+        self.authorize(await remote.public_key())
+        await remote.deploy("127.0.0.1", "tester", self.env_file("222"))
+        mark = (self.home / "olisar" / ".olisar-owner").read_text()
+        await self.as_bot("gamma")
+        self.authorize(await remote.public_key())
+        for host, was_reset in (("192.0.2.9", False), ("192.0.2.9", True), ("127.0.0.1", False), ("127.0.0.1", True)):
+            with self.subTest(host=host, was_reset=was_reset):
+                await runtime_config.save(hosting_mode="server", server_host=host, server_app_dir="olisar", configured=True)
+                if was_reset:
+                    await self.reset()
+                ask = await remote.connect("127.0.0.1", "tester")
+                self.assertFalse(ask["ok"], ask)
+                self.assertEqual(sorted(c["dir"] for c in ask["choose"]), ["olisar", "olisar-beta"])
+                self.assertEqual((self.home / "olisar" / ".olisar-owner").read_text(), mark)
 
     async def test_a_bot_reset_onto_another_discord_app_replaces_its_own_install(self) -> None:
         """The owner mark, not the Discord application, says whose an install is: a bot reset
@@ -462,7 +496,7 @@ class SharedServerTests(unittest.IsolatedAsyncioTestCase):
         await remote.autoupdate()  # at launch, whether or not there's a release to apply
         self.assertEqual((self.home / "olisar" / ".olisar-owner").read_text(), remote.owner_of(await remote._load()))
 
-        await runtime_config.save(hosting_mode="local", server_host="", configured=False)  # a reset
+        await self.reset()
         again = await remote.deploy("127.0.0.1", "tester", self.env_file("333"))
         self.assertEqual(again["app_dir"], "olisar")
         self.assertEqual(self.installs(), ["olisar"])
@@ -486,7 +520,7 @@ class SharedServerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(again["app_dir"], "olisar")
 
         self.unmark()
-        await runtime_config.save(hosting_mode="local", server_host="", configured=False)  # a reset
+        await self.reset()
         again = await remote.deploy("127.0.0.1", "tester", self.env_file("444"))
         self.assertEqual(again["app_dir"], "olisar")
         self.assertEqual(self.installs(), ["olisar"])
@@ -515,6 +549,26 @@ class SharedServerTests(unittest.IsolatedAsyncioTestCase):
         second = await remote.deploy("127.0.0.1", "tester", self.env_file("222"))
         self.assertEqual(second["app_dir"], "olisar-beta")
         self.assertEqual(self.read_env("olisar")["DISCORD_CLIENT_ID"], "111")
+
+    async def test_a_bot_from_another_server_never_takes_an_unmarked_install(self) -> None:
+        """``server_app_dir`` names a directory on the server the bot runs on. Every server's
+        first bot is in ``~/olisar``, so on another server that name is another bot's."""
+        await self.as_bot("alpha")
+        self.authorize(await remote.public_key())
+        await remote.deploy("127.0.0.1", "tester", self.env_file("111"))
+        self.unmark()
+        await self.as_bot("beta")
+        self.authorize(await remote.public_key())
+        for was_reset in (False, True):
+            with self.subTest(was_reset=was_reset):
+                await runtime_config.save(hosting_mode="server", server_host="192.0.2.9", server_app_dir="olisar", configured=True)
+                if was_reset:
+                    await self.reset()
+                second = await remote.deploy("127.0.0.1", "tester", self.env_file("222"))
+                self.assertEqual(second["app_dir"], "olisar-beta")
+                self.assertEqual(self.read_env("olisar")["DISCORD_CLIENT_ID"], "111")
+        # Where it ran before the reset no longer says where its directory is.
+        self.assertEqual((await remote._load()).server_app_dir_at, "")
 
     async def test_two_machines_bots_with_one_profile_id_each_get_their_own_install(self) -> None:
         """Every bot from before one app could run several is profile "default", on every
@@ -708,11 +762,17 @@ class PureHelpersTests(unittest.TestCase):
         self.assertNotIn(got, {"olisar", "olisar-default", longest})
 
     def test_remembered_app_dir(self) -> None:
-        def cfg(app_dir: str, host: str) -> SimpleNamespace:
-            return SimpleNamespace(server_app_dir=app_dir, server_host=host)
+        def cfg(app_dir: str, host: str, at: str = "") -> SimpleNamespace:
+            return SimpleNamespace(server_app_dir=app_dir, server_host=host, server_app_dir_at=at)
 
         here = remote.Target("1.2.3.4")
-        self.assertEqual(remote.remembered_app_dir(cfg("olisar-b", ""), here), "olisar-b")  # kept by a reset
+        self.assertEqual(remote.remembered_app_dir(cfg("olisar-b", "1.2.3.4"), here), "olisar-b")
+        self.assertEqual(remote.remembered_app_dir(cfg("olisar-b", "", "1.2.3.4"), here), "olisar-b")  # kept by a reset
+        # The name is a directory on the server it ran on, and on no other.
+        self.assertEqual(remote.remembered_app_dir(cfg("olisar", "5.6.7.8"), here), "")
+        self.assertEqual(remote.remembered_app_dir(cfg("olisar", "", "5.6.7.8"), here), "")
+        self.assertEqual(remote.remembered_app_dir(cfg("olisar", "5.6.7.8", "1.2.3.4"), here), "")
+        self.assertEqual(remote.remembered_app_dir(cfg("olisar", ""), here), "")  # reset by a build that didn't say where
         self.assertEqual(remote.remembered_app_dir(cfg("", "1.2.3.4"), here), "olisar")  # before 2.0
         self.assertEqual(remote.remembered_app_dir(cfg("", "5.6.7.8"), here), "")
         self.assertEqual(remote.remembered_app_dir(cfg("", ""), here), "")  # never deployed

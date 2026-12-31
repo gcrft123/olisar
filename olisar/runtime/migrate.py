@@ -200,6 +200,7 @@ async def _snapshot_config() -> dict:
             "tunnel_token": _g(c, "tunnel_token"),
             "server_host": _g(c, "server_host"),
             "server_app_dir": _g(c, "server_app_dir"),
+            "server_app_dir_at": _g(c, "server_app_dir_at"),
             "server_synced_version": _g(c, "server_synced_version"),
             "hosting_mode": _g(c, "hosting_mode") or "local",
             "server_ssh_user": _g(c, "server_ssh_user") or "ubuntu",
@@ -286,6 +287,7 @@ async def _restore_config(snap: dict, env: dict[str, str]) -> None:
         hosting_mode="local",
         server_host="",
         server_app_dir="",
+        server_app_dir_at="",
         configured=True,
     )
     async with session_scope() as s:
@@ -367,7 +369,8 @@ async def _move(app, target: str, host: str, user: str, port: object, password: 
 
 # Where a bot runs, among what ``_snapshot_config`` reads.
 _WHERE = (
-    "hosting_mode", "server_host", "server_ssh_user", "server_ssh_port", "server_app_dir", "server_synced_version",
+    "hosting_mode", "server_host", "server_ssh_user", "server_ssh_port", "server_app_dir", "server_app_dir_at",
+    "server_synced_version",
 )
 
 

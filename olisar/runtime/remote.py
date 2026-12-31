@@ -235,17 +235,22 @@ async def _list_installs(conn) -> list[dict]:
 
 
 def remembered_app_dir(cfg: AppConfig | None, server: Target) -> str:
-    """The install this bot remembers running as, for a deploy onto ``server``, or "".
+    """The install this bot remembers running as on ``server``, or "".
 
-    ``server_app_dir`` once it's set, which a reset keeps. Blank is what every bot deployed
-    before one VM could run several has, and means ``~/olisar``, but it's also what a bot
-    that never deployed has: so it only counts while the bot still points at ``server``."""
-    name = ((getattr(cfg, "server_app_dir", "") or "") if cfg is not None else "").strip()
-    if valid_app_dir(name):
-        return name
-    if cfg is not None and server_of(cfg).key == server.key:
-        return APP_DIR
-    return ""
+    ``server_app_dir`` is a directory on the server the bot points at, or, after a reset,
+    on the one ``server_app_dir_at`` names. It says nothing about any other server: the first
+    bot on every one of them is in ``~/olisar``. Blank is what every bot deployed before one
+    VM could run several has, and means ``~/olisar``, but it's also what a bot that never
+    deployed has: so it only counts while the bot still points at ``server``."""
+    if cfg is None:
+        return ""
+    name = (getattr(cfg, "server_app_dir", "") or "").strip()
+    if (cfg.server_host or "").strip():
+        if server_of(cfg).key != server.key:
+            return ""
+        return name if valid_app_dir(name) else APP_DIR
+    was_on = getattr(cfg, "server_app_dir_at", "") or ""
+    return name if valid_app_dir(name) and was_on == server.key else ""
 
 
 def choose_app_dir(
@@ -793,7 +798,7 @@ async def deploy(
     conn.close()
     await runtime_config.save(
         server_host=server.host, server_ssh_user=server.user, server_ssh_port=server.port, server_app_dir=app_dir,
-        hosting_mode="server", configured=True,
+        server_app_dir_at="", hosting_mode="server", configured=True,
         # The VM is on the newest release as of this build, so the launch after this one
         # has nothing to reconcile (see ``autoupdate``). One that kept its own release
         # wasn't brought level with anything, so the next launch looks again.
@@ -848,12 +853,12 @@ async def connect(host: str, user: str, app_dir: str = "", *, port: object = Non
     cfg = await _load()
     owner = owner_of(cfg)
     if not app_dir:
-        remembered = (getattr(cfg, "server_app_dir", "") or "") if cfg is not None else ""
+        remembered = remembered_app_dir(cfg, server)
         mine = [i["dir"] for i in installs if owner and i.get("owner") == owner]
         if len(mine) == 1:
             app_dir = mine[0]  # the one this bot deployed
-        elif any(i["dir"] == remembered for i in installs):
-            app_dir = remembered  # the one this bot ran as before a reset
+        elif any(i["dir"] == remembered and i.get("owner", "") in ("", owner) for i in installs):
+            app_dir = remembered  # the one this bot ran as here, unless another bot's mark is on it
         elif len(installs) == 1:
             app_dir = installs[0]["dir"]
         else:
@@ -878,7 +883,7 @@ async def connect(host: str, user: str, app_dir: str = "", *, port: object = Non
     _forget_vm_token(server, app_dir)
     await runtime_config.save(
         server_host=server.host, server_ssh_user=server.user, server_ssh_port=server.port, server_app_dir=app_dir,
-        hosting_mode="server", configured=True,
+        server_app_dir_at="", hosting_mode="server", configured=True,
         # The stamp describes a *particular* VM (``_apply_update`` only writes it while the
         # app is still pointed at the one it updated), and this is a different one — or the
         # same one reset behind our back, which is what Reconnect is for. Either way what we

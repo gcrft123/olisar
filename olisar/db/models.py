@@ -879,6 +879,10 @@ class AppConfig(Base):
     # Which directory on the VM holds this bot's install: one VM can run several bots, each
     # its own compose project. Blank = ``~/olisar``, the only one there was before that.
     server_app_dir: Mapped[str] = mapped_column(Text, default="")
+    # Which server that directory is on (``Target.key``), for a bot that has been reset: a
+    # reset clears ``server_host``, and the same name on another server is another bot's.
+    # Blank while the bot points at a server.
+    server_app_dir_at: Mapped[str] = mapped_column(Text, default="")
     # The build of *this app* that last brought the VM up to a release (see
     # olisar.runtime.remote.autoupdate). Empty = never. Comparing it to the running build
     # is how a relaunch after a self-update is told apart from an ordinary one.
