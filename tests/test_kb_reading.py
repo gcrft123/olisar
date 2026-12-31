@@ -17,16 +17,20 @@ import asyncio
 import hashlib
 import os
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import httpx
 from sqlalchemy import delete, func, select, text
+from sqlalchemy.exc import OperationalError
 
+from bot.cogs import memory_worker
 from olisar import netguard
 from olisar.db import engine
 from olisar.db.engine import session_scope
@@ -644,6 +648,75 @@ class Moves(_Source):
             src = await session.get(KBSource, self.sid)
             src.status, src.type = KBStatus.ready, KBSourceType.website
         self.assertFalse(await ingest.process_pending_sources())
+
+
+class Interrupted(_Source):
+    async def source(self) -> tuple:
+        async with session_scope() as session:
+            src = await session.get(KBSource, self.sid)
+            return src.status, src.error
+
+    async def test_a_read_the_bot_stopped_in_is_done_again_when_it_starts(self):
+        with (
+            patch.object(ingest, "_gather", AsyncMock(side_effect=asyncio.CancelledError)),
+            self.assertRaises(asyncio.CancelledError),
+        ):
+            await self.read()
+        self.assertEqual(await self.source(), (KBStatus.crawling, None))
+        with (
+            patch.object(memory_worker, "embed_pending", AsyncMock(return_value=0)),
+            patch.object(memory_worker, "run_summaries", AsyncMock()),
+            patch.object(memory_worker, "run_glossary", AsyncMock()),
+            patch.object(memory_worker, "run_personas", AsyncMock()),
+            patch.object(memory_worker, "index_passages", AsyncMock(return_value=0)),
+        ):
+            worker = memory_worker.MemoryWorker(SimpleNamespace(wait_until_ready=AsyncMock()))
+            try:
+                for _ in range(100):
+                    if (await self.source())[0] is KBStatus.ready:
+                        break
+                    await asyncio.sleep(0.05)
+            finally:
+                worker.cog_unload()
+                await asyncio.sleep(0)
+        self.assertEqual(await self.source(), (KBStatus.ready, None))
+        self.assertEqual([row[3] for row in await self.passages()], ["home", "a", "b"])
+
+    async def test_a_read_that_keeps_stopping_the_bot_is_given_up_on(self):
+        async def stop_partway() -> None:
+            with (
+                patch.object(ingest, "_gather", AsyncMock(side_effect=asyncio.CancelledError)),
+                self.assertRaises(asyncio.CancelledError),
+            ):
+                await ingest.process_pending_sources()
+
+        await stop_partway()
+        self.assertEqual(await ingest.requeue_abandoned(), 1)
+        await stop_partway()
+        self.assertEqual(await ingest.requeue_abandoned(), 0)
+        self.assertEqual(
+            await self.source(), (KBStatus.error, "the bot stopped twice while reading this")
+        )
+        await self.read()  # as Refresh does
+        self.assertEqual(await self.source(), (KBStatus.ready, None))
+
+    async def test_passages_that_cannot_be_stored_are_the_sources_error(self):
+        await self.read()
+        before = await self.passages()
+        self.pages["/a"] = _html("a", extra="Ask Mara for the spare. ")
+        locked = OperationalError("INSERT", {}, sqlite3.OperationalError("database is locked"))
+        with (
+            patch.object(ingest, "_store_pages", AsyncMock(side_effect=locked)),
+            self.assertLogs(ingest.log, "ERROR"),
+        ):
+            await self.read()
+        status, error = await self.source()
+        self.assertIs(status, KBStatus.error)
+        self.assertIn("database is locked", error)
+        self.assertNotIn("INSERT", error)
+        self.assertEqual(await self.passages(), before)
+        await self.read()
+        self.assertEqual(await self.source(), (KBStatus.ready, None))
 
 
 class Replaced(_Source):

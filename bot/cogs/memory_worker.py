@@ -17,7 +17,7 @@ from discord.ext import commands, tasks
 
 from olisar.gemini.rate_limiter import RateLimitExceeded
 from olisar.knowledge.index import index_passages
-from olisar.knowledge.ingest import process_pending_sources
+from olisar.knowledge.ingest import process_pending_sources, requeue_abandoned
 from olisar.knowledge.refresh import queue_due_refreshes
 from olisar.memory.maintenance import (
     embed_pending,
@@ -83,10 +83,17 @@ class MemoryWorker(commands.Cog):
             await asyncio.sleep(INDEX_RETRY_SECONDS)
 
     @tick.before_loop
-    @read_sources.before_loop
     @index_sources.before_loop
     async def _before(self) -> None:
         await self.bot.wait_until_ready()
+
+    @read_sources.before_loop
+    async def _before_reading(self) -> None:
+        await self.bot.wait_until_ready()
+        try:
+            await requeue_abandoned()
+        except Exception:  # anything raised here would end the loop for good
+            log.exception("re-queuing the reads a stop cut off failed")
 
 
 async def setup(bot: commands.Bot) -> None:

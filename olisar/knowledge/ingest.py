@@ -210,6 +210,36 @@ async def _claimed(session, source_id: int) -> KBSource | None:
     return src if src is not None and src.status is KBStatus.crawling else None
 
 
+async def _failed(source_id: int, why: str) -> None:
+    async with session_scope() as session:
+        src = await _claimed(session, source_id)
+        if src is not None:
+            src.status = KBStatus.error
+            src.error = why[:500]
+
+
+_CUT_OFF = "the bot stopped while reading this"
+
+
+async def requeue_abandoned() -> int:
+    """Queue every source whose read was cut off by the bot stopping. Returns how many. Only
+    for when nothing is being read, before the first :func:`process_pending_sources`. One cut
+    off twice running isn't queued again, since reading it may be what stops the bot."""
+    cut_off = KBSource.status.in_((KBStatus.crawling, KBStatus.chunking))
+    async with session_scope() as session:
+        await session.execute(
+            update(KBSource)
+            .where(cut_off, KBSource.error == _CUT_OFF)
+            .values(status=KBStatus.error, error="the bot stopped twice while reading this")
+        )
+        result = await session.execute(
+            update(KBSource).where(cut_off).values(status=KBStatus.pending, error=_CUT_OFF)
+        )
+    if result.rowcount:
+        log.info("reading %d source(s) again that a stop cut off", result.rowcount)
+    return result.rowcount
+
+
 async def process_pending_sources() -> bool:
     """Process one pending source from any guild. Returns True if a source was handled."""
     # Claim the oldest pending source in a short transaction. Deliberately NOT guild-scoped:
@@ -238,18 +268,24 @@ async def process_pending_sources() -> bool:
         pages = await _gather(stype, uri, depth, max_pages, known)
     except Exception as exc:
         log.exception("ingest failed for source %s", sid)
-        async with session_scope() as session:
-            src = await _claimed(session, sid)
-            if src is not None:
-                src.status = KBStatus.error
-                src.error = str(exc)[:500]
+        await _failed(sid, str(exc))
         return True
 
-    # Write chunks in a short transaction.
+    try:
+        await _store(sid, gid, pages)
+    except Exception as exc:
+        log.exception("storing source %s failed", sid)
+        # A database error's own text has the whole statement in it, passages included.
+        await _failed(sid, f"couldn’t save what was read: {getattr(exc, 'orig', None) or exc}")
+    return True
+
+
+async def _store(sid: int, gid: int, pages: list[Page]) -> None:
+    """Replace a source's passages with those of ``pages``, in a short transaction."""
     async with session_scope() as session:
         src = await _claimed(session, sid)
         if src is None:
-            return True
+            return
         existing: list[tuple[int, str]] = []
         stored: dict[str | None, list[str]] = {}
         for chunk_id, content, page_url in await session.execute(
@@ -275,7 +311,7 @@ async def process_pending_sources() -> bool:
                 else "no content could be extracted"
             )
             log.warning("ingest for source %s read nothing (%d kept)", sid, len(existing))
-            return True
+            return
 
         plan = plan_chunk_sync(existing, records)
         await _apply_chunk_plan(session, sid, gid, plan)
@@ -290,4 +326,3 @@ async def process_pending_sources() -> bool:
         sid, len(records), len(plan.insert), len(plan.reuse), len(plan.delete),
         sum(p.text is None for p in pages), len(pages),
     )
-    return True

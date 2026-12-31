@@ -197,6 +197,7 @@ class Loops(unittest.IsolatedAsyncioTestCase):
             return 0
 
         with (
+            patch.object(memory_worker, "requeue_abandoned", AsyncMock(return_value=0)),
             patch.object(memory_worker, "queue_due_refreshes", AsyncMock(return_value=0)),
             patch.object(memory_worker, "process_pending_sources", slow_read),
             patch.object(memory_worker, "index_passages", indexed),
