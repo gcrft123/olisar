@@ -9,7 +9,9 @@ A report quotes members, so it's handled like the rest of their data:
   are resolved here, so a name can't outlive its owner's opt-out inside someone else's
   message.
 * Scrubbed on ``/forget-me`` (``scrub_user``, called from olisar/memory/purge.py), along
-  with the run's working state, which holds what the models were shown.
+  with the run's working state, which holds what the models were shown. A run being made
+  at that moment still has what it read in its hands, so its next write is refused
+  (``RunGone``) and the bot carries it on from the scrubbed state.
 * Deleted with the rest of the server's memory (``wipe_brain``, same file). A run being made
   at that moment finds its row gone at its next write (``RunGone``) and stops there.
 """
@@ -70,7 +72,8 @@ async def due_runs(session: AsyncSession, now: datetime) -> list[tuple[int, int]
 
 
 class RunGone(Exception):
-    """The run was deleted while it was being made: its server's memory was cleared."""
+    """The run isn't the one that was loaded any more. Its server's memory was cleared and
+    the run deleted, or a member was forgotten and it has to be loaded again without them."""
 
 
 async def save(run_id: int, started_at: datetime, **fields) -> None:
@@ -78,7 +81,8 @@ async def save(run_id: int, started_at: datetime, **fields) -> None:
 
     Raises RunGone if the run has been deleted. ``started_at`` is part of finding it because
     SQLite gives a deleted newest row's id to the next one: by id alone, a run that outlived
-    its server's memory would write what it had read into whichever replay started next."""
+    its server's memory would write what it had read into whichever replay started next.
+    ``scrub_user`` moves it for the same reason, to turn away what was read before a forget."""
     fields.setdefault("updated_at", utcnow())
     async with session_scope() as session:
         done = await session.execute(
@@ -243,6 +247,11 @@ async def scrub_user(session: AsyncSession, user_id: int, guild_ids: list[int]) 
     changed = 0
     for run in runs:
         touched = False
+        if run.status in ("queued", "running", "paused"):
+            # The bot may be advancing it from a copy that still holds their messages, saved
+            # yet or not. Its writes find the run by ``started_at`` (``save``), so this turns
+            # the next one away, and the run is picked up again from this row.
+            run.started_at += timedelta(microseconds=1)
         if run.report and str(user_id) in _ids(run.report):
             run.report = redact(run.report, key, resolve=False)
             touched = True
