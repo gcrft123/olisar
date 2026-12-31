@@ -145,7 +145,7 @@ Routing records the tier, the reason codes, the scores and whether it escalated.
 | `olisar/memory/retriever.py`, `embeddings.py` | Hand the query vector to the router, or keep a small cache in `embed_query` so it isn't embedded twice. |
 | `olisar/pipeline.py` | Route after recall; the escalation hooks in `_run_tool_loop`, `_settle_typed_calls` and `_force_final_answer`; the action-tool gate on a light turn. |
 | `olisar/db/models.py`, migrations | `AppConfig.routing_free`, `routing_paid`; `auto` as a `default_model`; the `usage_route` table; moving seeded defaults to `auto`. |
-| `api/`, `web/src/pages.tsx`, `web/src/usage.tsx` | Automatic in the model select, the toggle, the breakdown, the test chat's route line. |
+| `api/`, `web/src/pages/`, `web/src/usage.tsx` | Automatic in the model select, the toggle, the breakdown, the test chat's route line. |
 | `arena/` | A variant that forces a tier, to run every scenario on each one; the labeling script. |
 | Docs | `DOCUMENTATION.md`, `web/src/docs.tsx`, the docs site, and `PRODUCT.md`, which says "The model chain is the same on both, with no Pro model." |
 

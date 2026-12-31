@@ -1,6 +1,6 @@
 // The extension code editor — the "Build" mode of the Extensions tab. A focused,
 // full-width Monaco editor over the Olisar SDK; author TypeScript and save it to the
-// backend, which transpiles it (see below). Lazy-loaded by pages.tsx so the editor only
+// backend, which transpiles it (see below). Lazy-loaded by pages/extensions.tsx so the editor only
 // loads when an operator drills in to create or edit.
 import { useEffect, useRef, useState } from 'react'
 import { api } from './api'

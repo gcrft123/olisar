@@ -628,7 +628,7 @@ export function usePageActions(get: () => PageAction[]): void {
 }
 
 /**
- * The console's one loading treatment. It lived privately in pages.tsx, so Settings grew a
+ * The console's one loading treatment. It lived privately in the pages, so Settings grew a
  * bare grey "Loading…" and the Developer page an `.empty` div — reintroducing the exact
  * "no spinner reads as empty, not working" failure this component exists to prevent.
  */
@@ -1209,7 +1209,7 @@ export function useAsync<T>(loader: () => Promise<T>, deps: any[] = []) {
 
 
 // ── DonutChart (composition) ─────────────────────────────────────────────────
-// Lives here rather than in pages.tsx because two surfaces draw one: the Usage tab's
+// Lives here rather than with the pages because two surfaces draw one: the Usage tab's
 // by-process share, and the member portal's per-figure breakdowns. Series hues come from
 // the .us0–.us5 classes via `currentColor`, so no chart hex is ever written inline (the
 // design linter rejects it).
