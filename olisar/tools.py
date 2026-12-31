@@ -192,9 +192,9 @@ def _parse_dt(value) -> datetime | None:
     s = str(value).strip().replace("Z", "+00:00")
     try:
         dt = datetime.fromisoformat(s)
-    except ValueError:
+        return dt.astimezone(timezone.utc) if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+    except (ValueError, OverflowError):  # overflow: an offset can push year 1 or 9999 out of range
         return None
-    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
 
 
 _DECLARATIONS = [

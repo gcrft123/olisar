@@ -46,6 +46,7 @@ from olisar.db.models import (
     Reminder,
     utcnow,
 )
+from olisar.tools import ToolContext, execute_tool
 
 SERVERS, CHANNELS = 3, 4
 QUESTION, CHEER = "anyone know when the patch drops?", "gg we finally shipped it lol"
@@ -434,6 +435,33 @@ class ReminderDeliveryTest(_DbCase):
         await self.cog._dispatch_due()
         self.assertEqual(self._sent(), ["⏰ a", "⏰ d"])
         self.assertEqual(await self._fired(), [True] * 3)
+
+
+class ReminderTimeTest(_DbCase):
+    """The model is asked for UTC, but can write the time with an offset. The offset was
+    dropped when the time was stored."""
+
+    async def _set(self, at_iso: str) -> str:
+        async with session_scope() as s:
+            ctx = ToolContext(session=s, cfg_guild=1, channel_id=1, user_id=1, display_name="Ada")
+            return await execute_tool("add_reminder", {"content": "x", "at_iso": at_iso}, ctx)
+
+    async def _stored(self) -> list[datetime]:
+        async with session_scope() as s:
+            return list(await s.scalars(select(Reminder.scheduled_at)))
+
+    async def test_an_offset_is_converted(self) -> None:
+        self.assertIn("2077-06-01 23:30 UTC", await self._set("2077-06-01T18:30:00-05:00"))
+        self.assertEqual(await self._stored(), [datetime(2077, 6, 1, 23, 30)])
+
+    async def test_a_time_without_one_is_utc(self) -> None:
+        await self._set("2077-06-01T18:30:00")
+        await self._set("2077-06-01T18:30:00Z")
+        self.assertEqual(await self._stored(), [datetime(2077, 6, 1, 18, 30)] * 2)
+
+    async def test_a_time_past_the_calendars_end_is_refused(self) -> None:
+        self.assertIn("I need a time", await self._set("9999-12-31T23:00:00-05:00"))
+        self.assertEqual(await self._stored(), [])
 
 
 if __name__ == "__main__":
