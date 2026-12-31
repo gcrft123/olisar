@@ -24,7 +24,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from sqlalchemy import event, func, select, text
+from sqlalchemy import delete, event, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from olisar import runtime_config, runtime_keys
@@ -264,6 +264,35 @@ class BatchedPurgeTests(unittest.IsolatedAsyncioTestCase):
         self.assertGreater(len(commits), 3)
         async with session_scope() as s:
             self.assertEqual(list(await s.scalars(select(SearchMessage.message_id))), [newest + 1])
+
+    async def test_a_forget_keeps_someone_elses_message_given_a_deleted_ones_row_id(self):
+        await self._seed(HOME, MEMBER, 3)
+        scalars, reads = AsyncSession.scalars, []
+
+        async def read_then_the_newest_is_replaced(session, *args, **kwargs):
+            found = await scalars(session, *args, **kwargs)
+            reads.append(1)
+            if len(reads) == 1:  # the forget has just picked its first batch of messages
+                # The member deletes their newest message on Discord, and someone else posts.
+                async with session_scope() as bot:
+                    freed = await bot.scalar(select(func.max(Message.id)))
+                    await purge.delete_embedding(bot, "message_embedding", freed)
+                    await bot.execute(delete(Message).where(Message.id == freed))
+                await self._seed(HOME, SOMEONE, 1)
+                self.assertEqual(
+                    await self._count(f"SELECT id FROM message WHERE author_id = {SOMEONE}"), freed)
+            return found
+
+        with patch.object(AsyncSession, "scalars", read_then_the_newest_is_replaced):
+            async with session_scope() as s:
+                result = await purge.forget_user(s, guild_ids=[HOME], user_id=MEMBER)
+        for author, left in ((SOMEONE, 1), (MEMBER, 0)):
+            self.assertEqual(await self._count(
+                f"SELECT count(*) FROM message WHERE author_id = {author}"), left)
+        # Their message still has its vector, and only what the forget deleted is counted.
+        self.assertEqual(await self._orphans(), (0, 0))
+        self.assertEqual(await self._count("SELECT count(*) FROM message_embedding"), 1)
+        self.assertEqual(result["messages"], 2)
 
     async def test_the_wal_is_capped_and_truncated_after_a_big_purge(self):
         async with get_engine().connect() as conn:
