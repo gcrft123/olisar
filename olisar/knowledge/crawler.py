@@ -75,7 +75,10 @@ async def non_public_reason(url: str) -> str:
     resolves only to public addresses. The addresses are what's checked, not the name: a
     public-looking name can point anywhere. This answers whoever is adding the source; a
     crawl still resolves, checks and pins every request it makes."""
-    host = urlparse(url).hostname
+    try:
+        host = urlparse(url).hostname
+    except ValueError:  # e.g. "https://[bad"
+        return "it isn't a valid address"
     if not host:
         return "it has no host"
     try:
