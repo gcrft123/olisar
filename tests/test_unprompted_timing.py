@@ -7,6 +7,9 @@ one, so a message waited 12 to 14 seconds on average past the age it could be ju
 and a reminder went out up to 30 seconds late. Each tick also asked the database about
 every channel of every server in turn: 32 statements for two servers of 12 channels, with
 nobody talking.
+
+A reminder that came due while Discord was unreachable was marked sent anyway, so nobody
+ever got it.
 """
 
 from __future__ import annotations
@@ -21,6 +24,8 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock, patch
 
+import aiohttp
+import discord
 from discord.ext import tasks
 from sqlalchemy import event, select
 
@@ -307,6 +312,73 @@ class ReminderTimingTest(_DbCase):
                 self.assertLogs("olisar.reminders", "ERROR"):
             await self.cog.tick.coro(self.cog)
         sleep.assert_awaited_once_with(reminders.RETRY_SECONDS)
+
+
+def _refusal(cls: type[discord.HTTPException], status: int) -> discord.HTTPException:
+    return cls(NS(status=status, reason="refused"), "refused")
+
+
+class ReminderDeliveryTest(_DbCase):
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        self.send = AsyncMock()
+        user = NS(send=self.send)
+        with patch.object(tasks.Loop, "start"):
+            self.cog = reminders.Reminders(NS(get_user=lambda _uid: user))
+
+    async def _remind(self, *contents: str, overdue: float = 1) -> None:
+        async with session_scope() as s:
+            for i, content in enumerate(contents):
+                s.add(Reminder(guild_id=1, user_id=1, content=content,
+                               scheduled_at=utcnow() - timedelta(seconds=overdue - i / 1000)))
+
+    async def _fired(self) -> list[bool]:
+        async with session_scope() as s:
+            return list(await s.scalars(select(Reminder.fired).order_by(Reminder.scheduled_at)))
+
+    def _sent(self) -> list[str]:
+        return [c.args[0] for c in self.send.await_args_list]
+
+    async def test_one_due_while_offline_goes_out_once_back(self) -> None:
+        await self._remind("a")
+        self.send.side_effect = aiohttp.ClientConnectionError("no route")
+        with self.assertLogs("olisar.reminders", "WARNING"):
+            self.assertEqual(await self.cog._dispatch_due(), reminders.RETRY_SECONDS)
+        self.assertEqual(await self._fired(), [False])
+
+        self.send.reset_mock(side_effect=True)
+        await self.cog._dispatch_due()
+        self.assertEqual(self._sent(), ["⏰ a"])
+        self.assertEqual(await self._fired(), [True])
+
+    async def test_an_outage_with_a_full_batch_waits_before_retrying(self) -> None:
+        await self._remind(*["x"] * reminders.BATCH)
+        self.send.side_effect = aiohttp.ClientConnectionError("no route")
+        with self.assertLogs("olisar.reminders", "WARNING"):
+            self.assertEqual(await self.cog._dispatch_due(), reminders.RETRY_SECONDS)
+
+    async def test_one_failing_leaves_the_rest_sent(self) -> None:
+        await self._remind("a", "b")
+        self.send.side_effect = [_refusal(discord.DiscordServerError, 503), None]
+        with self.assertLogs("olisar.reminders", "WARNING"):
+            await self.cog._dispatch_due()
+        self.assertEqual(await self._fired(), [False, True])
+
+    async def test_closed_dms_are_not_retried(self) -> None:
+        await self._remind("a")
+        self.send.side_effect = _refusal(discord.Forbidden, 403)
+        with self.assertLogs("olisar.reminders", "WARNING"):
+            await self.cog._dispatch_due()
+        self.assertEqual(await self._fired(), [True])
+
+    async def test_discord_refusing_for_a_day_is_the_end_of_it(self) -> None:
+        for exc in (_refusal(discord.DiscordServerError, 503), _refusal(discord.HTTPException, 429)):
+            with self.subTest(status=exc.status):
+                await self._remind("a", overdue=90_000)
+                self.send.side_effect = exc
+                with self.assertLogs("olisar.reminders", "WARNING"):
+                    await self.cog._dispatch_due()
+                self.assertTrue(all(await self._fired()))
 
 
 if __name__ == "__main__":
