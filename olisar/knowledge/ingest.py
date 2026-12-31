@@ -71,22 +71,25 @@ def _records(pages: list[Page], stored: dict[str | None, list[str]]) -> list[dic
 
 
 async def _known_pages(session, source_id: int) -> dict[str, Page]:
-    """The pages of a source that don't have to be parsed again if they haven't changed:
-    read by this READER, with their passages still here."""
-    rows = await session.scalars(
-        select(KBPage).where(
-            KBPage.source_id == source_id,
-            KBPage.reader == READER,
-            KBPage.url.in_(select(KBChunk.page_url).where(KBChunk.source_id == source_id)),
-        )
+    """The pages of a source that passages are held from. One read by this READER doesn't have
+    to be parsed again if it hasn't changed. Of any other, only the address and title are
+    given: it has to be read again, but its passages can be kept if it can't be."""
+    held = await session.execute(
+        select(KBChunk.page_url, KBChunk.heading_path)
+        .where(KBChunk.source_id == source_id, KBChunk.page_url.is_not(None))
+        .distinct()
     )
-    return {
-        r.url: Page(
-            url=r.url, title=r.title, text=None, links=r.links,
-            etag=r.etag, digest=r.digest,
-        )
-        for r in rows
-    }
+    pages = {url: Page(url=url, title=title, text=None) for url, title in held}
+    rows = await session.scalars(
+        select(KBPage).where(KBPage.source_id == source_id, KBPage.reader == READER)
+    )
+    for r in rows:
+        if r.url in pages:
+            pages[r.url] = Page(
+                url=r.url, title=r.title, text=None, links=r.links,
+                etag=r.etag, digest=r.digest,
+            )
+    return pages
 
 
 async def _store_pages(session, source_id: int, pages: list[Page]) -> None:

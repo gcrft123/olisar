@@ -25,7 +25,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import httpx
-from sqlalchemy import func, select, text
+from sqlalchemy import delete, func, select, text
 
 from olisar import netguard
 from olisar.db import engine
@@ -427,9 +427,73 @@ class Rereads(_Source):
         self.answers["/"] = lambda r: httpx.Response(502)
         await self.read()
         self.assertEqual(await self.passages(), before)
+        self.assertIs(await self.status(), KBStatus.error)
         del self.answers["/"]
         await self.read()
         self.assertEqual((self.parsed, await self.passages()), (0, before))
+
+    async def status(self) -> KBStatus:
+        async with session_scope() as session:
+            return (await session.get(KBSource, self.sid)).status
+
+    async def test_a_page_that_fails_for_now_keeps_its_passages(self):
+        def timeout(request):
+            raise httpx.ReadTimeout("too slow", request=request)
+
+        await self.read()
+        before = await self.passages()
+        for answer in (timeout, *(lambda r, s=s: httpx.Response(s) for s in (429, 500, 503))):
+            self.answers["/a"] = answer
+            await self.read()
+            self.assertEqual(await self.passages(), before)
+            self.assertIs(await self.status(), KBStatus.ready)
+        del self.answers["/a"]
+        await self.read()
+        self.assertEqual((self.parsed, await self.passages()), (0, before))
+
+    async def test_a_failing_page_from_an_older_version_keeps_its_passages(self):
+        await self.read()
+        before = await self.passages()
+        async with session_scope() as session:  # what a database from 2.1 looks like
+            await session.execute(delete(KBPage))
+        self.answers["/a"] = lambda r: httpx.Response(500)
+        await self.read()
+        self.assertEqual(await self.passages(), before)
+        self.pages["/a"] = _html("a", extra="Ask Mara for the spare. ")
+        del self.answers["/a"]
+        await self.read()
+        self.assertIn("Ask Mara", (await self.passages())[1][1])
+
+    async def test_a_failing_page_keeps_the_pages_it_links_to(self):
+        self.pages["/a"] = _html("a", ["/deep"])
+        self.pages["/deep"] = _html("deep")
+        async with session_scope() as session:
+            (await session.get(KBSource, self.sid)).crawl_depth = 2
+        await self.read()
+        before = await self.passages()
+        self.assertEqual(len(before), 4)
+        self.answers["/a"] = lambda r: httpx.Response(500)
+        await self.read()
+        self.assertEqual(await self.passages(), before)
+
+    async def test_a_page_that_is_gone_or_closed_off_loses_its_passages(self):
+        for status in (404, 410, 401, 403):
+            with self.subTest(status=status):
+                self.answers.clear()
+                await self.read()
+                self.assertEqual(len(await self.passages()), 3)
+                self.answers["/a"] = lambda r, s=status: httpx.Response(s)
+                await self.read()
+                self.assertEqual([row[3] for row in await self.passages()], ["home", "b"])
+
+    async def test_running_out_of_time_keeps_the_pages_not_reached(self):
+        await self.read()
+        before = await self.passages()
+        self.slow["/"] = 0.1
+        with patch.object(crawler, "CRAWL_DEADLINE", 0.05), self.assertLogs(crawler.log, "WARNING"):
+            await self.read()
+        self.assertEqual(self.asked(), ["/"])
+        self.assertEqual(await self.passages(), before)
 
     async def test_deleting_a_source_leaves_nothing(self):
         await self.read()

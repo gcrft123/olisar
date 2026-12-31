@@ -51,6 +51,9 @@ MAX_BUSY_WAITS = 3
 # No page is started after this long. A site can link to any number of addresses that turn out
 # not to be pages, which the page cap doesn't count, and each one waits out the Crawl-delay.
 CRAWL_DEADLINE = 3600.0
+# Answers that say a page can't be had right now, not that it's gone or closed to the crawler.
+# Any 5xx says so too.
+UNAVAILABLE = frozenset({408, 425, 429})
 MAX_REDIRECTS = 10
 # TIMEOUT bounds each wait on the server, not a whole response, so a server sending a byte
 # every few seconds could hold a crawl forever. A request, redirects included, gets this long.
@@ -292,7 +295,9 @@ async def crawl(
     known: Mapping[str, Page] | None = None,
 ) -> list[Page]:
     """The pages of a site, breadth first from ``start_url``. ``known`` is what an earlier
-    read found, by address: a page that's still the same comes back with no ``text``."""
+    read found, by address: a page that's still the same comes back with no ``text``, and so
+    does one that can't be read this time, so that a bad moment isn't taken for a page that
+    was removed. The start page is the exception: without it, nothing was read."""
     known = known or {}
     root_netloc = urlparse(start_url).netloc
     if not root_netloc:
@@ -312,6 +317,8 @@ async def crawl(
     async with _Fetcher(public_only=public_only) as fetcher:
         robots = await _load_robots(fetcher, start_url)
         pace = _Pace(robots.crawl_delay(USER_AGENT))
+        clock = asyncio.get_running_loop().time
+        deadline = clock() + CRAWL_DEADLINE
 
         async def fetch(url: str, prior: Page | None) -> _Response:
             while True:
@@ -323,15 +330,26 @@ async def crawl(
                 if resp.status not in (429, 503) or not pace.back_off(turn, resp.retry_after):
                     return resp
 
+        def unread(url: str, depth: int) -> tuple[Page | None, list[str], int]:
+            page = known.get(url) if depth else None
+            links = page.links if page is not None and depth < max_depth else None
+            return page and replace(page, text=None), links or [], depth
+
         async def read(url: str, depth: int) -> tuple[Page | None, list[str], int]:
+            if clock() > deadline:
+                return unread(url, depth)
             deeper = depth < max_depth
             prior = known.get(url)
             if prior is not None and deeper and prior.links is None:
                 prior = None  # its links are wanted now, and weren't then
             try:
                 resp = await fetch(url, prior)
+            except (httpx.TransportError, TimeoutError):
+                return unread(url, depth)
             except Exception:
                 return None, [], depth
+            if resp.status in UNAVAILABLE or resp.status >= 500:
+                return unread(url, depth)
             if resp.status == 304 and prior is not None:
                 page = replace(prior, text=None)
                 links = prior.links
@@ -356,13 +374,12 @@ async def crawl(
         # Reads run side by side but are taken in queue order, and no more are started than
         # pages are still wanted, so the crawl reads what a one-at-a-time crawl would.
         reads: deque[asyncio.Task] = deque()
-        clock = asyncio.get_running_loop().time
-        deadline = clock() + CRAWL_DEADLINE
+        stopped = False
         try:
             while len(pages) < max_pages:
-                if queue and clock() > deadline:
+                if queue and not stopped and clock() > deadline:
                     log.warning("stopped reading %s after %d pages: out of time", start_url, len(pages))
-                    queue.clear()
+                    stopped = True  # what's left of the queue only gives pages already known
                 while queue and len(reads) < min(pace.width, max_pages - len(pages)):
                     url, depth = queue.popleft()
                     if url in seen:
