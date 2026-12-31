@@ -19,6 +19,7 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from olisar.db.models import ChannelContextItem, Message, SearchMessage
+from olisar.memory.media import edited_content
 from olisar.memory.vectors import delete_embedding
 
 log = logging.getLogger("olisar.revisions")
@@ -27,16 +28,18 @@ log = logging.getLogger("olisar.revisions")
 async def apply_edit(session: AsyncSession, *, message_id: int, content: str) -> None:
     """Overwrite the stored content of a message everywhere it's kept. ``content``
     is the already-rendered new text (see bot.content.message_text). An empty
-    string is ignored, so partial gateway payloads can't blank a row. A copy that already
+    string is ignored, so partial gateway payloads can't blank a row. The description of
+    an image still on the message is kept (see olisar.memory.media). A copy that already
     says this (Discord sends an edit for a pin or an embed resolving too) isn't written."""
     content = (content or "").strip()
     if not content:
         return
     for model in (Message, SearchMessage, ChannelContextItem):
+        edited = edited_content(model, content)
         await session.execute(
             update(model)
-            .where(model.message_id == message_id, model.content.is_distinct_from(content))
-            .values(content=content)
+            .where(model.message_id == message_id, model.content.is_distinct_from(edited))
+            .values(content=edited)
             .execution_options(synchronize_session=False)
         )
 

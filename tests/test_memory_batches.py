@@ -38,6 +38,7 @@ from olisar.db.models import (
 from olisar.gemini.rate_limiter import RateLimiter, RateLimitExceeded
 from olisar.memory import maintenance, search, summarizer
 from olisar.memory.facts import upsert_facts
+from olisar.memory.media import store_image_description
 from olisar.memory.revisions import apply_delete, apply_edit
 from olisar.memory.writer import (
     Indexable,
@@ -273,6 +274,43 @@ class EditsAndDeletes(_Db):
             before = await s.scalar(text("SELECT total_changes()"))
             await apply_edit(s, message_id=2, content="cat 2")
             self.assertEqual(await s.scalar(text("SELECT total_changes()")), before)
+
+    async def described(self, content: str) -> None:
+        """Message 2 as ``content``, with the description of its image added."""
+        async with session_scope() as s:
+            await apply_edit(s, message_id=2, content=content)
+            await store_image_description(s, message_id=2, caption="a [red] fox")
+
+    async def copies(self) -> set[str]:
+        return {
+            content
+            for model in (Message, SearchMessage, ChannelContextItem)
+            for content in await self.all(select(model.content).where(model.message_id == 2))
+        }
+
+    async def test_a_pin_keeps_the_image_description(self) -> None:
+        await self.described("look\n[image: a.png]")
+        async with session_scope() as s:
+            before = await s.scalar(text("SELECT total_changes()"))
+            await apply_edit(s, message_id=2, content="look\n[image: a.png]")
+            self.assertEqual(await s.scalar(text("SELECT total_changes()")), before)
+        self.assertEqual(await self.copies(), {"look\n[image: a.png]\n[image description: a [red] fox]"})
+
+    async def test_an_edit_keeps_the_description_while_the_image_is_there(self) -> None:
+        await self.described("look\n[image: a.png]")
+        async with session_scope() as s:
+            await apply_edit(s, message_id=2, content="see\n[image: a.png]")
+        self.assertEqual(await self.copies(), {"see\n[image: a.png]\n[image description: a [red] fox]"})
+        async with session_scope() as s:
+            await apply_edit(s, message_id=2, content="see")
+        self.assertEqual(await self.copies(), {"see"})
+
+    async def test_a_description_a_member_typed_isnt_added_again(self) -> None:
+        typed = "look\n[image: a.png]\n[image description: my cat]"
+        for _ in range(3):
+            async with session_scope() as s:
+                await apply_edit(s, message_id=2, content=typed)
+        self.assertEqual(await self.copies(), {typed})
 
     async def test_a_bulk_delete_takes_the_vectors_in_one_go(self) -> None:
         with patch.object(maintenance, "embed_documents", AsyncMock(side_effect=lambda t: [vector(i) for i in range(len(t))])):
