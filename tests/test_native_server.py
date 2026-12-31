@@ -23,6 +23,7 @@ import plistlib
 import re
 import shutil
 import signal
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -416,8 +417,6 @@ class ServerToolTests(unittest.TestCase):
         self.assertFalse(self.bot.running())
 
     def test_two_bots_side_by_side_and_a_port_someone_took(self) -> None:
-        import socket
-
         other = self.install("olisar-kim", v1="fine")
         (self.home / "olisar-notes").mkdir()  # not one: it has no server.json
         with socket.socket() as taken:
@@ -468,7 +467,9 @@ class RealBackendTests(unittest.TestCase):
             bot = Install(Path(tmp) / "olisar")
             bot.dir.mkdir()
             (bot.dir / ".env").write_text("DISCORD_CLIENT_ID=1\n")
-            bot.save(tag="v1")
+            with socket.socket() as free:  # not the usual one, which other tests' bots take too
+                free.bind(("127.0.0.1", 0))
+                bot.save(tag="v1", port=free.getsockname()[1])
             env = {k: v for k, v in os.environ.items() if not k.startswith(("OLISAR_", "DISCORD_", "TAILSCALE_"))}
             proc = subprocess.Popen(
                 [sys.executable, "-m", "olisar.runtime", "--server-run", str(bot.dir)], cwd=REPO, env=env,
