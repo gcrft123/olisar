@@ -44,7 +44,7 @@ from olisar.failures import open_report
 from olisar.knowledge.extract import SUPPORTED_SUFFIXES
 from olisar.knowledge.sources import delete_source
 from olisar.memory.purge import active_memory_guild_ids, forget_user
-from olisar.memory.writer import clear_search_index
+from olisar.memory.writer import clear_search_index, in_search_index
 from olisar.messages import get_command_messages, render_message
 from olisar.persona import DEFAULT_PERSONA_NAME, split_messages
 from olisar.pipeline import generate_reply
@@ -513,13 +513,13 @@ class Slash(commands.Cog):
         async with session_scope() as session:
             await session.execute(
                 update(GuildChannelInfo)
-                .where(GuildChannelInfo.guild_id == interaction.guild_id)
+                .where(GuildChannelInfo.guild_id == interaction.guild_id, *in_search_index(interaction.guild_id))
                 .values(backfill_done=False, last_indexed_message_id=None)
             )
             channels = await session.scalar(
                 select(func.count())
                 .select_from(GuildChannelInfo)
-                .where(GuildChannelInfo.guild_id == interaction.guild_id)
+                .where(GuildChannelInfo.guild_id == interaction.guild_id, *in_search_index(interaction.guild_id))
             )
             indexed = await session.scalar(
                 select(func.count())

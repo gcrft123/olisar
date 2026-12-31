@@ -18,10 +18,11 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import discord
 from discord.ext import tasks
 from google.genai import errors as genai_errors
-from sqlalchemy import event, func, select, text
+from sqlalchemy import event, func, select, text, update
 
 from bot.cogs import conversation, search_index
 from bot.cogs.events import Events
+from bot.cogs.slash import Slash
 from bot.content import message_text
 from olisar.config import settings
 from olisar.db import engine as engine_mod
@@ -337,12 +338,22 @@ class NewThreads(_Db):
                 GuildChannelInfo(channel_id=700, guild_id=HOME, kind="thread", parent_id=OFF, backfill_done=True),
                 GuildChannelInfo(channel_id=800, guild_id=HOME, kind="thread", parent_id=CHANNEL, backfill_done=True),
             ])
-        async with session_scope() as s:
-            self.assertEqual(await rearm_search_index(s, HOME), 2)
-        armed = select(GuildChannelInfo.channel_id).where(
-            GuildChannelInfo.index_enabled.is_(True), GuildChannelInfo.backfill_done.is_(False)
-        )
-        self.assertEqual(set(await self.all(armed)), {CHANNEL, 800})
+        armed = select(GuildChannelInfo.channel_id).where(GuildChannelInfo.backfill_done.is_(False))
+
+        async def from_the_console() -> None:
+            async with session_scope() as s:
+                self.assertEqual(await rearm_search_index(s, HOME), 2)
+
+        async def from_discord() -> None:
+            asked = NS(guild_id=HOME, response=NS(defer=AsyncMock()), followup=NS(send=AsyncMock()))
+            await Slash.reindex.callback(None, asked)
+            self.assertIn("queued **2** channels", asked.followup.send.await_args.args[0])
+
+        for reindex in (from_the_console, from_discord):
+            async with session_scope() as s:
+                await s.execute(update(GuildChannelInfo).values(backfill_done=True))
+            await reindex()
+            self.assertEqual(set(await self.all(armed)), {CHANNEL, 800}, reindex.__name__)
 
     async def leftovers(self) -> search_index.SearchIndex:
         """What an earlier version left in the index: posts from threads it never recorded."""
