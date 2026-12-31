@@ -737,6 +737,20 @@ def decoded(command: str) -> str:
     return base64.b64decode(command.rsplit(" ", 1)[1]).decode("utf-16-le")
 
 
+class WindowsSupervisorTests(unittest.TestCase):
+    """Nothing here runs PowerShell, so the script is only read."""
+
+    def test_it_holds_on_to_the_process_it_started(self) -> None:
+        """``Start-Process`` with its output sent to files returns a process it has no handle
+        to. ``HasExited`` then asks Windows about the process id, and when another process has
+        been given that id since, the bot that exited looks alive and is never started again."""
+        script = (SUPERVISOR.parent / "supervise.ps1").read_text()
+        started = script.split("-PassThru", 1)[1].split("\nwhile ", 1)[0]
+        self.assertIn("$process.Handle", started)
+        self.assertIn(".process.Dispose()", started)  # or every restart leaves a handle open
+        self.assertTrue(script.isascii())
+
+
 class WindowsTests(_AppTests):
     VERSION = {"server_version": "OpenSSH_for_Windows_9.5"}
     FACTS = "version=22631\nos=Windows 11 Pro\narch=AMD64\nuser=sam\nhome=C:\\Users\\sam\nadmin=1\nlaptop=1\nfree_kb=90000000\n"
