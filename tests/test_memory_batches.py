@@ -36,12 +36,13 @@ from olisar.db.models import (
     utcnow,
 )
 from olisar.gemini.rate_limiter import RateLimiter, RateLimitExceeded
-from olisar.memory import maintenance, summarizer
+from olisar.memory import maintenance, search, summarizer
 from olisar.memory.facts import upsert_facts
 from olisar.memory.revisions import apply_delete, apply_edit
 from olisar.memory.writer import (
     Indexable,
     clear_search_index,
+    record_message,
     record_search_message,
     record_search_messages,
 )
@@ -189,6 +190,62 @@ class Indexing(_Db):
                 "INSERT INTO search_message_fts(search_message_fts, rank) VALUES ('integrity-check', 1)"
             ))
         self.assertEqual(n, 1)
+
+
+class Searching(_Db):
+    async def post(self, message_id: int, channel: int, author: int, content: str) -> None:
+        """Index and remember a message the way a live one is."""
+        async with session_scope() as s:
+            await record_search_message(
+                s, guild_id=HOME, channel_id=channel, channel_name="c", message_id=message_id,
+                author_id=author, author_name="a", content=content,
+            )
+            await record_message(
+                s, guild_id=HOME, channel_id=channel, message_id=message_id, author_id=author,
+                author_is_bot=False, content=content,
+            )
+
+    async def found(self, query: str) -> str:
+        async def readable(ids: set[int]) -> set[int]:
+            return set(ids)
+
+        with patch.object(maintenance, "embed_documents", AsyncMock(side_effect=lambda t: [vector(0)] * len(t))):
+            await maintenance.embed_pending()
+        with patch.object(search, "embed_query", AsyncMock(return_value=vector(0))):
+            async with session_scope() as s:
+                return await search.search_messages(s, guild_id=HOME, query=query, readable=readable)
+
+    async def test_what_is_kept_out_of_the_index_isnt_found_by_meaning(self) -> None:
+        async with session_scope() as s:
+            s.add_all([
+                Guild(id=HOME, name="g"),
+                GuildChannelInfo(channel_id=CHANNEL, guild_id=HOME),
+                GuildChannelInfo(channel_id=OFF, guild_id=HOME, index_enabled=False),
+                UserProfile(user_id=3, guild_id=HOME, search_opt_out=True),
+            ])
+        await self.post(1 << 40, CHANNEL, 1, "open launch note")
+        await self.post(2 << 40, CHANNEL, 3, "quiet launch note")
+        await self.post(3 << 40, OFF, 1, "diary launch note")
+        self.assertEqual(await self.scalar(select(func.count()).select_from(Message)), 3)
+        block = await self.found("launch")
+        self.assertIn("open launch note", block)
+        self.assertNotIn("quiet", block)
+        self.assertNotIn("diary", block)
+
+    async def test_a_snapshot_of_a_channel_that_isnt_indexed_isnt_searched(self) -> None:
+        async with session_scope() as s:
+            s.add_all([
+                GuildChannelInfo(channel_id=CHANNEL, guild_id=HOME),
+                GuildChannelInfo(channel_id=OFF, guild_id=HOME, index_enabled=False),
+                ChannelContextItem(guild_id=HOME, channel_id=OFF, message_id=1 << 40, content="hidden launch news"),
+                # Posted while Olisar was offline, so the index never got it.
+                ChannelContextItem(guild_id=HOME, channel_id=CHANNEL, message_id=2 << 40, content="open launch news"),
+                ChannelContextItem(guild_id=HOME, channel_id=777, message_id=3 << 40, content="new launch news"),
+            ])
+        block = await self.found("launch")
+        self.assertIn("open launch news", block)
+        self.assertIn("new launch news", block)
+        self.assertNotIn("hidden", block)
 
 
 class EditsAndDeletes(_Db):
