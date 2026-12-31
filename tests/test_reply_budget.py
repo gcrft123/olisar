@@ -273,6 +273,7 @@ class ContinuedReplies(unittest.IsolatedAsyncioTestCase):
             (("done.\n\n", "\nNext"), "done.\n\nNext"),
             (("x:\n", "\n    y"), "x:\n    y"),
             (("if x:\n", "    y = 1"), "if x:\n    y = 1"),
+            (("if x:\n    ", "    y = 1"), "if x:\n        y = 1"),
             (("unbeliev", "able"), "unbelievable"),
         ):
             with self.subTest(pieces=pieces):

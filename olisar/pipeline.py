@@ -674,8 +674,9 @@ async def _complete_truncated(
             break
         log.info("continuation %d added %d chars", n + 1, len(more))
         after_cut, _ = _whitespace_around(cur)
-        # The nudge asks for whitespace the cut piece may have ended with already.
-        shared = next(
+        # The nudge asks for whitespace the cut piece may have ended with already. Spaces after
+        # a cut in a line's indentation are the rest of it.
+        shared = 0 if "\n" in before_cut and "\n" not in after_cut else next(
             n for n in range(min(len(before_cut), len(after_cut)), -1, -1)
             if before_cut.endswith(after_cut[:n])
         )
