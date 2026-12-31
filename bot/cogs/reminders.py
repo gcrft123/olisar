@@ -16,7 +16,7 @@ from datetime import datetime, timedelta, timezone
 import aiohttp
 import discord
 from discord.ext import commands, tasks
-from sqlalchemy import select
+from sqlalchemy import ColumnElement, select, update
 
 from bot.replies import chunk_text, send_with_policy
 from olisar.db.engine import session_scope
@@ -36,6 +36,12 @@ def _utc(dt: datetime) -> datetime:
     return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
 
 
+def _same(r: Reminder) -> tuple[ColumnElement[bool], ...]:
+    """Matches this reminder and not a newer one that was given its id, since SQLite reuses a
+    deleted row's."""
+    return Reminder.id == r.id, Reminder.scheduled_at == r.scheduled_at
+
+
 def _worth_retrying(exc: Exception, r: Reminder) -> bool:
     # Never got through to Discord. No limit on this one: a machine that slept for two days
     # can wake before its network does.
@@ -50,6 +56,9 @@ def _worth_retrying(exc: Exception, r: Reminder) -> bool:
 class Reminders(commands.Cog):
     def __init__(self, bot: commands.Bot) -> None:
         self.bot = bot
+        # Dealt with, but the database wouldn't take the mark. Only the mark is retried. Keyed
+        # by time as well, since SQLite reuses the id of a deleted row.
+        self._unmarked: set[tuple[int, datetime]] = set()
         self.tick.start()
 
     def cog_unload(self) -> None:
@@ -84,8 +93,12 @@ class Reminders(commands.Cog):
                     .limit(BATCH)
                 )
             ).all()
-            due = [r for r in upcoming if _utc(r.scheduled_at) <= now]
-            for r in due:
+        due = [r for r in upcoming if _utc(r.scheduled_at) <= now]
+        for r in due:
+            key = (r.id, r.scheduled_at)
+            if key not in self._unmarked:
+                if not await self._still_wanted(r):
+                    continue
                 try:
                     await self._deliver(r)
                 except Exception as exc:
@@ -97,8 +110,17 @@ class Reminders(commands.Cog):
                         log.warning("reminder %s can't be delivered: %s", r.id, exc)
                     else:
                         log.exception("reminder %s delivery failed", r.id)
-                # Mark fired either way so a permanently-undeliverable one can't loop.
-                r.fired = True
+            # Mark fired either way so a permanently-undeliverable one can't loop. Each in a
+            # transaction of its own, so nothing that goes wrong later can undo it.
+            try:
+                async with session_scope() as session:
+                    await session.execute(update(Reminder).where(*_same(r)).values(fired=True))
+            except Exception:
+                log.exception("couldn't mark reminder %s as sent", r.id)
+                self._unmarked.add(key)
+                retry = True
+            else:
+                self._unmarked.discard(key)
         if retry:
             return RETRY_SECONDS
         if len(due) == BATCH:
@@ -109,6 +131,12 @@ class Reminders(commands.Cog):
             else now + timedelta(seconds=TICK_SECONDS)
         )
         return max(0.0, (next_at - datetime.now(timezone.utc)).total_seconds())
+
+    async def _still_wanted(self, r: Reminder) -> bool:
+        """False once it's cancelled or erased, which can happen while earlier ones go out."""
+        async with session_scope() as session:
+            fired = await session.scalar(select(Reminder.fired).where(*_same(r)))
+        return fired is False
 
     async def _deliver(self, r: Reminder) -> None:
         # The reminder body is written by the model as a tool argument, so it can carry the

@@ -9,17 +9,19 @@ every channel of every server in turn: 32 statements for two servers of 12 chann
 nobody talking.
 
 A reminder that came due while Discord was unreachable was marked sent anyway, so nobody
-ever got it.
+ever got it. Up to 20 due ones were also marked in one transaction after the last had gone
+out, so when it failed or was cut off, all of them were sent again.
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import sqlite3
 import tempfile
 import time
 import unittest
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock, patch
@@ -27,7 +29,7 @@ from unittest.mock import AsyncMock, patch
 import aiohttp
 import discord
 from discord.ext import tasks
-from sqlalchemy import event, select
+from sqlalchemy import delete, event, select, update
 
 import bot.cogs.proactive as proactive
 import bot.cogs.reminders as reminders
@@ -379,6 +381,59 @@ class ReminderDeliveryTest(_DbCase):
                 with self.assertLogs("olisar.reminders", "WARNING"):
                     await self.cog._dispatch_due()
                 self.assertTrue(all(await self._fired()))
+
+    async def test_a_locked_database_doesnt_send_them_again(self) -> None:
+        await self._remind("a", "b", "c")
+        async with get_engine().connect() as conn:  # don't sit out the 5 s busy timeout
+            await conn.exec_driver_sql("PRAGMA busy_timeout=50")
+        writer = sqlite3.connect(engine.current_db_path())
+        self.addCleanup(writer.close)
+        writer.execute("BEGIN IMMEDIATE")
+        with self.assertLogs("olisar.reminders", "ERROR"):
+            self.assertEqual(await self.cog._dispatch_due(), reminders.RETRY_SECONDS)
+        self.assertEqual(self._sent(), ["⏰ a", "⏰ b", "⏰ c"])
+        self.assertEqual(await self._fired(), [False] * 3)
+
+        writer.rollback()
+        await self.cog._dispatch_due()
+        self.assertEqual(self._sent(), ["⏰ a", "⏰ b", "⏰ c"])
+        self.assertEqual(await self._fired(), [True] * 3)
+
+    async def test_stopping_partway_keeps_what_was_sent(self) -> None:
+        await self._remind("a", "b", "c")
+        self.send.side_effect = [None, asyncio.CancelledError()]
+        with self.assertRaises(asyncio.CancelledError):
+            await self.cog._dispatch_due()
+        self.assertEqual(await self._fired(), [True, False, False])
+
+    async def test_a_new_reminder_with_a_deleted_ones_id_waits_for_its_own_time(self) -> None:
+        await self._remind("a", "b")
+        later = datetime.now(timezone.utc) + timedelta(days=1)
+
+        async def send(content: str, **_kwargs) -> None:
+            async with session_scope() as s:  # what /forget-me and a new reminder come to
+                await s.execute(
+                    update(Reminder).where(Reminder.content == "b").values(content="new", scheduled_at=later)
+                )
+
+        self.send.side_effect = send
+        await self.cog._dispatch_due()
+        self.assertEqual(self._sent(), ["⏰ a"])
+        self.assertEqual(await self._fired(), [True, False])
+
+    async def test_one_deleted_or_cancelled_during_the_batch_is_not_sent(self) -> None:
+        await self._remind("a", "b", "c", "d")
+
+        async def send(content: str, **_kwargs) -> None:
+            if content == "⏰ a":
+                async with session_scope() as s:
+                    await s.execute(delete(Reminder).where(Reminder.content == "b"))
+                    await s.execute(update(Reminder).where(Reminder.content == "c").values(fired=True))
+
+        self.send.side_effect = send
+        await self.cog._dispatch_due()
+        self.assertEqual(self._sent(), ["⏰ a", "⏰ d"])
+        self.assertEqual(await self._fired(), [True] * 3)
 
 
 if __name__ == "__main__":
