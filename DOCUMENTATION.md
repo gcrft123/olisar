@@ -2412,7 +2412,7 @@ Because members get the same reply for all of these, check API keys first when i
 
 Every image uploaded to an indexed channel gets a one- or two-sentence description covering visible text, usernames, links, and logos. Olisar saves that description with the message, so a later search for "the screenshot with the 30k error" finds it.
 
-Channels set to `off` are included as long as indexing is on, and each image is described once. Older images are described while Olisar reads back through channel history, at about three per minute. If Gemini is busy, Olisar skips the description and indexes only the file name.
+Channels set to `off` are included as long as indexing is on, and each image is described once. Older images are described while Olisar reads back through channel history, at about three per minute. If Gemini can't describe a newly posted image, Olisar indexes only the file name. Older images wait and are tried again.
 
 Descriptions use your Gemini quota and appear as **Image descriptions** under **By feature** on Usage. To stop descriptions in a busy image channel, set that channel to **not indexed** on Channels. That also removes the channel from message search; see [Memory & search](#memory--search).
 

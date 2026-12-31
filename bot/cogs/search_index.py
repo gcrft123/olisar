@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections import Counter
 
 import aiohttp
 import discord
@@ -28,7 +29,7 @@ from bot.content import download_images, image_attachments, message_text
 from olisar.context import name_map
 from olisar.db.engine import session_scope
 from olisar.db.models import Guild, GuildChannelInfo, ImageBacklog, Message, SearchMessage
-from olisar.gemini.vision import describe_images
+from olisar.gemini.vision import cant_describe_now, describe_images
 from olisar.memory.media import store_image_description
 from olisar.memory.writer import Indexable, dm_index_backlog, record_search_messages
 from olisar.peers import is_member_author
@@ -49,6 +50,9 @@ CAPTIONS_PER_TICK = 2   # historical images described per tick: 3 a minute while
 # Posts with images put aside for describing (ImageBacklog) per tick. Describing them is far
 # slower than reading history, so it goes on after a server's text is all searchable.
 IMAGES_PER_TICK = 20
+CAPTION_TRIES = 3       # times an image that fails by itself is tried before it's given up on
+# While Gemini or Discord can't be used, the ticks skipped between tries double up to an hour.
+CAPTION_TICKS_OFF = 3600 // TICK_SECONDS
 ARCHIVE_LIMIT = 100     # archived threads/posts discovered per parent channel
 DM_INDEX_PER_TICK = 2_000 # DM messages copied from the message table into the index per tick
 
@@ -64,6 +68,9 @@ def _out_of_reach(exc: Exception) -> bool:
 class SearchIndex(commands.Cog):
     def __init__(self, bot: commands.Bot) -> None:
         self.bot = bot
+        self._caption_failures: Counter[int] = Counter()  # by message, for CAPTION_TRIES
+        self._caption_failed = 0  # the last message that failed: it goes to the back of the line
+        self._caption_ticks_off = self._caption_next_off = 0
         self.tick.start()
 
     def cog_unload(self) -> None:
@@ -80,7 +87,11 @@ class SearchIndex(commands.Cog):
     async def _describe_waiting(self) -> None:
         """Describe a few of the historical images the backfill came across and add the
         descriptions to their messages' searchable text (best-effort). The post is fetched
-        again: its image links expire, and it may have been deleted since."""
+        again: its image links expire, and it may have been deleted since. A post stays in
+        the backlog until its images are described, or can't ever be."""
+        if self._caption_ticks_off:
+            self._caption_ticks_off -= 1
+            return
         try:
             async with session_scope() as session:
                 if await session.scalar(select(ImageBacklog.message_id).limit(1)) is None:
@@ -100,7 +111,11 @@ class SearchIndex(commands.Cog):
                         .join(SearchMessage, SearchMessage.message_id == ImageBacklog.message_id)
                         .join(Guild, Guild.id == SearchMessage.guild_id)
                         .where(Guild.approved.is_(True))
-                        .order_by(ImageBacklog.message_id.desc())
+                        # Newest first, going on from the last failure and then round again.
+                        .order_by(
+                            ImageBacklog.message_id >= self._caption_failed,
+                            ImageBacklog.message_id.desc(),
+                        )
                         .limit(CAPTIONS_PER_TICK * 2)
                     )
                 ).all()
@@ -113,11 +128,25 @@ class SearchIndex(commands.Cog):
             try:
                 message = await self.bot.get_partial_messageable(channel_id).fetch_message(message_id)
                 images = await download_images(message)
-                caption = await describe_images(images) if images else ""
+                if not images and image_attachments(message):
+                    raise RuntimeError("none of its images could be read")
+                caption = await describe_images(images, raises=True)
+                self._caption_next_off = 0
             except (discord.NotFound, discord.Forbidden):
                 pass
-            except Exception:
+            except Exception as exc:
+                self._caption_failed = message_id
+                if _out_of_reach(exc) or await cant_describe_now(exc):
+                    log.warning("older images are waiting to be described: %r", exc)
+                    self._caption_ticks_off = self._caption_next_off
+                    self._caption_next_off = min(self._caption_next_off * 2 + 1, CAPTION_TICKS_OFF)
+                    return
+                self._caption_failures[message_id] += 1
+                if self._caption_failures[message_id] < CAPTION_TRIES:
+                    log.warning("couldn't describe the images in message %s yet: %r", message_id, exc)
+                    continue
                 log.exception("couldn't describe the images in message %s", message_id)
+            self._caption_failures.pop(message_id, None)
             async with session_scope() as session:
                 await store_image_description(session, message_id=message_id, caption=caption)
                 await session.execute(

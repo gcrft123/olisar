@@ -5,9 +5,10 @@ Two callers:
   find them later ("what was that car someone screenshotted?"), and
 * the search backfill, which captions historical images a few at a time.
 
-Both want the same thing: a short, factual, search-oriented description, produced
-best-effort. When every vision model is rate-limited this returns '' rather than
-raising, so ingestion never blocks on captioning — the filename is already indexed.
+Both want the same thing: a short, factual, search-oriented description. For a live
+post it's best-effort: when every vision model is rate-limited this returns '' rather
+than raising, so ingestion never blocks on captioning — the filename is already indexed.
+The backfill asks for the error instead, because its images can wait.
 
 A small semaphore bounds captioning so a burst of image posts can't fan out into a
 thundering herd of vision calls.
@@ -19,6 +20,9 @@ import asyncio
 import io
 import logging
 
+from google.genai import errors as genai_errors
+
+from olisar import runtime_keys
 from olisar.gemini.client import get_gemini
 from olisar.gemini.rate_limiter import RateLimitExceeded
 
@@ -81,11 +85,20 @@ def shrink_image(data: bytes, mime: str) -> tuple[bytes, str]:
 _semaphore = asyncio.Semaphore(4)
 
 
-async def describe_images(images: list[tuple[bytes, str, str]]) -> str:
+async def cant_describe_now(exc: Exception) -> bool:
+    """Whether ``exc``, from ``describe_images``, is Gemini being unusable for now (out of
+    quota, overloaded, a missing or refused key) rather than a fault in the images."""
+    if isinstance(exc, genai_errors.APIError):
+        # Google says INVALID_ARGUMENT to an image it can't read, and to a bad key too.
+        return exc.status != "INVALID_ARGUMENT" or "api key" in (exc.message or "").lower()
+    return isinstance(exc, RateLimitExceeded) or not await runtime_keys.gemini_api_key()
+
+
+async def describe_images(images: list[tuple[bytes, str, str]], *, raises: bool = False) -> str:
     """Best-effort one-shot description of ``(data, mime, note)`` images. ``note`` (e.g.
     'first frame of an animated GIF') is folded into the instruction so the caption names
     the medium. Returns '' on empty input, rate-limit exhaustion, or any failure — never
-    raises."""
+    raises, unless ``raises`` asks for the failures."""
     if not images:
         return ""
     instruction = _PROMPT
@@ -97,8 +110,12 @@ async def describe_images(images: list[tuple[bytes, str, str]]) -> str:
         try:
             text = await get_gemini().caption_images(pairs, instruction=instruction)
         except RateLimitExceeded:
+            if raises:
+                raise
             return ""  # every vision model parked; filename stays searchable
         except Exception:
+            if raises:
+                raise
             log.exception("image description failed")
             return ""
     return " ".join(text.split()).strip()

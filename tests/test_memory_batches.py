@@ -16,6 +16,8 @@ from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import discord
+from discord.ext import tasks
+from google.genai import errors as genai_errors
 from sqlalchemy import event, func, select, text
 
 from bot.cogs import search_index
@@ -37,6 +39,7 @@ from olisar.db.models import (
     UserProfile,
     utcnow,
 )
+from olisar.gemini import vision
 from olisar.gemini.rate_limiter import RateLimiter, RateLimitExceeded
 from olisar.memory import maintenance, search, summarizer
 from olisar.memory.facts import upsert_facts
@@ -554,8 +557,8 @@ class _Forum(discord.ForumChannel):
 class Backfill(_Db):
     async def asyncSetUp(self) -> None:
         await super().asyncSetUp()
-        self.cog = search_index.SearchIndex.__new__(search_index.SearchIndex)
-        self.cog.bot = NS(user=NS(id=99))
+        with patch.object(tasks.Loop, "start"):
+            self.cog = search_index.SearchIndex(NS(user=NS(id=99)))
         for p in (
             patch.object(search_index, "PAGE_GAP", 0),
             patch.object(search_index, "is_member_author", lambda a: True),
@@ -717,6 +720,110 @@ class Backfill(_Db):
         await self.cog._describe_waiting()
         self.assertEqual(await self.all(select(ImageBacklog.message_id)), [])
         self.assertEqual(await self.all(select(SearchMessage.content)), ["cat.png"])
+
+    async def old_images(self, *message_ids: int) -> None:
+        """Posts with an image each, waiting to be described."""
+        async with session_scope() as s:
+            s.add(Guild(id=HOME, name="g", approved=True))
+            for mid in message_ids:
+                s.add_all([
+                    SearchMessage(guild_id=HOME, channel_id=CHANNEL, message_id=mid, author_id=1, content=f"{mid}.png"),
+                    ImageBacklog(message_id=mid, channel_id=CHANNEL),
+                ])
+        self.cog.bot.get_partial_messageable = lambda _c: NS(fetch_message=self.fetch)
+        self.caption = AsyncMock(return_value="a red fox")
+        self.download = AsyncMock(side_effect=lambda m: [(str(m.id).encode(), "image/png", "")])
+        for p in (
+            patch.object(search_index, "download_images", self.download),
+            patch.object(vision, "get_gemini", lambda: NS(caption_images=self.caption)),
+            patch.object(vision.runtime_keys, "gemini_api_key", AsyncMock(return_value="k")),
+        ):
+            p.start()
+            self.addCleanup(p.stop)
+
+    async def fetch(self, message_id: int):
+        image = NS(content_type="image/png", size=1, filename="a.png")
+        return NS(id=message_id, attachments=[image])
+
+    async def waiting(self) -> list[int]:
+        return await self.all(select(ImageBacklog.message_id).order_by(ImageBacklog.message_id.desc()))
+
+    async def describe(self, ticks: int = 1) -> None:
+        for _ in range(ticks):
+            await self.cog._describe_waiting()
+
+    async def test_images_wait_while_gemini_cant_describe_them(self) -> None:
+        await self.old_images(5)
+
+        def refusal(code: int, status: str, message: str) -> Exception:
+            return genai_errors.APIError(code, {"error": {"code": code, "status": status, "message": message}})
+
+        for error in (
+            RateLimitExceeded("m", "all fallback models"),
+            TimeoutError("m didn't answer within 60s"),
+            refusal(503, "UNAVAILABLE", "The model is overloaded."),
+            refusal(400, "INVALID_ARGUMENT", "API key expired. Please renew the API key."),
+            refusal(403, "PERMISSION_DENIED", "Your project has been denied access."),
+        ):
+            self.caption.side_effect = error
+            await self.describe(200)
+            self.assertEqual(await self.waiting(), [5], repr(error))
+        with patch.object(vision.runtime_keys, "gemini_api_key", AsyncMock(return_value="")):
+            self.caption.side_effect = RuntimeError("no Gemini API key configured")
+            await self.describe(200)
+        self.assertEqual(await self.waiting(), [5])
+
+        self.caption.side_effect = None
+        await self.describe(200)
+        self.assertEqual(await self.waiting(), [])
+        self.assertEqual(
+            await self.all(select(SearchMessage.content)), ["5.png\n[image description: a red fox]"]
+        )
+
+    async def test_images_wait_while_discord_is_down(self) -> None:
+        await self.old_images(5)
+        down = discord.DiscordServerError(NS(status=503, reason="down"), "down")
+        with patch.object(self, "fetch", AsyncMock(side_effect=down)):
+            await self.describe(5)
+        self.assertEqual(await self.waiting(), [5])
+
+    async def test_gemini_is_asked_less_often_the_longer_it_cant_answer(self) -> None:
+        await self.old_images(5)
+        self.caption.side_effect = TimeoutError()
+        a_day = 24 * 3600 // search_index.TICK_SECONDS
+        await self.describe(a_day)
+        self.assertLess(self.caption.await_count, 40)
+
+    async def test_an_image_gemini_wont_take_is_given_up_on(self) -> None:
+        await self.old_images(5)
+        self.caption.side_effect = genai_errors.APIError(400, {"error": {
+            "code": 400, "status": "INVALID_ARGUMENT", "message": "Unable to process input image."}})
+        with self.assertLogs("olisar.search_index", "ERROR"):
+            await self.describe(10)
+        self.assertEqual(await self.waiting(), [])
+        self.assertEqual(self.caption.await_count, search_index.CAPTION_TRIES)
+
+    async def test_an_image_that_wont_download_is_given_up_on_later(self) -> None:
+        await self.old_images(5)
+        self.download.side_effect = None
+        self.download.return_value = []
+        await self.describe()
+        self.assertEqual(await self.waiting(), [5])
+        with self.assertLogs("olisar.search_index", "ERROR"):
+            await self.describe(10)
+        self.assertEqual(await self.waiting(), [])
+
+    async def test_an_image_that_always_fails_doesnt_hold_up_the_rest(self) -> None:
+        await self.old_images(*range(1, 11))
+
+        async def caption(pairs, **_k):
+            if pairs[0][0] == b"10":
+                raise TimeoutError
+            return "a red fox"
+
+        self.caption.side_effect = caption
+        await self.describe(10)
+        self.assertEqual(await self.waiting(), [10])
 
     async def test_clearing_the_index_partway_through_stays_cleared(self) -> None:
         for fetches in (1, 2):  # during the channel's first page ever, and a later one
