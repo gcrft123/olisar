@@ -298,8 +298,11 @@ class SearchIndex(commands.Cog):
                 if done:
                     break
             await self._log_progress(channel_id, channel.name, added, done=done)
-        except discord.Forbidden:
-            await self._finish(channel_id)  # unreadable
+        except discord.Forbidden:  # unreadable
+            try:
+                await self._finish(channel_id)
+            except Exception:
+                log.exception("couldn't mark channel %s done", channel_id)
         except Exception:
             log.exception("search backfill failed for channel %s", channel_id)
         return total

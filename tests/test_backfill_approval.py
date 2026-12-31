@@ -17,6 +17,7 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock, patch
 
+import discord
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
@@ -107,6 +108,15 @@ class BackfillApprovalTests(unittest.IsolatedAsyncioTestCase):
         self.cog._describe_waiting.side_effect = OperationalError("UPDATE", {}, Exception("database is locked"))
         with self.assertLogs("olisar.search_index", "ERROR"):
             await search_index.SearchIndex.tick.coro(self.cog)
+
+    async def test_a_locked_database_doesnt_end_it_over_an_unreadable_channel(self) -> None:
+        locked = OperationalError("UPDATE", {}, Exception("database is locked"))
+        forbidden = discord.Forbidden(NS(status=403, reason="no"), "Missing Access")
+        self.cog._resolve = AsyncMock(side_effect=forbidden)
+        self.cog._finish = AsyncMock(side_effect=locked)
+        with self.assertLogs("olisar.search_index", "ERROR"):
+            walked = await search_index.SearchIndex._backfill_channel(self.cog, NS(id=APPROVED), 1, None, [0])
+        self.assertEqual(walked, 0)
 
     async def test_approving_a_server_starts_its_backfill(self) -> None:
         async with self.scope() as s:
