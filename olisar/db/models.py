@@ -293,6 +293,9 @@ class ChannelContextItem(Base):
     guild_id: Mapped[int] = mapped_column(BigInteger, index=True)
     channel_id: Mapped[int] = mapped_column(BigInteger, index=True)
     channel_name: Mapped[str] = mapped_column(String(128), default="")
+    # Search leaves out authors who asked not to be found. None on a row from before this
+    # column, until the worker's next refresh of the channel.
+    author_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     author_name: Mapped[str] = mapped_column(String(128), default="")
     content: Mapped[str] = mapped_column(Text, default="")
     # Discord message id + timestamp, so the worker can order + de-dupe.

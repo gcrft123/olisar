@@ -37,7 +37,9 @@ from olisar.db.models import (
     GuildConfig,
     Message,
     SearchMessage,
+    UserProfile,
     snowflake_time,
+    utcnow,
 )
 from olisar.gemini.embeddings import embed_query
 from olisar.gemini.rate_limiter import RateLimitExceeded
@@ -323,6 +325,14 @@ async def _context_pass(
                         GuildChannelInfo.index_enabled.is_(False)
                     )
                 ),
+                # The snapshot itself has these authors' posts, for replies to read.
+                ~select(UserProfile.user_id)
+                .where(
+                    UserProfile.user_id == ChannelContextItem.author_id,
+                    UserProfile.guild_id == ChannelContextItem.guild_id,
+                    or_(UserProfile.search_opt_out.is_(True), UserProfile.pause_until > utcnow()),
+                )
+                .exists(),
             )
             .order_by(ChannelContextItem.id.desc())
             .limit(400)

@@ -42,6 +42,7 @@ from olisar.db.models import (
 from olisar.gemini import vision
 from olisar.gemini.rate_limiter import RateLimiter, RateLimitExceeded
 from olisar.memory import maintenance, search, summarizer
+from olisar.memory.channels import replace_context_items
 from olisar.memory.facts import upsert_facts
 from olisar.memory.media import store_image_description
 from olisar.memory.revisions import apply_delete, apply_edit
@@ -254,6 +255,26 @@ class Searching(_Db):
         self.assertIn("open launch news", block)
         self.assertIn("new launch news", block)
         self.assertNotIn("hidden", block)
+
+    async def test_a_snapshot_isnt_searched_for_members_who_said_not_to(self) -> None:
+        async with session_scope() as s:
+            s.add_all([
+                UserProfile(user_id=3, guild_id=HOME, search_opt_out=True),
+                UserProfile(user_id=4, guild_id=HOME, pause_until=utcnow() + timedelta(hours=1)),
+                UserProfile(user_id=5, guild_id=HOME, pause_until=utcnow() - timedelta(hours=1)),
+                UserProfile(user_id=6, guild_id=HOME + 1, search_opt_out=True),
+            ])
+            await replace_context_items(
+                s, guild_id=HOME, channel_id=CHANNEL, channel_name="news",
+                items=[
+                    {"message_id": n << 40, "author_id": n, "author_name": "m", "content": f"launch news {n}"}
+                    for n in (1, 3, 4, 5, 6)
+                ],
+            )
+        block = await self.found("launch")
+        self.assertEqual([n for n in (1, 3, 4, 5, 6) if f"launch news {n}" in block], [1, 5, 6])
+        # It's still there for replies to read: they asked only not to be found.
+        self.assertEqual(await self.scalar(select(func.count()).select_from(ChannelContextItem)), 5)
 
 
 class _Thread(discord.Thread):
