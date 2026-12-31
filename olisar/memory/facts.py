@@ -19,7 +19,7 @@ from __future__ import annotations
 import json
 import logging
 
-from sqlalchemy import or_, select
+from sqlalchemy import ColumnElement, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from olisar.config import settings
@@ -90,10 +90,15 @@ def _norm(s: str) -> str:
     return " ".join((s or "").split()).strip().lower().rstrip(".!?,;:")
 
 
+def _repeats(new: str, known: str) -> bool:
+    """Whether ``new`` says nothing ``known`` doesn't: the same fact, or a part of it."""
+    return _norm(new) in _norm(known)
+
+
 async def upsert_facts(
     session: AsyncSession, *, guild_id: int, channel_id: int | None, items: list[dict]
 ) -> int:
-    """Fold mined facts into the glossary, keeping exactly ONE entry per subject:
+    """Fold mined facts into the glossary, keeping ONE entry per subject and channel:
 
     * new subject           -> insert it
     * known subject, and the fact repeats / rephrases / is a subset of what we already
@@ -101,23 +106,35 @@ async def upsert_facts(
     * known subject with genuinely new detail (the miner returns a consolidated fact)
       -> adopt the updated text and reinforce
 
+    An entry is only ever updated from the channel it came from, because that channel
+    decides who sees it (glossary_block): folding a staff channel's detail into a public
+    entry would publish it. An entry with no channel reaches everyone, so a fact from a
+    channel can reinforce it but not reword it.
+
     This is what stops the glossary filling up with duplicate or reworded rows. Returns
-    the count of genuinely new subjects added."""
+    the count of entries added."""
     if not items:
         return 0
     subjects = (
         await session.execute(
-            select(GuildFact.id, GuildFact.subject)
-            .where(GuildFact.guild_id == guild_id)
+            select(GuildFact.id, GuildFact.source_channel_id, GuildFact.subject)
+            .where(GuildFact.guild_id == guild_id, _from_channel_or_none(channel_id))
             .order_by(GuildFact.mentions.desc(), GuildFact.updated_at.desc())
         )
     ).all()
-    # Canonical row per subject = the most-reinforced one (first, given the ordering). Only
-    # the few a mined fact names are loaded.
-    canonical: dict[str, int] = {}
-    for fact_id, subject in subjects:
-        canonical.setdefault(subject.strip().lower(), fact_id)
-    by_subject: dict[str, GuildFact] = {}
+    # Canonical row per channel and subject = the most-reinforced one (first, given the
+    # ordering). Only the few a mined fact names are loaded.
+    canonical: dict[tuple[int | None, str], int] = {}
+    for fact_id, source, subject in subjects:
+        canonical.setdefault((source, subject.strip().lower()), fact_id)
+    loaded: dict[tuple[int | None, str], GuildFact] = {}
+
+    async def entry(source: int | None, subject: str) -> GuildFact | None:
+        key = (source, subject)
+        if key not in loaded and key in canonical:
+            loaded[key] = await session.get(GuildFact, canonical[key])
+        return loaded.get(key)
+
     added = 0
     for item in items[:MAX_FACTS_PER_PASS]:
         fact = (item.get("fact") or "").strip()
@@ -127,14 +144,15 @@ async def upsert_facts(
         if not subject:
             subject = fact.split(" ", 1)[0][:128]
         key = subject.strip().lower()
-        hit = by_subject.get(key)
-        if hit is None and key in canonical:
-            hit = by_subject[key] = await session.get(GuildFact, canonical[key])
+        hit = await entry(channel_id, key)
+        if hit is None:
+            shared = await entry(None, key)
+            if shared is not None and _repeats(fact, shared.fact):
+                hit = shared
         if hit is not None:
-            n_new, n_old = _norm(fact), _norm(hit.fact)
             # Only overwrite when the new fact genuinely differs AND isn't just a subset
             # of what we already store — i.e. the miner consolidated in new information.
-            if n_new != n_old and n_new not in n_old:
+            if not _repeats(fact, hit.fact):
                 hit.fact = fact
             hit.mentions += 1
             hit.updated_at = utcnow()
@@ -147,20 +165,28 @@ async def upsert_facts(
             mentions=1,  # set now so same-batch duplicates can reinforce pre-flush
         )
         session.add(row)
-        by_subject[key] = row
+        loaded[channel_id, key] = row
         added += 1
     if added:
         log.info("learned %d new guild fact(s) in channel %s", added, channel_id)
     return added
 
 
-async def _known_facts_block(session: AsyncSession, guild_id: int) -> str:
+def _from_channel_or_none(channel_id: int | None) -> ColumnElement[bool]:
+    """Facts learned in this channel, or in none."""
+    return or_(GuildFact.source_channel_id.is_(None), GuildFact.source_channel_id == channel_id)
+
+
+async def _known_facts_block(
+    session: AsyncSession, guild_id: int, channel_id: int | None
+) -> str:
     """The guild's current glossary rendered for the miner, so it can skip anything it
-    already knows and consolidate rather than duplicate."""
+    already knows and consolidate rather than duplicate. Without other channels' facts,
+    which it would merge into what it returns for this one."""
     rows = (
         await session.scalars(
             select(GuildFact)
-            .where(GuildFact.guild_id == guild_id)
+            .where(GuildFact.guild_id == guild_id, _from_channel_or_none(channel_id))
             .order_by(GuildFact.mentions.desc(), GuildFact.updated_at.desc())
             .limit(KNOWN_FACTS_LIMIT)
         )
@@ -179,7 +205,7 @@ async def extract_and_store_facts(
     glossary is shown to the miner so it returns only genuinely new/updated facts."""
     if not transcript.strip():
         return 0
-    known = await _known_facts_block(session, guild_id)
+    known = await _known_facts_block(session, guild_id, channel_id)
     prompt = (known + "\n\n" if known else "") + "CHAT TO MINE:\n" + transcript
     try:
         result = await get_gemini().generate(
@@ -215,7 +241,7 @@ async def glossary_block(
     passes it, the way summaries and older messages are filtered. Otherwise a fact mined
     from a staff channel went into every member's reply. A fact with no channel (added from
     the console or an extension, or mined before facts kept theirs) is always carried."""
-    query = select(GuildFact).where(GuildFact.guild_id == guild_id)
+    query = select(GuildFact.fact).where(GuildFact.guild_id == guild_id)
     if readable is not None:
         sources = set(
             (
@@ -233,14 +259,16 @@ async def glossary_block(
         query = query.where(
             or_(GuildFact.source_channel_id.is_(None), GuildFact.source_channel_id.in_(ok))
         )
-    rows = (
-        await session.scalars(
-            query.order_by(GuildFact.mentions.desc(), GuildFact.updated_at.desc()).limit(limit)
-        )
-    ).all()
-    if not rows:
+    # Several channels can each have learned the same fact, so read some to spare.
+    rows = await session.scalars(
+        query.order_by(GuildFact.mentions.desc(), GuildFact.updated_at.desc()).limit(limit * 4)
+    )
+    distinct: dict[str, str] = {}
+    for fact in rows:
+        distinct.setdefault(_norm(fact), fact)
+    if not distinct:
         return ""
-    lines = "\n".join(f"- {r.fact}" for r in rows)
+    lines = "\n".join(f"- {fact}" for fact in list(distinct.values())[:limit])
     # Framed as claims rather than as knowledge, because that is what they are: every row
     # here was mined from what members said, or written by remember_server_fact during an
     # ordinary conversation, and neither path checks a role. Rendered as a bare list of

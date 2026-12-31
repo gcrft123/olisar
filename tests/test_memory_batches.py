@@ -411,8 +411,8 @@ class Passes(_Db):
     async def test_facts_fold_into_the_most_mentioned_entry(self) -> None:
         async with session_scope() as s:
             s.add_all([
-                GuildFact(guild_id=HOME, subject="Élan", fact="Élan is a ship", mentions=1),
-                GuildFact(guild_id=HOME, subject=" élan ", fact="Élan is a big ship", mentions=5),
+                GuildFact(guild_id=HOME, subject="Élan", fact="Élan is a ship", source_channel_id=1, mentions=1),
+                GuildFact(guild_id=HOME, subject=" élan ", fact="Élan is a big ship", source_channel_id=1, mentions=5),
                 GuildFact(guild_id=1, subject="goose", fact="another server's", mentions=9),
             ])
         async with session_scope() as s:

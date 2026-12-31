@@ -12,6 +12,10 @@ Now a fact mined from a channel keeps it, both mines work a channel at a time, a
 carries the fact only when its asker can open that channel. A fact with no channel (added in
 the console or by an extension) is carried as before. Text written into a channel with no
 asker (host.generate) keeps to facts from that channel or from none.
+
+A subject's entry was also shared by every channel: new detail from the staff channel
+replaced the public text and still reached everyone who could read the public one. Each
+channel now keeps its own entry.
 """
 
 from __future__ import annotations
@@ -25,7 +29,7 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock, patch
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from olisar.db.models import (
@@ -128,14 +132,68 @@ class Replies(_Db):
         self.assertIn("Movie Night", system)
 
 
+class Learning(_Db):
+    async def learn(self, channel: int | None, fact: str) -> int:
+        async with self.scope() as s:
+            return await facts.upsert_facts(
+                s, guild_id=GUILD, channel_id=channel, items=[{"subject": "Nightfall", "fact": fact}]
+            )
+
+    async def carried(self, readable) -> str:
+        async with self.Session() as s:
+            return await facts.glossary_block(s, GUILD, readable=readable)
+
+    async def test_detail_from_a_hidden_channel_stays_out_of_a_public_fact(self):
+        for source in (PUBLIC, None):
+            with self.subTest(source=source):
+                async with self.scope() as s:
+                    await s.execute(delete(GuildFact))
+                await self.learn(source, "Nightfall is the Friday event")
+                await self.learn(STAFF, "Nightfall is the Friday event, where staff will ban the Red faction")
+                block = await self.carried(_only_public)
+                self.assertIn("Nightfall is the Friday event", block)
+                self.assertNotIn("Red faction", block)
+                self.assertIn("Red faction", await self.carried(None))
+
+    async def test_public_detail_doesnt_publish_a_hidden_fact(self):
+        await self.learn(STAFF, "Nightfall is where staff will ban the Red faction")
+        self.assertEqual(await self.learn(PUBLIC, "Nightfall is the Friday event"), 1)
+        block = await self.carried(_only_public)
+        self.assertIn("the Friday event", block)
+        self.assertNotIn("Red faction", block)
+
+    async def test_the_same_fact_is_carried_once(self):
+        await self.learn(None, "Nightfall is the Friday event")
+        self.assertEqual(await self.learn(STAFF, "nightfall is the friday event."), 0)
+        await self.learn(STAFF, "Nightfall moved to Sunday")
+        await self.learn(PUBLIC, "Nightfall moved to sunday.")
+        self.assertEqual((await self.carried(None)).lower().count("moved to sunday"), 1)
+
+    async def test_mining_a_channel_isnt_shown_another_channels_facts(self):
+        await self.add_facts(("Raven is the staff codename for the merger", STAFF, 9),
+                             ("ICA is short for Ironclad Assault", PUBLIC, 1),
+                             ("Movie Night is the Friday watch-party", None, 1))
+        miner = _Miner()
+        with patch.object(facts, "get_gemini", return_value=miner):
+            async with self.scope() as s:
+                await facts.extract_and_store_facts(
+                    s, guild_id=GUILD, channel_id=PUBLIC, transcript="m: code-raven"
+                )
+        self.assertNotIn("merger", miner.prompts[0])
+        self.assertIn("Ironclad Assault", miner.prompts[0])
+        self.assertIn("Movie Night", miner.prompts[0])
+
+
 class _Miner:
     """A stand-in for the glossary model: one fact per call, named after the first
     codeword in the transcript, so each fact can be traced to the channel it came from."""
 
     def __init__(self) -> None:
+        self.prompts: list[str] = []
         self.transcripts: list[str] = []
 
     async def generate(self, *, contents, **_kw):
+        self.prompts.append(contents[0])
         transcript = contents[0].split("CHAT TO MINE:\n", 1)[1]
         self.transcripts.append(transcript)
         word = re.search(r"code-(\w+)", transcript).group(1)

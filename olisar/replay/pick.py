@@ -476,7 +476,8 @@ async def _glossary(ctx, names: set[str]) -> dict[str, dict]:
         phrase = " ".join(tokens(subject))
         if not phrase or phrase in names or blocked(subject) or blocked(fact or ""):
             continue
-        out[phrase] = {"phrase": phrase, "title": subject.strip(), "detector": "glossary", "gloss": (fact or "")[:200]}
+        # Each channel has its own entry for a subject; the one that came up most speaks for it.
+        out.setdefault(phrase, {"phrase": phrase, "title": subject.strip(), "detector": "glossary", "gloss": (fact or "")[:200]})
     return out
 
 

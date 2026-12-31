@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 from datetime import timedelta
+from types import SimpleNamespace
 
 from olisar.db.engine import session_scope
 from olisar.db.models import GuildFact, ReplayRun
@@ -68,6 +69,13 @@ class PickTests(_Pick):
         kinds = [c[0] for c in g.calls]
         self.assertEqual(sum(k.startswith("You're choosing") for k in kinds), 1)
         self.assertIn("Other chapters:", next(p for k, p in g.calls if k.startswith("You're choosing")))
+
+    async def test_a_word_two_channels_explain_goes_by_the_most_repeated(self) -> None:
+        async with session_scope() as s:
+            s.add(GuildFact(guild_id=self.home, subject="Goose", fact="a goose is a bird", source_channel_id=GAMES))
+            s.add(GuildFact(guild_id=self.home, subject="goose", fact="a win", source_channel_id=GAMES, mentions=9))
+        ctx = SimpleNamespace(guild_id=self.home, scope=SimpleNamespace(channels={GENERAL, GAMES}))
+        self.assertEqual((await pick._glossary(ctx, set()))["goose"]["gloss"], "a win")
 
     async def test_an_invented_id_drops_the_finalist(self) -> None:
         judge = FakeGemini.judge

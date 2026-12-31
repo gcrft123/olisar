@@ -1818,7 +1818,7 @@ The glossary also fills in on its own:
 - Press **Mine from memory** to scan up to 400 unmined messages from conversation memory. If more remain, Olisar says how many so you can press it again.
 - Press **Deep mine from index** to scan the 600 most recent messages in the search index, including channels Olisar doesn't keep in conversation memory.
 
-Mining keeps one entry per subject, folds new details into it, and shows how often it came up ("seen 3×"). Press **Delete** to remove an entry, though Olisar may add it again if people keep bringing it up.
+Mining keeps one entry per subject for each channel it came up in, folds new details from that channel into it, and shows how often it came up ("seen 3×"). Press **Delete** to remove an entry, though Olisar may add it again if people keep bringing it up.
 
 Three rules govern what Olisar includes in a reply:
 
@@ -2411,7 +2411,7 @@ defineExtension({
 | Item | Shape or rule | Notes |
 | --- | --- | --- |
 | \`kbSources\` | \`{ type?, uri, title? }\` | \`type\` is \`"url"\` (default, single page) or \`"website"\` (crawl); existing \`uri\` in that server is skipped ([Knowledge base & glossary](#knowledge)) |
-| \`glossary\` | \`{ subject, fact }\` | One entry per subject; only the first 20 entries are applied |
+| \`glossary\` | \`{ subject, fact }\` | One entry per subject, separate from entries learned in channels; only the first 20 entries are applied |
 | Permissions | None required for \`seeds\` | \`seeds\` don't need \`kb.write\` or \`glossary.write\` |
 | When they run | Every off-to-on transition | Make \`onEnable\` idempotent; neither runs for \`defaultEnabled: true\` until toggled off and on again |
 | Restrictions and errors | No Discord actions in \`onEnable\` | If \`onEnable\` throws, the extension still turns on and the error is logged |
@@ -2566,7 +2566,7 @@ host.glossary.add(fact: { subject: string; fact: string }): Promise<number>
 | Method | Permission | Return value and behavior |
 | --- | --- | --- |
 | \`host.kb.addSource(seed)\` | \`kb.write\` | Resolves to \`true\` when queued, \`false\` when \`uri\` already exists in that server; \`type\` defaults to \`"url"\` |
-| \`host.glossary.add(fact)\` | \`glossary.write\` | Resolves to \`1\` for a new subject, \`0\` when the subject exists (existing fact updates only if the new fact adds detail) |
+| \`host.glossary.add(fact)\` | \`glossary.write\` | Resolves to \`1\` for a new subject, \`0\` when the subject exists (existing fact updates only if the new fact adds detail). Entries learned in channels don't count |
 
 ## host.settings.get
 
