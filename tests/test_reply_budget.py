@@ -24,6 +24,7 @@ from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from discord.ext import tasks
+from google.genai import types
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 import bot.cogs.conversation as conv
@@ -242,6 +243,40 @@ class Images(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(ctx.actions.send_image.await_count, IMAGES_PER_REPLY)
         # The rest were refused, so a silent reaction can't paper over them.
         self.assertIn("generate_image", ctx.failed)
+
+
+def _answer(text: str, finish: str) -> types.GenerateContentResponse:
+    return types.GenerateContentResponse(candidates=[types.Candidate(
+        content=types.Content(role="model", parts=[types.Part(text=text)]), finish_reason=finish,
+    )])
+
+
+class ContinuedReplies(unittest.IsolatedAsyncioTestCase):
+    """A reply cut off at the token limit is asked for in pieces and joined up again."""
+
+    async def _joined(self, *pieces: str) -> str:
+        first, *rest = [
+            _answer(p, "STOP" if p is pieces[-1] else "MAX_TOKENS") for p in pieces
+        ]
+        client = MagicMock()
+        client.generate_with_tools = AsyncMock(side_effect=rest)
+        return await pipeline._complete_truncated(
+            client, [], "sys", None, [], first, pieces[0].strip()
+        )
+
+    async def test_the_space_or_line_break_at_the_cut_is_kept(self):
+        for pieces, whole in (
+            (("the quick", " brown fox"), "the quick brown fox"),
+            (("the quick ", "brown fox"), "the quick brown fox"),
+            (("- one\n", "- two\n", "- three\n"), "- one\n- two\n- three"),
+            (("- one\n", "\n- two"), "- one\n- two"),
+            (("done.\n\n", "\nNext"), "done.\n\nNext"),
+            (("x:\n", "\n    y"), "x:\n    y"),
+            (("if x:\n", "    y = 1"), "if x:\n    y = 1"),
+            (("unbeliev", "able"), "unbelievable"),
+        ):
+            with self.subTest(pieces=pieces):
+                self.assertEqual(await self._joined(*pieces), whole)
 
 
 class ProactiveMemberCooldown(unittest.IsolatedAsyncioTestCase):
