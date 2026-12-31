@@ -452,7 +452,10 @@ class SearchIndex(commands.Cog):
         # DMs can't be paged from Discord, but they're already in the message table —
         # copy any not-yet-indexed DM messages (guild 0) into the search index.
         await self._backfill_dm_index()
-        await self._describe_waiting()
+        try:
+            await self._describe_waiting()
+        except Exception:  # raised out of here, it would end the loop
+            log.exception("describing older images failed")
 
     @tick.before_loop
     async def _before(self) -> None:
