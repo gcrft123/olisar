@@ -78,7 +78,8 @@ def _couldnt_reach_discord(exc: Exception) -> bool:
 
     if isinstance(exc, discord.HTTPException):
         return exc.status == 429 or exc.status >= 500
-    return isinstance(exc, (OSError, aiohttp.ClientError))
+    # Discord hung up before saying hello, which discord.py means to answer by reconnecting.
+    return isinstance(exc, (OSError, aiohttp.ClientError, discord.gateway.ReconnectWebSocket))
 
 
 class BotSupervisor:

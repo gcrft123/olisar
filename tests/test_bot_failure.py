@@ -244,6 +244,21 @@ class StartingWithoutDiscordTests(unittest.IsolatedAsyncioTestCase):
         await self.until(lambda: sup.error or not sup.running)
         self.assertEqual(sup.error, {"kind": "other", "message": "no route", "retrying": True})
 
+    async def test_a_gateway_that_hangs_up_at_once_is_tried_again(self) -> None:
+        """discord.py takes a close before the gateway's hello as a cue to reconnect, and trips
+        over the same missing socket doing it."""
+        client = discord.Client(intents=discord.Intents.none())
+        closed = discord.gateway.ReconnectWebSocket(None)
+        with (
+            patch("discord.client.DiscordWebSocket.from_client", AsyncMock(side_effect=closed)),
+            self.assertRaises(AttributeError) as failed,
+        ):
+            await client.connect()
+        sup = await self.start(failed.exception, None)
+        await self.until(lambda: not sup.running or (sup.bot and sup.bot.is_ready()))
+        self.assertTrue(sup.running)
+        self.assertEqual(len(self.made), 2)
+
     async def test_it_says_why_while_it_waits(self) -> None:
         sup = await self.start(OSError("no route to host"), retry_after=(60,))
         await self.until(lambda: sup.error)
