@@ -779,7 +779,7 @@ function mockCheck(b: any) {
   }
   if (is('badsudo') && (!password || wrong)) {
     return no('access', `Olisar has to let ${user} use Docker, and sudo on this machine ${wrong ? "didn't accept that password" : 'asks for a password'}.`,
-      { needs_password: true, fix: `sudo usermod -aG docker ${user}`, machine: { ...machine, docker: '27.3.1' } })
+      { needs_password: true, fix: `sudo groupadd -f docker && sudo usermod -aG docker ${user}`, machine: { ...machine, docker: '27.3.1' } })
   }
   if (is('baddocker')) return no('docker', 'The docker command on this machine is Podman, and Olisar needs Docker itself. Remove the podman-docker package, then check again.', { fix: 'sudo apt-get remove podman-docker', machine })
   if (is('bados')) return no('system', 'Olisar runs on Linux, macOS and Windows, and this server runs FreeBSD.')

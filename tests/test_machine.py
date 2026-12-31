@@ -192,7 +192,8 @@ class AssessTests(unittest.TestCase):
 
     def test_docker_this_account_cant_use(self) -> None:
         got = self.stopped(NOT_IN_GROUP, "access", "let sam use Docker", "asks for a password", needs_password=True)
-        self.assertEqual((got["will"], got["fix"]), (["docker_group"], "sudo usermod -aG docker sam"))
+        self.assertEqual(got["will"], ["docker_group"])
+        self.assertEqual(got["fix"], "sudo groupadd -f docker && sudo usermod -aG docker sam")
         self.ready(replace(NOT_IN_GROUP, sudo_password="ok"), ["docker_group"])
         self.stopped(replace(NOT_IN_GROUP, sudo_password="wrong"), "access", "didn't accept that password", needs_password=True)
         self.stopped(replace(NOT_IN_GROUP, sudo_password="denied"), "access", "sam isn't allowed to use sudo")
@@ -200,12 +201,15 @@ class AssessTests(unittest.TestCase):
 
     def test_no_sudo_at_all(self) -> None:
         got = self.stopped(replace(NOT_IN_GROUP, root="none"), "access", "doesn't have sudo")
-        self.assertEqual(got["fix"], "usermod -aG docker sam")
+        self.assertEqual(got["fix"], "groupadd -f docker && usermod -aG docker sam")
 
     def test_docker_missing(self) -> None:
         got = self.stopped(NO_DOCKER, "access", "install Docker", needs_password=True)
         self.assertEqual(got["will"], ["install_docker", "docker_group"])
-        self.assertEqual(got["fix"], "curl -fsSL https://get.docker.com | sudo sh && sudo usermod -aG docker sam")
+        self.assertEqual(
+            got["fix"],
+            "curl -fsSL https://get.docker.com | sudo sh && sudo groupadd -f docker && sudo usermod -aG docker sam",
+        )
         self.ready(replace(NO_DOCKER, sudo_password="ok"), ["install_docker", "docker_group"])
         self.ready(replace(NO_DOCKER, user="root", root="root"), ["install_docker"])
         wget = assess(replace(NO_DOCKER, fetch="wget"))
@@ -276,6 +280,17 @@ fi
 echo ok
 """
 
+# What the step that lets an account use Docker asks and does. The machine has a docker group and
+# a Docker socket that's the group's, unless no-group or root-socket is there.
+ACCOUNT_TOOLS = {
+    "getent": '#!/bin/sh\n[ "$*" = "group docker" ] && ! [ -f "$STUB/no-group" ]\n',
+    "groupadd": '#!/bin/sh\necho "groupadd $*" >> "$STUB/calls"\nrm -f "$STUB/no-group"\n',
+    "usermod": '#!/bin/sh\necho "usermod $*" >> "$STUB/calls"\n'
+               '[ -f "$STUB/no-group" ] || exit 0\necho "usermod: group \'docker\' does not exist" >&2\nexit 6\n',
+    "stat": '#!/bin/sh\nif [ -f "$STUB/root-socket" ]; then echo "socket 0"; else echo "socket 996"; fi\n',
+    "chgrp": '#!/bin/sh\necho "chgrp $*" >> "$STUB/calls"\n',
+}
+
 
 class ScriptTests(unittest.TestCase):
     """The shell code, run by a real shell."""
@@ -292,6 +307,8 @@ class ScriptTests(unittest.TestCase):
         self.bin.mkdir()
         self.fake("sudo", SUDO)
         self.fake("docker", DOCKER)
+        for name, body in ACCOUNT_TOOLS.items():
+            self.fake(name, body)
         (self.stub / "password").write_text("hunter2\n")
 
     def fake(self, name: str, body: str) -> None:
@@ -369,16 +386,28 @@ class ScriptTests(unittest.TestCase):
         self.assertEqual(machine.sudo_verdict("", "sudo: something else"), "failed")
 
     def test_root_steps_only_do_what_is_missing(self) -> None:
-        for name in ("usermod", "systemctl", "service", "curl"):
+        for name in ("systemctl", "service", "curl"):
             self.fake(name, f'#!/bin/sh\necho "{name} $*" >> "$STUB/calls"\n')
         self.flag("in-group")
         got = self.sh(machine.root_script(["install_docker", "docker_group"], "sam"), given="")
         self.assertEqual(got.returncode, 0, got.stderr)
         self.assertIn(machine.ROOT_MARK, got.stdout)
         self.assertIn("usermod -aG docker sam", self.calls())
-        self.assertNotIn("curl", self.calls())
-        self.assertNotIn("systemctl", self.calls())
-        self.assertNotIn("service", self.calls())
+        for untouched in ("curl", "systemctl", "service", "groupadd", "chgrp"):
+            self.assertNotIn(untouched, self.calls())
+
+    def test_a_machine_with_no_docker_group_gets_one(self) -> None:
+        """Docker installed as a snap makes no docker group, and a daemon that started without
+        one keeps its socket for root. Nothing is restarted, which would stop the machine's
+        other containers."""
+        self.flag("no-group", "root-socket")
+        got = self.sh(machine.root_script(["docker_group"], "sam"), given="")
+        self.assertEqual(got.returncode, 0, got.stderr)
+        handed_over = ["chgrp docker /var/run/docker.sock", "usermod -aG docker sam"]
+        self.assertEqual(self.calls().splitlines(), ["groupadd -rf docker", *handed_over])
+        # A group someone added by hand since Docker started: the socket is still root's.
+        self.assertEqual(self.sh(machine.root_script(["docker_group"], "sam"), given="").returncode, 0)
+        self.assertEqual(self.calls().splitlines()[3:], handed_over)
 
     @unittest.skipIf(shutil.which("docker", path="/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin:/snap/bin"),
                      "docker is installed here")

@@ -442,7 +442,7 @@ def _start_command(f: Facts) -> str:
 
 
 def _group_command(f: Facts) -> str:
-    return f"sudo usermod -aG docker {shlex.quote(f.user)}"
+    return f"sudo groupadd -f docker && sudo usermod -aG docker {shlex.quote(f.user)}"
 
 
 def fix_command(f: Facts, will: list[str]) -> str:
@@ -626,6 +626,18 @@ _ROOT_START = """if ! docker ps >/dev/null 2>&1; then
 fi
 """
 
+# Docker installed as a snap makes no docker group, and a daemon that started without one keeps
+# its socket for root. Docker gives the socket to the group itself from its next start; doing it
+# here saves restarting it, which would stop every container on the machine. A socket that
+# already has a group of its own is left as it is.
+_ROOT_GROUP = """if ! getent group docker >/dev/null 2>&1; then
+  if command -v groupadd >/dev/null 2>&1; then groupadd -rf docker; else addgroup -S docker; fi
+fi
+if [ "$(stat -Lc '%F %g' /var/run/docker.sock 2>/dev/null)" = "socket 0" ]; then
+  chgrp docker /var/run/docker.sock
+fi
+"""
+
 
 def root_script(will: list[str], user: str) -> str:
     """The steps in ``will``, for bash as root. Each looks before it acts, so a second run (or
@@ -640,6 +652,7 @@ def root_script(will: list[str], user: str) -> str:
         script += _ROOT_START
     if "docker_group" in will:
         who = shlex.quote(user)
+        script += _ROOT_GROUP
         script += f"if command -v usermod >/dev/null 2>&1; then usermod -aG docker {who}; else addgroup {who} docker; fi\n"
     return script
 

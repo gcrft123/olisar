@@ -78,6 +78,17 @@ trap 'kill $!; echo "update ended" >> "$STUB_LOG"; exit 143' TERM
 wait
 """
 
+# The fake machine has a docker group, and its Docker socket is the group's. Whoever runs the
+# tests may have neither, and the step that asks must not go on to change this computer.
+GETENT_STUB = r"""#!/bin/bash
+[ "$*" = "group docker" ] || exec /usr/bin/getent "$@"
+"""
+
+STAT_STUB = r"""#!/bin/bash
+[ "${!#}" = /var/run/docker.sock ] || exec /usr/bin/stat "$@"
+echo "socket 996"
+"""
+
 # The groups are the fake account's. Whoever runs the tests may be in the docker group.
 ID_STUB = r"""#!/bin/bash
 [ "$*" = -nG ] || exec /usr/bin/id "$@"
@@ -163,7 +174,7 @@ class OwnedServerTests(unittest.IsolatedAsyncioTestCase):
         for name, body in (
             ("docker", DOCKER_GATE), ("shared-docker", shared.DOCKER_STUB), ("curl", shared.CURL_STUB), ("sudo", SUDO_STUB),
             ("uname", shared.UNAME_STUB), ("df", shared.DF_STUB), ("usermod", USERMOD_STUB),
-            ("id", ID_STUB),
+            ("id", ID_STUB), ("getent", GETENT_STUB), ("stat", STAT_STUB),
             ("pgrep", "#!/bin/sh\n"),  # dockerd is running
         ):
             (stubs / name).write_text(body)
@@ -317,7 +328,7 @@ class OwnedServerTests(unittest.IsolatedAsyncioTestCase):
         got = await self.check()
         self.assertEqual((got["ok"], got["stage"], got["needs_password"]), (False, "access", True), got)
         self.assertEqual(got["will"], ["docker_group"])
-        self.assertTrue(got["fix"].startswith("sudo usermod -aG docker "), got["fix"])
+        self.assertTrue(got["fix"].startswith("sudo groupadd -f docker && sudo usermod -aG docker "), got["fix"])
         self.assertEqual((got["host"], got["user"], got["port"], got["bots"]), ("127.0.0.1", "sam", self.port, 0))
         self.assertEqual((got["machine"]["arch"], got["machine"]["docker"]), ("arm64", "28.1.1"))
 
