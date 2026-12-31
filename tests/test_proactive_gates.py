@@ -262,7 +262,7 @@ class ChimeRechecksBeforeSendingTest(_DbCase):
 
         @contextlib.asynccontextmanager
         async def quiet(_channel):
-            yield
+            yield SimpleNamespace(typed=3.0)
 
         with (
             patch.object(proactive, "generate_reply", self.generate),
@@ -278,6 +278,11 @@ class ChimeRechecksBeforeSendingTest(_DbCase):
         sent, send = await self._chime()
         self.assertTrue(sent)
         send.assert_awaited_once()
+
+    async def test_typing_already_shown_comes_off_the_pause_before_it(self) -> None:
+        await self._store(1003, "best mining ship?", age=20)
+        _, send = await self._chime()
+        self.assertEqual(send.await_args.kwargs.get("typed"), 3.0)
 
     async def test_a_message_the_operator_wrote_for_failures_is_not_posted(self) -> None:
         """"my mind just went blank" means nothing to someone who never asked Olisar."""

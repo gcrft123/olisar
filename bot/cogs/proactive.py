@@ -515,7 +515,7 @@ class Proactive(commands.Cog):
         room_name, room_topic = channel_identity(channel)
         async with session_scope() as session:
             display = (await name_map(session, {author_id})).get(author_id, "someone")
-            async with composing(channel):
+            async with composing(channel) as draft:
                 reply = await generate_reply(
                     session,
                     guild_id=guild_id,
@@ -567,7 +567,9 @@ class Proactive(commands.Cog):
         # for at least MIN_AGE and the room has usually moved on — which is exactly the case
         # the reply reference exists for. `anchor_for` still decides, so a chime into a
         # channel that went quiet the second before doesn't quote for no reason.
-        sent = await send_paced(channel, clean, reply_to=anchor_for(self.bot, trigger))
+        sent = await send_paced(
+            channel, clean, reply_to=anchor_for(self.bot, trigger), typed=draft.typed
+        )
         await record_bot_messages(
             sent, guild_id=guild_id, channel_id=channel_id, bot_user_id=self.bot.user.id,
             trigger="proactive", answering=msg_id,
