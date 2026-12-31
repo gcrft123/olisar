@@ -12,6 +12,7 @@ the first healthy check as the sign that state.json holds this boot's outcome.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import signal
@@ -30,6 +31,7 @@ from fastapi import HTTPException
 
 from api.routers import tunnel as tunnel_api
 from api.schemas import TunnelRenameIn
+from olisar.runtime import server
 from olisar.runtime import tunnel as tunnel_mod
 from olisar.runtime.tunnel import STOPPED, FunnelManager
 
@@ -182,6 +184,70 @@ class ManagerTests(_WithHelper, unittest.IsolatedAsyncioTestCase):
         self.assertEqual(caught.exception.status_code, 409)
         self.assertFalse(self.funnel.running)
         self.assertEqual(len(self.pids()), 2, "it was brought back up under the old name")
+
+
+@unittest.skipIf(sys.platform == "win32", "uses ps and a script as the helper")
+class RetryTests(_WithHelper, unittest.IsolatedAsyncioTestCase):
+    """A server that boots before its network is up used to try once, and then had no public
+    address until its container was restarted."""
+
+    async def asyncSetUp(self) -> None:
+        self.make_helper()
+        self.enabled = mock.AsyncMock(return_value=True)
+        self.written: dict = {}
+        config = {
+            "tunnel_enabled": self.enabled, "tunnel_token": mock.AsyncMock(return_value="tskey-auth-x"),
+            "tunnel_node": mock.AsyncMock(return_value="x"), "listen_url": lambda: "http://127.0.0.1:1",
+            "save": mock.AsyncMock(), "public_base_url": mock.AsyncMock(return_value=URL),
+        }
+        for patcher in (
+            mock.patch.dict(os.environ, {"OLISAR_FUNNEL": str(self.helper)}),
+            mock.patch.multiple(tunnel_api.runtime_config, **config),
+            mock.patch.object(tunnel_api.settings, "headless", False),
+            mock.patch.object(tunnel_api.state, "write", self.written.update),
+            mock.patch("olisar.runtime.paths.tailscale_state_dir", lambda: self.dir / "state"),
+            mock.patch.object(server, "TUNNEL_RETRY_AFTER", (0.2,)),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.funnel = FunnelManager()
+        self.addAsyncCleanup(self.funnel.stop)
+        self.app = SimpleNamespace(state=SimpleNamespace(tunnel=self.funnel))
+
+    async def fail_once(self, reason: str) -> None:
+        self.report(f"OLISAR_FUNNEL_ERROR={reason}")
+        server.start_tunnel(self.app)
+        await asyncio.wait_for(self.app.state.tunnel_start, 10)
+        self.assertEqual(self.written["tunnel_error"], reason)
+
+    async def test_it_comes_up_once_tailscale_can_be_reached(self) -> None:
+        await self.fail_once("couldn't join your tailnet: context deadline exceeded")
+        self.report()
+        with contextlib.suppress(asyncio.TimeoutError):
+            async with asyncio.timeout(5):
+                while not self.written.get("public_url"):
+                    await asyncio.sleep(0.02)
+        self.assertEqual(self.written, {"public_url": URL, "tunnel_error": ""})
+        self.assertTrue(self.funnel.running)
+
+    async def test_it_isnt_brought_back_after_it_was_stopped(self) -> None:
+        """A move stops it with remote access still on, to copy the device it runs."""
+        await self.fail_once("no network")
+        await self.funnel.stop()
+        self.report()
+        await asyncio.sleep(0.5)
+        self.assertEqual(len(self.pids()), 1)
+
+    async def test_it_isnt_brought_up_once_remote_access_is_off(self) -> None:
+        await self.fail_once("no network")
+        self.enabled.return_value = False
+        await asyncio.sleep(0.5)
+        self.assertEqual(len(self.pids()), 1)
+
+    async def test_a_key_tailscale_rejected_isnt_tried_again(self) -> None:
+        await self.fail_once("tsnet.Up: backend: invalid key: API key does not exist")
+        await asyncio.sleep(0.5)
+        self.assertEqual(len(self.pids()), 1)
 
 
 _ENABLE = """\

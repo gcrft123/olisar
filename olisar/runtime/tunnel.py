@@ -41,6 +41,7 @@ log = logging.getLogger("olisar.tunnel")
 _START_TIMEOUT = 100  # seconds to wait for the funnel to come up
 PIDFILE = "olisar-funnel.pid"  # in the helper's state directory
 STOPPED = "remote access was turned off while it was starting"
+NO_HELPER = "the Tailscale helper isn't bundled with this build"
 
 # Helpers this process started and hasn't stopped yet, for ``kill_helpers``.
 _live: set[int] = set()
@@ -55,6 +56,12 @@ def device_name(raw: str | None) -> str | None:
     """``raw`` as a device name, lowercased, or None if it isn't one."""
     name = (raw or "").strip().lower()
     return name if _DEVICE_NAME_RE.match(name) else None
+
+
+def may_pass(reason: str) -> bool:
+    """Whether a start that failed over ``reason`` could work later with nothing changed here:
+    a network that wasn't up yet, or Funnel not turned on yet in Tailscale's admin console."""
+    return reason not in (STOPPED, NO_HELPER) and "invalid key" not in reason.lower()
 
 
 def tunnel_problem(reason: str) -> str:
@@ -199,6 +206,11 @@ class FunnelManager:
         return self._turn.locked() and not self.running
 
     @property
+    def stops(self) -> int:
+        """Changes each time it's stopped, so whoever means to start it later can tell."""
+        return self._stops
+
+    @property
     def url(self) -> str:
         return self._url
 
@@ -221,7 +233,7 @@ class FunnelManager:
     ) -> tuple[bool, str]:
         exe = funnel_helper_path()
         if not exe:
-            return False, "the Tailscale helper isn't bundled with this build"
+            return False, NO_HELPER
         await self._end()  # a helper that has exited since it came up
         Path(state_dir).mkdir(parents=True, exist_ok=True)
         # Two helpers can't run one node: one that outlived an earlier backend goes first.

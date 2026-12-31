@@ -177,7 +177,7 @@ class MoveTests(owned.OwnedServerTests):
         for p in patches:
             p.start()
             self.addCleanup(p.stop)
-        self.tunnel = SimpleNamespace(stop=mock.AsyncMock(), start=mock.AsyncMock(return_value=(True, "https://olisar.tail.ts.net")), running=False)
+        self.tunnel = SimpleNamespace(stop=mock.AsyncMock(), start=mock.AsyncMock(return_value=(True, "https://olisar.tail.ts.net")), running=False, stops=0)
         self.app = SimpleNamespace(state=SimpleNamespace(tunnel=self.tunnel))
         self.authorize()
         self.group.touch()
