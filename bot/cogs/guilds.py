@@ -71,7 +71,6 @@ class Guilds(commands.Cog):
     async def on_ready(self) -> None:
         """Also fires on a reconnect that starts a new session, and a server the bot was added
         to in between arrives here rather than in on_guild_join."""
-        present = {g.id for g in self.bot.guilds}
         approved = []
         for guild in self.bot.guilds:
             if guild.unavailable:
@@ -84,7 +83,10 @@ class Guilds(commands.Cog):
                 log.exception("couldn't provision guild %s", guild.id)
         # Mark guilds the bot is no longer in as inactive, so they drop off the switcher.
         async with session_scope() as session:
-            for row in (await session.scalars(select(Guild))).all():
+            rows = (await session.scalars(select(Guild))).all()
+            # Read after the last wait: a server can be joined or left during any of them.
+            present = {g.id for g in self.bot.guilds}
+            for row in rows:
                 row.active = row.id in present
         log.info("provisioned %d guild(s)", len(present))
         self.bot.dispatch("provisioned")  # the members cog writes to the rows just made

@@ -340,6 +340,27 @@ class GuildReadyTests(_Db):
         self.assertEqual(name, "provisioned")
         self.assertGreater(writes, 0)
 
+    async def test_a_server_joined_or_left_meanwhile_is_marked_right(self) -> None:
+        """Recording the servers takes a while, and which ones the bot is in was read first."""
+        cog, bot = self.cog(1, 2)
+        provision = cog._provision
+
+        async def meanwhile(guild):
+            cog._provision = provision
+            approved = await provision(guild)
+            joined = NS(id=3, owner_id=7, name="new", icon=None, me=None, unavailable=False)
+            bot.guilds = [bot.guilds[0], joined]
+            await cog.on_guild_join(joined)
+            await cog.on_guild_remove(NS(id=2))
+            return approved
+
+        cog._provision = meanwhile
+        async with self.scope() as session:
+            session.add(Guild(id=2, name="g2"))
+        with patch.object(guilds_mod.guild_approval, "approved_on_arrival", AsyncMock(return_value=True)):
+            await cog.on_ready()
+        self.assertEqual({g.id: g.active for g in await self.rows(Guild)}, {1: True, 2: False, 3: True})
+
     async def test_one_server_failing_doesnt_stop_the_rest(self) -> None:
         cog, bot = self.cog(GUILD, OTHER)
         provision = cog._provision
