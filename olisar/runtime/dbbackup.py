@@ -13,6 +13,9 @@ snapshot consistent when WAL mode has uncommitted pages in the -wal sidecar. On 
 file is cloned instead, which APFS does without copying anything, once the -wal is empty and
 while writers are held off.
 
+A boot that dies partway through the migration is started again on a half-migrated
+database, so the copy it took is kept, not replaced, until a boot gets through.
+
 Best-effort throughout: a failed backup logs and lets the boot continue. Refusing to start
 because we couldn't take a precaution would be worse than the risk it guards against.
 """
@@ -21,6 +24,7 @@ from __future__ import annotations
 
 import contextlib
 import ctypes
+import json
 import logging
 import os
 import re
@@ -40,6 +44,18 @@ _SNAPSHOT_OF = re.compile(r"(unknown|\d[A-Za-z0-9._-]*)(?<!-journal)(?<!-wal)(?<
 
 def _marker(db_path: Path) -> Path:
     return db_path.with_name(db_path.name + ".version")
+
+
+def _pending(db_path: Path) -> Path:
+    """Names the snapshot of an upgrade that no boot has finished yet."""
+    return db_path.with_name(db_path.name + ".upgrading")
+
+
+def _marker_written(db_path: Path) -> int | None:
+    try:
+        return _marker(db_path).stat().st_mtime_ns
+    except OSError:
+        return None
 
 
 def _safe(version: str) -> str:
@@ -91,17 +107,31 @@ def _clone_snapshot(src: Path, dst: Path) -> bool:
 
 
 def _snapshot(src: Path, dst: Path) -> None:
+    """Leave a whole copy at ``dst`` or nothing: it's made beside it and moved into place, so
+    a boot that dies partway leaves no half copy under a snapshot's name."""
     if _clone_snapshot(src, dst):
         return
-    src_conn = sqlite3.connect(str(src))
+    tmp = src.with_name(src.name + ".snapshot-tmp")
+    leftovers = (tmp, tmp.with_name(tmp.name + "-journal"))
+    for path in leftovers:
+        path.unlink(missing_ok=True)
     try:
-        dst_conn = sqlite3.connect(str(dst))
+        src_conn = sqlite3.connect(str(src))
         try:
-            src_conn.backup(dst_conn)
+            dst_conn = sqlite3.connect(str(tmp))
+            try:
+                src_conn.backup(dst_conn)
+            finally:
+                dst_conn.close()
         finally:
-            dst_conn.close()
+            src_conn.close()
+        for suffix in ("-wal", "-shm", "-journal"):  # an older snapshot's, if it was ever opened
+            dst.with_name(dst.name + suffix).unlink(missing_ok=True)
+        os.replace(tmp, dst)
     finally:
-        src_conn.close()
+        with contextlib.suppress(OSError):
+            for path in leftovers:
+                path.unlink(missing_ok=True)
 
 
 def _prune(db_path: Path) -> None:
@@ -123,12 +153,31 @@ def _prune(db_path: Path) -> None:
             log.warning("couldn't remove old snapshot %s: %s", stale, exc)
 
 
+def _unfinished(db_path: Path, dst: Path) -> bool:
+    """Whether ``dst`` was taken by an earlier boot of an upgrade that none has finished.
+
+    ``record_version`` ends an upgrade by removing the note. A build from before the note
+    existed only rewrites the marker, so the marker must also be as it was."""
+    try:
+        note = json.loads(_pending(db_path).read_text("utf-8"))
+    except (OSError, ValueError):
+        return False
+    return (
+        isinstance(note, dict)
+        and note.get("snapshot") == dst.name
+        and note.get("marker") == _marker_written(db_path)
+        and dst.is_file()
+    )
+
+
 def before_migration(db_path: str | Path, version: str) -> Path | None:
     """Snapshot ``db_path`` if ``version`` differs from the build that last migrated it.
 
-    Returns the snapshot path, or None when nothing was taken (fresh install, unchanged
+    Returns the snapshot path, or None when there is none (fresh install, unchanged
     version, or failure). Does not update the marker — call ``record_version`` only after
-    the migration actually succeeds, so a crash mid-upgrade still backs up next time."""
+    the migration actually succeeds, so a crash mid-upgrade still has a backup next time:
+    the one taken before that boot, which a later boot keeps instead of replacing it with
+    a copy of what the crash left."""
     db_path = Path(db_path)
     if not db_path.exists():
         return None  # fresh install: nothing to lose yet
@@ -142,19 +191,29 @@ def before_migration(db_path: str | Path, version: str) -> Path | None:
     if previous == version:
         return None
     dst = db_path.with_name(f"{db_path.name}{_PREFIX}{_safe(previous or 'unknown')}")
+    if _unfinished(db_path, dst):
+        log.info("kept the pre-upgrade snapshot of the database at %s", dst)
+        return dst
     try:
         _snapshot(db_path, dst)
     except Exception as exc:  # noqa: BLE001 — never block a boot over a precaution
         log.warning("pre-upgrade database snapshot failed: %s", exc)
         return None
     log.info("saved a pre-upgrade snapshot of the database at %s", dst)
+    try:
+        note = {"snapshot": dst.name, "marker": _marker_written(db_path)}
+        _pending(db_path).write_text(json.dumps(note), encoding="utf-8")
+    except OSError as exc:
+        log.warning("couldn't note the snapshot, so a boot after a crash would replace it: %s", exc)
     _prune(db_path)
     return dst
 
 
 def record_version(db_path: str | Path, version: str) -> None:
     """Stamp the build that migrated this database. Call after the migration succeeded."""
+    db_path = Path(db_path)
     try:
-        _marker(Path(db_path)).write_text(version, encoding="utf-8")
+        _marker(db_path).write_text(version, encoding="utf-8")
+        _pending(db_path).unlink(missing_ok=True)
     except OSError as exc:
         log.warning("couldn't record the schema's app version: %s", exc)

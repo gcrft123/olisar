@@ -146,6 +146,7 @@ class DeletingTheOriginalBotTests(unittest.TestCase):
         profiles.set_active(self.second)
         self.bots_files = [
             "olisar.db", "olisar.db-wal", "olisar.db-shm", "olisar.db.version",
+            "olisar.db.upgrading", "olisar.db.snapshot-tmp", "olisar.db.snapshot-tmp-journal",
             "olisar.db.pre-1.5.0", "olisar.db.pre-move.bak", "state.json",
             "kb_uploads/manual.pdf", "tailscale/tailscaled.state",
         ]
