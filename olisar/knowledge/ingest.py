@@ -199,6 +199,14 @@ async def _apply_chunk_plan(session, source_id: int, guild_id: int, plan: ChunkP
         )
 
 
+async def _claimed(session, source_id: int) -> KBSource | None:
+    """The source this read claimed, or None once it's been removed. SQLite gives a removed
+    source's id to the next one added, so the row can be another source, still waiting for its
+    turn. Only one source is read at a time, so the one marked ``crawling`` is this read's."""
+    src = await session.get(KBSource, source_id)
+    return src if src is not None and src.status is KBStatus.crawling else None
+
+
 async def process_pending_sources() -> bool:
     """Process one pending source from any guild. Returns True if a source was handled."""
     # Claim the oldest pending source in a short transaction. Deliberately NOT guild-scoped:
@@ -228,15 +236,15 @@ async def process_pending_sources() -> bool:
     except Exception as exc:
         log.exception("ingest failed for source %s", sid)
         async with session_scope() as session:
-            src = await session.get(KBSource, sid)
-            if src:
+            src = await _claimed(session, sid)
+            if src is not None:
                 src.status = KBStatus.error
                 src.error = str(exc)[:500]
         return True
 
     # Write chunks in a short transaction.
     async with session_scope() as session:
-        src = await session.get(KBSource, sid)
+        src = await _claimed(session, sid)
         if src is None:
             return True
         existing: list[tuple[int, str]] = []

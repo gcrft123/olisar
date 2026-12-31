@@ -467,5 +467,48 @@ class Moves(_Source):
         self.assertFalse(await ingest.process_pending_sources())
 
 
+class Replaced(_Source):
+    """The source being read is removed and another added, which SQLite gives the same id."""
+
+    async def read_while_replacing(self, *, fails: bool = False) -> None:
+        gather = ingest._gather
+
+        async def slow(*args):
+            pages = await gather(*args)
+            async with session_scope() as session:
+                await sources.delete_source(session, await session.get(KBSource, self.sid))
+            async with session_scope() as session:
+                src = sources.new_source(
+                    guild_id=2, type="website", uri=f"{SITE}/b", crawl_depth=1, max_pages=25,
+                    refresh_hours=0, added_by=None,
+                )
+                session.add(src)
+                await session.flush()
+                self.assertEqual(src.id, self.sid)
+            if fails:
+                raise RuntimeError("the old site is down")
+            return pages
+
+        with patch.object(ingest, "_gather", slow):
+            await self.read()
+
+    async def replacement(self) -> tuple:
+        async with session_scope() as session:
+            src = await session.get(KBSource, self.sid)
+            return src.status, src.error
+
+    async def test_the_new_source_does_not_get_the_old_ones_passages(self):
+        await self.read_while_replacing()
+        self.assertEqual(await self.replacement(), (KBStatus.pending, None))
+        self.assertEqual(await self.passages(), [])
+        self.assertTrue(await ingest.process_pending_sources())
+        self.assertEqual([row[3] for row in await self.passages()], ["b"])
+
+    async def test_the_new_source_does_not_get_the_old_ones_error(self):
+        with self.assertLogs(ingest.log, "ERROR"):
+            await self.read_while_replacing(fails=True)
+        self.assertEqual(await self.replacement(), (KBStatus.pending, None))
+
+
 if __name__ == "__main__":
     unittest.main()
