@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from 'react'
 import { api } from './api'
 import { Field, Text, useDirtyGuard, usePageActions, useSaver } from './ui'
 import { Icon } from './icons'
+import { PageFileError } from './lazypage'
 import { confirmDialog } from './overlays'
 
 const TEMPLATE = `// A new Olisar extension. Autocomplete shows the host.* capabilities you can use.
@@ -48,6 +49,8 @@ export default function ExtensionEditor(props: {
   const [manifest, setManifest] = useState<any>(null)
   const [status, setStatus] = useState<Status>(props.editKey ? { kind: 'info', msg: 'Loading…' } : null)
   const [Editor, setEditor] = useState<any>(null)
+  const [failed, setFailed] = useState<PageFileError | null>(null)
+  if (failed) throw failed  // the page's error boundary offers the reload that brings it back
   // Hand-written extension source is the costliest thing in the console to lose, and it
   // lives entirely in this component's state until Save.
   const saved = useRef(props.editKey ? '' : TEMPLATE)
@@ -60,14 +63,15 @@ export default function ExtensionEditor(props: {
     ? [{ id: 'save', label: 'Save extension', run: () => saverRef.current?.run() ?? Promise.resolve(false) }]
     : []))
 
-  // Lazy-load Monaco + SDK types only on first open of the editor.
+  // Lazy-load Monaco + SDK types only on first open of the editor. Its files are named for the
+  // release they came from, so in a console left open while the bot updates they're gone.
   useEffect(() => {
     let alive = true
     ;(async () => {
       const [mod, setup] = await Promise.all([import('@monaco-editor/react'), import('./monaco-setup')])
       try { const t = await api.authoringTypes(); setup.ensureSdkTypes(t.dts) } catch { /* types optional */ }
       if (alive) setEditor(() => mod.default)
-    })()
+    })().catch((e) => { if (alive) setFailed(new PageFileError(e)) })
     return () => { alive = false }
   }, [])
 
