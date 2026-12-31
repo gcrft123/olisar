@@ -254,8 +254,10 @@ class StartingWithoutDiscordTests(unittest.IsolatedAsyncioTestCase):
             self.assertRaises(AttributeError) as failed,
         ):
             await client.connect()
-        sup = await self.start(failed.exception, None)
-        await self.until(lambda: not sup.running or (sup.bot and sup.bot.is_ready()))
+        with self.assertLogs("olisar.runtime", "WARNING") as logs:
+            sup = await self.start(failed.exception, None)
+            await self.until(lambda: not sup.running or (sup.bot and sup.bot.is_ready()))
+        self.assertIn("Discord closed the connection before it was ready", logs.output[0])
         self.assertTrue(sup.running)
         self.assertEqual(len(self.made), 2)
 

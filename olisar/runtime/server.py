@@ -67,6 +67,8 @@ async def _describe_failure(exc: Exception, token: str) -> dict:
     # 4004: the token stopped working while the bot was connected.
     if isinstance(exc, discord.LoginFailure) or (isinstance(exc, discord.ConnectionClosed) and exc.code == 4004):
         return {"kind": "token"}
+    if isinstance(exc, discord.gateway.ReconnectWebSocket):  # its own text is "None"
+        return {"kind": "other", "message": "Discord closed the connection before it was ready"}
     return {"kind": "other", "message": str(exc)[:300] or type(exc).__name__}
 
 
@@ -146,7 +148,7 @@ class BotSupervisor:
         try:
             while await self._attempt(token):
                 wait = next(waits, self.retry_after[-1])
-                log.warning("couldn't reach Discord (%s); trying again in %.0fs", self._error["message"], wait)
+                log.warning("couldn't reach Discord (%s); trying again in %.0fs", self._error.get("message"), wait)
                 await asyncio.sleep(wait)
                 if await runtime_config.hosting_mode() == "server":
                     return  # deployed to a server meanwhile, where it runs now
