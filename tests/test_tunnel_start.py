@@ -327,8 +327,9 @@ class BootTests(_WithHelper, unittest.TestCase):
         status = self.until(lambda: (s := self.get("/api/tunnel/status")) and s["starting"] and s, "a start")
         self.assertFalse(status["running"])
         self.report()
-        status = self.until(lambda: (s := self.get("/api/tunnel/status")) and s["running"] and s, "the funnel")
-        self.assertEqual(status["public_url"], URL)
+        self.until(lambda: self.get("/api/tunnel/status")["running"], "the funnel")
+        # Its address is saved just after it's up.
+        status = self.until(lambda: (s := self.get("/api/tunnel/status"))["public_url"] == URL and s, "its address")
         self.assertFalse(status["starting"])
         self.until(lambda: self.published().get("public_url") == URL, "the published address")
         proc.send_signal(signal.SIGTERM)

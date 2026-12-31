@@ -254,6 +254,8 @@ class ScanTimingTest(_DbCase):
             while chimed.await_count < 2:
                 await asyncio.sleep(0.01)
             self.assertEqual([c.args[0] for c in chimed.await_args_list], [1, 2])
+            while ("_scan_guild", 2) in self.cog._turns:  # it has a little to record afterwards
+                await asyncio.sleep(0.01)
             self.assertEqual(list(self.cog._turns), [("_scan_guild", 1)])
 
             stuck.set()
