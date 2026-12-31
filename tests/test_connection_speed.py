@@ -231,7 +231,7 @@ class RosterTests(_Db):
             for m in members:
                 yield m
 
-        guild = NS(id=GUILD, chunked=chunked, members=members if chunked else [],
+        guild = NS(id=GUILD, unavailable=False, chunked=chunked, members=members if chunked else [],
                    fetch_members=MagicMock(side_effect=fetched))
         await members_mod.Members(NS(guilds=[guild])).on_provisioned()
         return guild.fetch_members
@@ -315,14 +315,15 @@ class ChannelTests(_Db):
 class GuildReadyTests(_Db):
     def cog(self, *guild_ids: int):
         bot = NS(user=NS(display_name="Olisar"), dispatch=MagicMock(), command_sync=NS(sync=AsyncMock()),
-                 guilds=[NS(id=g, owner_id=7, name=f"g{g}", icon=None, me=None) for g in guild_ids])
+                 guilds=[NS(id=g, owner_id=7, name=f"g{g}", icon=None, me=None, unavailable=False)
+                         for g in guild_ids])
         return guilds_mod.Guilds(bot), bot
 
     async def test_a_server_added_while_disconnected_is_recorded_on_reconnect(self) -> None:
         cog, bot = self.cog(GUILD)
         with patch.object(guilds_mod.guild_approval, "approved_on_arrival", AsyncMock(side_effect=[True, False])):
             await cog.on_ready()
-            bot.guilds.append(NS(id=OTHER, owner_id=8, name="new", icon=None, me=None))
+            bot.guilds.append(NS(id=OTHER, owner_id=8, name="new", icon=None, me=None, unavailable=False))
             self.addCleanup(guilds_mod.guild_approval._pending.discard, OTHER)
             await cog.on_ready()
         self.assertEqual({g.id: g.approved for g in await self.rows(Guild)}, {GUILD: True, OTHER: False})
@@ -354,7 +355,7 @@ class GuildReadyTests(_Db):
         self.assertEqual([g.id for g in bot.command_sync.sync.await_args.args[0]], [OTHER])
 
 
-class SessionTests(_Db):
+class _Gateway(_Db):
     """discord.py's own connection code, fed gateway events."""
 
     async def asyncSetUp(self) -> None:
@@ -372,7 +373,7 @@ class SessionTests(_Db):
 
     @staticmethod
     def _person(uid: int) -> dict:
-        return {"user": {"id": str(uid), "username": "u", "discriminator": "0", "avatar": None}, "roles": [],
+        return {"user": {"id": str(uid), "username": "u", "discriminator": "0", "avatar": None}, "roles": ["7"],
                 "joined_at": None, "flags": 0, "deaf": False, "mute": False}
 
     def ready(self, *guild_ids: int) -> None:
@@ -382,13 +383,17 @@ class SessionTests(_Db):
             "guilds": [{"id": str(g), "unavailable": True} for g in guild_ids],
         })
 
-    def arrive(self, gid: int) -> None:
+    def arrive(self, gid: int, *, joined: bool = False) -> None:
         self.state.parse_guild_create({
-            "id": str(gid), "name": "g", "unavailable": False, "member_count": 2, "members": [], "roles": [],
+            **({} if joined else {"unavailable": False}),
+            "id": str(gid), "name": "g", "member_count": 2, "members": [],
+            "roles": [{"id": str(gid), "name": "@everyone"}, {"id": "7", "name": "mod"}],
             "channels": [], "threads": [], "emojis": [], "stickers": [], "features": [], "presences": [],
             "voice_states": [], "stage_instances": [], "guild_scheduled_events": [], "soundboard_sounds": [],
         })
 
+
+class SessionTests(_Gateway):
     async def is_ready(self, within: float) -> bool:
         with contextlib.suppress(asyncio.TimeoutError):
             await asyncio.wait_for(self.bot.wait_until_ready(), within)
@@ -446,6 +451,95 @@ class SessionTests(_Db):
                              BotActivity(kind="image", text="a cat")])
         await presence_mod.Presence(self.bot).cog_load()
         self.assertEqual(self.state._activity["state"], "newest")
+
+
+class LateServerTests(_Gateway):
+    """A server that isn't there yet when the bot becomes ready: one it's added to while it
+    runs, or one that's down or slow. Its members weren't stored until the next new session."""
+
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        self.approve = AsyncMock(return_value=True)
+        patcher = patch.object(guilds_mod.guild_approval, "approved_on_arrival", self.approve)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.addCleanup(guilds_mod.guild_approval._pending.clear)
+        self.bot.command_sync = NS(sync=AsyncMock())
+        self.bot.http.get_members = AsyncMock(return_value=[self._person(50), self._person(51)])
+        self.state.guild_ready_timeout = 0.1
+        await self.bot.add_cog(guilds_mod.Guilds(self.bot))
+        await self.bot.add_cog(members_mod.Members(self.bot))
+
+    async def settle(self) -> None:
+        for _ in range(3):
+            await asyncio.sleep(0.05)
+            while busy := [t for t in asyncio.all_tasks() if t.get_name().startswith("discord.py: ")]:
+                await asyncio.wait(busy, timeout=5)
+
+    async def stored(self, gid: int) -> tuple:
+        """The server's name, how many members were counted, and the roles stored for each."""
+        [row] = [g for g in await self.rows(Guild) if g.id == gid] or [NS(name=None, roster_count=None)]
+        roles = {p.user_id: [r["name"] for r in p.roles] for p in await self.rows(UserProfile) if p.guild_id == gid}
+        return row.name, row.roster_count, roles
+
+    async def test_a_server_joined_while_running_gets_its_members(self) -> None:
+        self.ready()
+        await self.settle()
+        self.arrive(GUILD, joined=True)
+        await self.settle()
+        self.assertEqual(await self.stored(GUILD), ("g", 2, {50: ["mod"], 51: ["mod"]}))
+
+    async def test_a_server_waiting_for_approval_gets_them_once_approved(self) -> None:
+        self.approve.return_value = False
+        self.ready()
+        await self.settle()
+        self.arrive(GUILD, joined=True)
+        await self.settle()
+        self.assertEqual(await self.stored(GUILD), ("g", None, {}))
+        await self.bot.get_cog("Guilds").approved(GUILD)
+        await self.settle()
+        self.assertEqual(await self.stored(GUILD), ("g", 2, {50: ["mod"], 51: ["mod"]}))
+
+    async def test_a_new_server_thats_down_is_recorded_once_its_back(self) -> None:
+        self.ready(GUILD)
+        await self.settle()
+        self.assertEqual(await self.rows(Guild), [])  # nothing is known of it yet, not even its owner
+        self.arrive(GUILD)
+        await self.settle()
+        self.assertEqual(await self.stored(GUILD), ("g", 2, {50: ["mod"], 51: ["mod"]}))
+        self.assertEqual([g.id for g in self.bot.command_sync.sync.await_args.args[0]], [GUILD])
+
+    async def test_a_server_thats_down_at_startup_keeps_its_members_roles(self) -> None:
+        """They were fetched anyway, and stored with no roles: those come with the server."""
+        async with self.scope() as session:
+            session.add_all([
+                Guild(id=GUILD, name="Home"),
+                UserProfile(user_id=50, guild_id=GUILD, display_name="Ada", roles=[{"id": "7", "name": "mod"}]),
+            ])
+        self.ready(GUILD)
+        await self.settle()
+        self.assertEqual(await self.stored(GUILD), ("Home", None, {50: ["mod"]}))
+        [row] = await self.rows(Guild)
+        self.assertTrue(row.active)
+
+    async def test_a_server_that_went_down_and_came_back_is_synced_again(self) -> None:
+        self.ready(GUILD)
+        self.arrive(GUILD)
+        await self.settle()
+        async with self.scope() as session:
+            (await session.get(Guild, GUILD)).roster_count = None
+        self.state.parse_guild_delete({"id": str(GUILD), "unavailable": True})
+        await self.settle()
+        self.arrive(GUILD)
+        await self.settle()
+        self.assertEqual((await self.stored(GUILD))[1], 2)
+
+    async def test_a_server_that_arrives_in_time_is_synced_once(self) -> None:
+        self.ready(GUILD)
+        self.arrive(GUILD)
+        with patch.object(members_mod, "upsert_roster", wraps=members_mod.upsert_roster) as store:
+            await self.settle()
+        self.assertEqual(store.await_count, 1)
 
 
 if __name__ == "__main__":

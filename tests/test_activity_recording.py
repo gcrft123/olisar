@@ -185,7 +185,7 @@ class RosterTests(_Db):
     async def test_the_sync_keeps_join_dates_and_records_itself(self) -> None:
         async with self.scope() as session:
             session.add(Guild(id=GUILD, name="Home", active=True))
-        guild = SimpleNamespace(id=GUILD)
+        guild = SimpleNamespace(id=GUILD, unavailable=False)
         joined = datetime(2024, 3, 1, 12, 0, tzinfo=timezone.utc)
         people = [
             _member(ADA, "Ada", joined=joined, guild=guild),
