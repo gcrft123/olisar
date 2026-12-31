@@ -345,21 +345,31 @@ async def _move(app, target: str, host: str, user: str, port: object, password: 
 
     if _moving:
         return {"ok": False, "error": "A move is already in progress."}
+    # An update that found the bot running starts it again once the release is there, whatever
+    # stopped it in between: under the copy of its data, or beside the copy the move started.
+    # So neither begins while the other runs. The lock is also held for the look at the
+    # server every launch starts with, which is over in seconds.
+    if remote._gate.locked():
+        return {
+            "ok": False,
+            "error": "Olisar is still checking or updating this bot’s server. Try again in a few minutes.",
+        }
     _moving = True
     try:
-        if dest is not None:
-            # Before the bot is stopped where it runs now: a server that would turn the deploy
-            # away does it here, with the bot still up.
-            found = await remote.check(dest.host, dest.user, port=dest.port, password=password)
-            if not found["ok"]:
-                return {k: found[k] for k in ("ok", "platform", "error", "needs_password", "fix", "stage")}
-        if cur_mode == "local" and target == "server":
-            return {**await _local_to_server(app, dest, password, snap), "platform": found["platform"]}
-        if cur_mode == "server" and target == "local":
-            return await _server_to_local(app, current, snap)
-        if cur_mode == "server" and target == "server":
-            return {**await _server_to_server(app, current, dest, password, snap), "platform": found["platform"]}
-        return {"ok": False, "error": f"Unsupported move: {cur_mode} → {target}."}
+        async with remote._gate:
+            if dest is not None:
+                # Before the bot is stopped where it runs now: a server that would turn the
+                # deploy away does it here, with the bot still up.
+                found = await remote.check(dest.host, dest.user, port=dest.port, password=password)
+                if not found["ok"]:
+                    return {k: found[k] for k in ("ok", "platform", "error", "needs_password", "fix", "stage")}
+            if cur_mode == "local" and target == "server":
+                return {**await _local_to_server(app, dest, password, snap), "platform": found["platform"]}
+            if cur_mode == "server" and target == "local":
+                return await _server_to_local(app, current, snap)
+            if cur_mode == "server" and target == "server":
+                return {**await _server_to_server(app, current, dest, password, snap), "platform": found["platform"]}
+            return {"ok": False, "error": f"Unsupported move: {cur_mode} → {target}."}
     except Exception as exc:  # noqa: BLE001 — surfaced to the operator
         log.exception("bot move %s → %s failed", cur_mode, target)
         return {"ok": False, "error": str(exc)}

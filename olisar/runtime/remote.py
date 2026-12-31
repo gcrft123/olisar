@@ -1102,16 +1102,16 @@ async def _apply_env(key: str, value: str, *, check=None) -> dict:
 
     Recreated, not restarted: a restarted container keeps the environment it was created
     with, the old value included."""
-    cfg = await _load()
-    if not (cfg and cfg.server_host):
-        return {"ok": False, "error": "No server configured yet."}
-    try:
-        conn = await _connect(server_of(cfg))
-    except Exception as exc:  # noqa: BLE001
-        return {"ok": False, "error": str(exc)}
-    app_dir = app_dir_of(cfg)
-    try:
-        async with _gate:  # not while an update is recreating the same container
+    async with _gate:  # not while an update is recreating the same container
+        cfg = await _load()
+        if not (cfg and cfg.server_host):
+            return {"ok": False, "error": "No server configured yet."}
+        try:
+            conn = await _connect(server_of(cfg))
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "error": str(exc)}
+        app_dir = app_dir_of(cfg)
+        try:
             refused = await check(conn, app_dir) if check else ""
             if refused:
                 return {"ok": False, "error": refused}
@@ -1121,10 +1121,10 @@ async def _apply_env(key: str, value: str, *, check=None) -> dict:
             await _on(conn).write_env(conn, app_dir, _set_env_line(env_text, key, value) + "\n")
             await _on(conn).recreate(conn, app_dir)
             probe = await _settled_probe(conn, app_dir)
-    except Exception as exc:  # noqa: BLE001
-        return {"ok": False, "error": str(exc)}
-    finally:
-        conn.close()
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "error": str(exc)}
+        finally:
+            conn.close()
     if probe["url"]:
         return {"ok": True, "url": probe["url"]}
     if probe["health"] == "starting":
@@ -1492,7 +1492,9 @@ async def _apply_update(conn, server: Target, app_dir: str, server_version: str)
 
 _auto: dict = {"running": False, "reason": ""}
 _tasks: set[asyncio.Task] = set()
-_gate = asyncio.Lock()  # one reconcile at a time — a boot and an adopt can land together
+# One reconcile at a time — a boot and an adopt can land together. A move holds it too
+# (``migrate._move``): it stops the container an update would start again.
+_gate = asyncio.Lock()
 
 
 # Statuses ``olisar-update.sh`` emits when it never reached a release at all: GitHub or
@@ -2147,7 +2149,9 @@ class _Linux:
     @staticmethod
     async def stop_for_export(conn, app_dir: str) -> str:
         """Stop the bot and return the folder in ``~/<app_dir>`` its data can be copied from."""
-        await _run(conn, f"cd ~/{app_dir} && dk compose stop", timeout=120)
+        # An update this app isn't waiting on any more (it was closed during one, or cut off
+        # from it) is still running here, and would start the bot again under the copy.
+        await _Linux.stop_if_there(conn, app_dir)
         vol = await _volume_name(conn, app_dir)
         await _empty_staging(conn, app_dir, "export")
         await _run(
