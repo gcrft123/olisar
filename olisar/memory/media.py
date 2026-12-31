@@ -36,6 +36,11 @@ def edited_content(model, new: str) -> ColumnElement[str]:
     return literal(new).concat(case((start > 0, func.substr(model.content, start)), else_=""))
 
 
+def stale_vector(model) -> dict[str, bool]:
+    """What else to set on a row whose text changes: a remembered message is embedded again."""
+    return {"embedded": False} if model is Message else {}
+
+
 async def store_image_description(
     session: AsyncSession, *, message_id: int, caption: str
 ) -> None:
@@ -52,5 +57,5 @@ async def store_image_description(
                 model.message_id == message_id,
                 model.content.not_like(f"%{DESCRIPTION_PREFIX}%"),
             )
-            .values(content=model.content + marker)
+            .values(content=model.content + marker, **stale_vector(model))
         )

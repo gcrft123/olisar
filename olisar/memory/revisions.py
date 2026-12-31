@@ -6,9 +6,10 @@ search index (``search_message``), and context-channel snapshots
 (``channel_context_item``) — should follow. Without this, the bot can quote text a
 user already removed, and ``search_messages`` can surface deleted content forever.
 
-``apply_delete`` also prunes the message's vector (the same discipline as
-``forget_user``); the FTS ``AFTER DELETE``/``AFTER UPDATE`` triggers re-sync the
-keyword index automatically when ``search_message`` rows change.
+``apply_edit`` also sends a remembered message to be embedded again, or it would go on being
+found by what it used to say. ``apply_delete`` prunes the message's vector (the same
+discipline as ``forget_user``); the FTS ``AFTER DELETE``/``AFTER UPDATE`` triggers re-sync
+the keyword index automatically when ``search_message`` rows change.
 """
 
 from __future__ import annotations
@@ -19,7 +20,7 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from olisar.db.models import ChannelContextItem, Message, SearchMessage
-from olisar.memory.media import edited_content
+from olisar.memory.media import edited_content, stale_vector
 from olisar.memory.vectors import delete_embedding
 
 log = logging.getLogger("olisar.revisions")
@@ -39,7 +40,7 @@ async def apply_edit(session: AsyncSession, *, message_id: int, content: str) ->
         await session.execute(
             update(model)
             .where(model.message_id == message_id, model.content.is_distinct_from(edited))
-            .values(content=edited)
+            .values(content=edited, **stale_vector(model))
             .execution_options(synchronize_session=False)
         )
 

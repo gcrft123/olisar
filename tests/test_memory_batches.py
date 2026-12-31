@@ -312,6 +312,23 @@ class EditsAndDeletes(_Db):
                 await apply_edit(s, message_id=2, content=typed)
         self.assertEqual(await self.copies(), {typed})
 
+    async def test_an_edited_message_is_embedded_again(self) -> None:
+        waiting = select(Message.message_id).where(Message.embedded.is_(False))
+        async with session_scope() as s:
+            await s.execute(text("UPDATE message SET embedded = 1"))
+            await apply_edit(s, message_id=1, content="cat 1")
+            await apply_edit(s, message_id=2, content="look\n[image: a.png]")
+        self.assertEqual(await self.all(waiting), [2])
+        async with session_scope() as s:
+            await s.execute(text("UPDATE message SET embedded = 1"))
+            await store_image_description(s, message_id=2, caption="a red fox")
+        self.assertEqual(await self.all(waiting), [2])
+        # Described already, so there's nothing new to embed.
+        async with session_scope() as s:
+            await s.execute(text("UPDATE message SET embedded = 1"))
+            await store_image_description(s, message_id=2, caption="a red fox")
+        self.assertEqual(await self.all(waiting), [])
+
     async def test_a_bulk_delete_takes_the_vectors_in_one_go(self) -> None:
         with patch.object(maintenance, "embed_documents", AsyncMock(side_effect=lambda t: [vector(i) for i in range(len(t))])):
             self.assertEqual(await maintenance.embed_pending(), 5)
